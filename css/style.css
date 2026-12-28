@@ -722,3 +722,25 @@ button { font-family: inherit; cursor: pointer; }
 .pay-slip .pay-net { grid-column: 1 / -1; border-bottom: 1px solid #d9c9ac; background: #fffbf0; padding: 7px 8px; border-radius: 6px; }
 .pay-slip .pay-net b { color: #b0451c; font-size: 15px; }
 .modal-foot { flex-wrap: wrap; }
+
+/* ================= 加点 / 死亡总结 / 党派看板 ================= */
+.attr-alloc { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 8px; margin-bottom: 12px; }
+.attr-alloc-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; border: 1px solid #eadfce; border-radius: 10px; padding: 6px 8px; background: #fffdf9; }
+.attr-alloc-row .nm { font-weight: 600; color: #4a3a24; font-size: 13px; }
+.attr-alloc-row .val { min-width: 24px; text-align: center; font-weight: 700; color: #b0451c; }
+.mini-round { width: 26px; height: 26px; border-radius: 50%; border: 1px solid #d9c9ac; background: #fff; cursor: pointer; font-weight: 700; color: #6b5436; line-height: 1; }
+.mini-round:disabled { opacity: .35; cursor: not-allowed; }
+.death-summary { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin: 10px 0; }
+.death-item { border: 1px solid #eadfce; border-radius: 10px; padding: 9px 11px; background: #fffdf9; }
+.death-item span { display: block; font-size: 12px; color: #8a7658; margin-bottom: 3px; }
+.death-item b { color: #4a3a24; }
+.death-score { text-align: center; padding: 14px 10px; border-radius: 12px; background: linear-gradient(135deg, #fff8ea, #faeed7); border: 1px solid #e6d3ad; margin-bottom: 10px; }
+.death-score .ds-title { font-size: 22px; font-weight: 800; color: #9a5a1a; letter-spacing: 2px; }
+.death-score .ds-num { font-size: 13px; color: #7a6a52; margin-top: 4px; }
+.party-bar { display: flex; height: 18px; border-radius: 9px; overflow: hidden; background: #f0e8d8; margin: 8px 0; }
+.party-bar i { display: block; height: 100%; }
+.party-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px dashed #eee3d1; font-size: 13px; }
+.party-dot { width: 10px; height: 10px; border-radius: 50%; flex: 0 0 10px; }
+.party-row .pname { flex: 1; }
+.party-row .pwr { font-weight: 700; min-width: 38px; text-align: right; }
+.branch-box { border: 1px solid #e6d8bf; border-radius: 12px; padding: 12px 14px; background: linear-gradient(135deg, #fffdf8, #faf3e4); margin-bottom: 10px; }

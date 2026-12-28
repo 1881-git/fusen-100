@@ -374,4 +374,72 @@
       '</svg>';
     return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
   };
+
+  /* ================= 党派与政治势力 ================= */
+  G.PARTIES = [
+    { k: 'ccp', n: '中国共产党', short: '中共', power: 68, color: '#b33a2b' },
+    { k: 'mge', n: '中国国民党革命委员会', short: '民革', power: 5, color: '#3b6ea5' },
+    { k: 'mml', n: '中国民主同盟', short: '民盟', power: 7, color: '#4b7f52' },
+    { k: 'mjd', n: '中国民主建国会', short: '民建', power: 6, color: '#8a6d3b' },
+    { k: 'mj', n: '中国民主促进会', short: '民进', power: 5, color: '#7a5aa6' },
+    { k: 'ngd', n: '中国农工民主党', short: '农工党', power: 4, color: '#2f8f8f' },
+    { k: 'zg', n: '中国致公党', short: '致公党', power: 2, color: '#c26b2b' },
+    { k: 'jss', n: '九三学社', short: '九三学社', power: 3, color: '#5b6b8c' },
+    { k: 'tm', n: '台湾民主自治同盟', short: '台盟', power: 1, color: '#a05a7a' }
+  ];
+  G.partyByKey = function (k) {
+    for (var i = 0; i < G.PARTIES.length; i++) if (G.PARTIES[i].k === k) return G.PARTIES[i];
+    return null;
+  };
+
+  /* 子女天赋与培养 */
+  G.CHILD_TALENTS = [
+    { k: 'academic', n: '学术', desc: '记忆力与钻研能力强，适合读书深造' },
+    { k: 'tech', n: '技术', desc: '动手能力与逻辑思维突出' },
+    { k: 'art', n: '艺术', desc: '审美与感受力出众，适合文艺方向' },
+    { k: 'sport', n: '体育', desc: '体格出众、意志坚韧' },
+    { k: 'business', n: '商业', desc: '对数字与人情敏感，有经商头脑' },
+    { k: 'leader', n: '领导', desc: '组织协调与表达能力突出' }
+  ];
+  G.childTalent = function (k) {
+    for (var i = 0; i < G.CHILD_TALENTS.length; i++) if (G.CHILD_TALENTS[i].k === k) return G.CHILD_TALENTS[i];
+    return G.CHILD_TALENTS[0];
+  };
+  G.CHILD_TRAIN = [
+    { k: 'academic', n: '学科辅导班', d: '系统补习语数外，提升学术能力', cost: 8000, talent: 'academic', boost: 10, score: 4, rel: 1 },
+    { k: 'art', n: '艺术兴趣班', d: '音乐/绘画/舞蹈启蒙', cost: 6000, talent: 'art', boost: 10, score: 3, rel: 2 },
+    { k: 'sport', n: '体育训练营', d: '体能训练与团队运动', cost: 5000, talent: 'sport', boost: 10, score: 3, rel: 1 },
+    { k: 'tech', n: '编程/机器人课', d: '培养逻辑与动手能力', cost: 9000, talent: 'tech', boost: 10, score: 4, rel: 1 },
+    { k: 'leader', n: '演讲与主持班', d: '锻炼表达与组织能力', cost: 5000, talent: 'leader', boost: 9, score: 3, rel: 2 },
+    { k: 'company', n: '陪伴与谈心', d: '不花钱，但需要你花时间', cost: 0, talent: '', boost: 0, score: 2, rel: 10 }
+  ];
+
+  /* 公务员系统分类（用于晋升时选择是否调入别的系统） */
+  G.CIVIL_SYSTEMS = [
+    { k: 'party', n: '党委系统', desc: '党委办公室、组织部、宣传部、纪委等' },
+    { k: 'gov', n: '政府系统', desc: '政府办公厅、发改、财政、教育等' },
+    { k: 'npc', n: '人大系统', desc: '人大常委会办公厅及各工作委员会' },
+    { k: 'cppcc', n: '政协系统', desc: '政协办公厅及专门委员会' },
+    { k: 'court', n: '法院系统', desc: '各级人民法院（需法律职业资格证）', cert: '法律职业资格证' },
+    { k: 'proc', n: '检察院系统', desc: '各级人民检察院（需法律职业资格证）', cert: '法律职业资格证' },
+    { k: 'democratic', n: '民主党派机关', desc: '各民主党派市/省/中央机关' },
+    { k: 'fed', n: '工商联机关', desc: '各级工商联机关' }
+  ];
+  G.civilSystemName = function (k) {
+    for (var i = 0; i < G.CIVIL_SYSTEMS.length; i++) if (G.CIVIL_SYSTEMS[i].k === k) return G.CIVIL_SYSTEMS[i].n;
+    return '政府系统';
+  };
+
+  /* 军队发展路径（细分） */
+  G.MIL_TRACKS = [
+    { k: 'cmd', n: '指挥管理', desc: '主官、参谋岗位，晋升考核更有优势' },
+    { k: 'tech', n: '技术保障', desc: '装备技术岗位，岗位津贴更高' },
+    { k: 'pol', n: '政治工作', desc: '政工岗位，更易获得荣誉与转业安置优势' },
+    { k: 'log', n: '后勤保障', desc: '后勤与联勤岗位，压力较小' },
+    { k: 'insp', n: '纪检监察', desc: '军队纪检岗位，纪律与廉政属性提升' }
+  ];
+  G.milTrackName = function (k) {
+    for (var i = 0; i < G.MIL_TRACKS.length; i++) if (G.MIL_TRACKS[i].k === k) return G.MIL_TRACKS[i].n;
+    return '指挥管理';
+  };
 })();

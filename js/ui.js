@@ -225,7 +225,9 @@
     var h = '';
     var lvName = G.civilLvName(j.lv);
     h += '<div class="kv-grid">' +
-      kv('机关类型', esc(j.orgTypeName || '政府机关')) +
+      kv('所属系统', esc(j.orgTypeName || G.civilSystemName(j.orgType) || '政府系统')) +
+      kv('政治面貌', esc(G.partyNameOf ? G.partyNameOf(s) : '群众')) +
+      kv('跨系统经历', (j.crossSystems || 0) + ' 次') +
       kv('单位', esc(j.org || '—')) +
       kv('单位层级', esc(G.CIVIL_ORG_LEVEL_NAME[j.orgLevel] || '—')) +
       kv('领导职务', esc(j.posTitle || '—（职级序列）')) +
@@ -276,9 +278,12 @@
       var td = G.CIVIL_POSITIONS[targetPos];
       var waitY = j.posI < 0 ? (j.orgLevel >= 4 ? 4 : 3) : G.CIVIL_POSITIONS[j.posI].y;
       var title = ((G.CIVIL_POS_TITLES[j.orgLevel] || {})[targetPos] || td.n);
+      var needParty = targetPos >= 5 && !(s.partyInfo && s.partyInfo.party === 'ccp');
       h += '<div class="hr"></div><div class="section-title">下一领导职务：' + esc(title) + '</div>' +
-        '<div class="row"><div class="row-main"><div class="row-title">组织考察（需任现职满 ' + waitY + ' 年、职级达' + G.CIVIL_RANKS[td.rankNeed].n + '以上）</div>' +
-        '<div class="row-sub">达成后每年年底按声誉、情商、廉政与职数综合研判，层级越高越难。</div></div></div>';
+        '<div class="row"><div class="row-main"><div class="row-title">组织考察（需任现职满 ' + waitY + ' 年、职级达' + G.CIVIL_RANKS[td.rankNeed].n + '以上' + (targetPos >= 5 ? '、且须为中共党员' : '') + '）</div>' +
+        '<div class="row-sub">达成后每年年底按声誉、情商、廉政与职数综合研判，层级越高越难。每次晋升后还可选择是否调入其他系统。</div>' +
+        (needParty ? '<div class="note" style="color:#b0451c">当前政治面貌为' + esc(G.partyNameOf(s)) + '，市长/厅局级正职及以上职务要求中共党员身份，请先在大学期间申请入党。</div>' : '') +
+        '</div></div>';
     } else if (j.orgLevel < 5) {
       h += '<div class="hr"></div><div class="note">你已担任' + esc(G.CIVIL_ORG_LEVEL_NAME[j.orgLevel] || '') + '最高领导职务，表现突出时可调任上级机关。</div>';
     } else {
@@ -314,6 +319,7 @@
     h += '<div class="kv-grid">' +
       kv('军种', esc(j.service || (j.company || '').replace('中国人民解放军', ''))) +
       kv('兵种/部队', esc(j.branch || '—')) +
+      kv('发展路径', esc(G.milTrackName ? G.milTrackName(j.milTrack || 'cmd') : '指挥管理')) +
       kv('军衔', esc(j.ladder[j.rankI] ? j.ladder[j.rankI].n : j.rankName)) +
       (postInfo ? kv('职务级别', esc(postInfo.post + '（' + postInfo.grade + '）')) : kv('身份', '义务兵 / 士官')) +
       kv('月薪', '¥' + U.money(j.salary)) +
@@ -331,6 +337,7 @@
     } else {
       h += '<div class="hr"></div><div class="note">你已到达该序列的最高军衔。</div>';
     }
+    h += '<div class="note" style="margin-top:8px">军旅发展路径细分：' + G.MIL_TRACKS.map(function (t) { return '<b>' + esc(t.n) + '</b>（' + esc(t.desc) + '）'; }).join('；') + '。可在「主动行动」中选择路径或参加演训比武。</div>';
     /* 序列 */
     h += '<div class="hr"></div><div class="section-title">' + (j.id === 'officer' ? '军官军衔与职务级别' : '士兵军衔序列') + '</div><div class="list-rows">';
     j.ladder.forEach(function (st, i) {
@@ -531,8 +538,11 @@
         kv('配偶月收入', '¥' + U.money(m.income || 0)) +
         kv('籍贯', esc((m.province || '') + (m.city ? ' · ' + m.city : ''))) +
         kv('彩礼', m.bridePrice ? '¥' + U.money(m.bridePrice) + '（' + esc(m.province || '') + '习俗）' : '象征性') +
+        kv('夫妻共同财产', '婚后双方收入合并入家庭账户' + (m.jointTotal ? ' · 配偶累计贡献 ¥' + U.money(m.jointTotal) : '')) +
+        kv('婚姻风险', s.affair ? '<span class="tag pink">婚外情中 · 被发现将净身出户</span>' : (m.cheat ? '<span class="tag">配偶行踪反常</span>' : '稳定')) +
         '</div>' +
-        (m.brideCustom ? '<div class="note" style="margin-top:8px">' + esc(m.province || '') + '婚俗：' + esc(m.brideCustom) + '</div>' : '');
+        (m.brideCustom ? '<div class="note" style="margin-top:8px">' + esc(m.province || '') + '婚俗：' + esc(m.brideCustom) + '</div>' : '') +
+        '<div class="note" style="margin-top:6px">婚后配偶月收入 ¥' + U.money(m.income || 0) + ' 属于夫妻共同财产，每月自动并入家庭账户。双方都可能出轨：你可在「主动行动」中发展婚外情（被发现将净身出户），配偶也可能出轨（被你发现后对方净身出户）。</div>';
     } else {
       html += '<div class="empty">' + (s.age >= G.marryAge(s)
         ? '未婚。可在「人生 → 主动行动」中进入<b>相亲市场</b>，按条件筛选对象并提亲。彩礼按对方所在省份习俗给付。'
@@ -545,10 +555,17 @@
     if (s.children.length) {
       html += '<div class="list-rows">';
       s.children.forEach(function (c) {
+        var tl = G.childTalent(c.talentKey);
+        var last = c.lifeLog && c.lifeLog.length ? c.lifeLog[c.lifeLog.length - 1] : (c.futurePath ? '方向：' + c.futurePath : '正在成长');
         html += '<div class="row"><div class="row-main"><div class="row-title">' + esc(c.name) +
-          '<span class="tag blue">' + c.gender + '</span></div><div class="row-sub">' + c.age + ' 岁</div></div></div>';
+          '<span class="tag blue">' + c.gender + '</span><span class="tag">' + c.age + ' 岁</span>' +
+          '<span class="tag gold">' + tl.n + '天赋 ' + c.talentScore + '</span></div>' +
+          '<div class="row-sub">培养等级 ' + (c.talentLv || 0) + ' · 亲子关系 ' + Math.round(c.bond || 0) + '/100 · ' + esc(last) + '</div>' +
+          '<div class="meter"><i style="width:' + U.clamp(c.talentScore || 0, 0, 100) + '%"></i></div></div></div>';
       });
-      html += '</div>';
+      html += '</div>' +
+        '<div class="fin-actions" style="margin-top:8px"><button class="btn btn-sm btn-primary" data-act="do-action" data-k="child_train">培养子女</button></div>' +
+        '<div class="note" style="margin-top:6px">每个孩子每年可重点培养一次；6/12/15/18/22 岁会触发大事并征求你的意见。你的选择会影响其天赋、亲子关系与未来人生道路。</div>';
     } else {
       html += '<div class="empty">暂无子女</div>';
     }
@@ -867,6 +884,34 @@
         '<div class="result-label">' + esc(p.eyebrow || '') + '</div>' +
         '<div class="result-text">' + esc(p.desc) + '</div></div>';
       foot = '<button class="btn btn-primary" data-act="close-info">继 续</button>';
+    } else if (p.kind === 'death') {
+      var sm = p.summary || {};
+      body = '<div class="death-score"><div class="ds-title">' + esc(sm.title || '人生总结') + '</div>' +
+        '<div class="ds-num">人生评分 ' + (sm.score || 0) + ' / 100 · 第 ' + (sm.generation || 1) + ' 代</div></div>' +
+        '<div class="death-summary">' +
+        '<div class="death-item"><span>生卒</span><b>' + (sm.birthYear || '—') + ' — ' + (sm.deathYear || '—') + '（享年 ' + (sm.age || 0) + ' 岁）</b></div>' +
+        '<div class="death-item"><span>离世原因</span><b>' + esc(sm.reason || '—') + '</b></div>' +
+        '<div class="death-item"><span>出生地</span><b>' + esc(sm.place || '—') + '</b></div>' +
+        '<div class="death-item"><span>最高学历</span><b>' + esc(sm.degree || '无') + '</b></div>' +
+        '<div class="death-item"><span>最终事业</span><b>' + esc(sm.finalJob || '无') + '</b></div>' +
+        '<div class="death-item"><span>净资产</span><b>¥' + U.money(sm.netWorth || 0) + '</b></div>' +
+        '<div class="death-item"><span>婚姻</span><b>' + (sm.marriage ? esc(sm.marriage) : '未婚/离异') + '</b></div>' +
+        '<div class="death-item"><span>子女</span><b>' + (sm.children || 0) + ' 人</b></div>' +
+        '<div class="death-item"><span>荣誉</span><b>' + (sm.honors || 0) + ' 项</b></div>' +
+        '<div class="death-item"><span>政治面貌</span><b>' + esc(sm.party || '群众') + '</b></div>' +
+        '</div>' +
+        '<div class="note" style="margin-top:8px">这一生的足迹：' + esc((sm.highlights || []).join('；') || '平平淡淡才是真') + '。</div>';
+      if (s && s.children && s.children.length) {
+        body += '<div class="hr"></div><div class="section-title">子女（可继承其一继续家族人生）</div><div class="list-rows">';
+        s.children.forEach(function (c) {
+          var last = c.lifeLog && c.lifeLog.length ? c.lifeLog[c.lifeLog.length - 1] : '尚在成长';
+          body += '<div class="row"><div class="row-main"><div class="row-title">' + esc(c.name) + '<span class="tag blue">' + c.gender + '</span><span class="tag">' + c.age + ' 岁</span></div>' +
+            '<div class="row-sub">' + G.childTalent(c.talentKey).n + '天赋 ' + c.talentScore + ' · 培养等级 ' + c.talentLv + ' · 亲子关系 ' + Math.round(c.bond) + ' · ' + esc(last) + '</div></div></div>';
+        });
+        body += '</div><div class="note" style="margin-top:8px">选择「继承子女继续游玩」后，将由其中一位子女接续人生，并按 10%—30% 超额累进缴纳继承税后继承你的净资产。</div>';
+      }
+      foot = (p.canInherit ? '<button class="btn btn-primary" data-act="death-inherit">继承子女继续游玩</button>' : '') +
+        '<button class="btn btn-ghost" data-act="death-end">结束这一生</button>';
     } else if (p.kind === 'market') {
       body = '<div class="note" style="margin-bottom:12px">' + esc(p.desc) + '</div><div class="market-grid">';
       p.cands.forEach(function (c, i) {
@@ -967,7 +1012,8 @@
       gender: '男',
       province: '', city: '', county: '',
       clsKey: '', structKey: '',
-      name: ''
+      name: '',
+      attrBonus: { int: 0, con: 0, cha: 0, eq: 0, mor: 0, luck: 0 }
     };
     var clsOpts = G.FAMILY_CLASSES.map(function (c) {
       return '<button class="choice-card" data-act="set-cls" data-k="' + c.key + '"><div class="c-name">' + c.name +
@@ -1002,6 +1048,8 @@
       '</div>' +
       '<div class="note" style="margin-bottom:14px">共收录 ' + G.regionMeta.provinces + ' 个省级行政区、' +
       G.regionMeta.cities + ' 个地级行政区、' + G.regionMeta.counties + ' 个县级行政区。</div>' +
+      '<div class="section-title">自主属性加点（共 20 点，可自由分配）</div>' +
+      '<div id="setup-attrs"></div>' +
       '<div class="section-title">家庭阶层</div><div class="choice-cards" style="margin-bottom:14px">' + clsOpts + '</div>' +
       '<div class="section-title">家庭结构</div><div class="choice-cards">' + stOpts + '</div>' +
       '</div>' +
@@ -1018,7 +1066,32 @@
       fillCounties();
       var ni = $('setup-name');
       if (ni) ni.addEventListener('input', updateSetupAvatar);
+      renderSetupAttrs();
     }, 0);
+  }
+
+  var ATTR_META = [
+    { k: 'int', n: '智力', d: '学习与考试' }, { k: 'con', n: '体质', d: '健康与吃苦' },
+    { k: 'cha', n: '魅力', d: '相亲与人缘' }, { k: 'eq', n: '情商', d: '交际与晋升' },
+    { k: 'mor', n: '品德', d: '声誉与入党' }, { k: 'luck', n: '运气', d: '机遇与意外' }
+  ];
+  function attrUsed() {
+    var u = 0;
+    ATTR_META.forEach(function (a) { u += (setup.attrBonus[a.k] || 0); });
+    return u;
+  }
+  function renderSetupAttrs() {
+    var box = $('setup-attrs');
+    if (!box) return;
+    var left = 20 - attrUsed();
+    box.innerHTML = '<div class="attr-alloc">' + ATTR_META.map(function (a) {
+      var v = setup.attrBonus[a.k] || 0;
+      return '<div class="attr-alloc-row"><div><div class="nm">' + a.n + '</div><div class="note" style="font-size:11px">' + a.d + '</div></div>' +
+        '<button class="mini-round" data-act="attr-minus" data-k="' + a.k + '"' + (v <= 0 ? ' disabled' : '') + '>−</button>' +
+        '<span class="val">+' + v + '</span>' +
+        '<button class="mini-round" data-act="attr-plus" data-k="' + a.k + '"' + (left <= 0 ? ' disabled' : '') + '>＋</button></div>';
+    }).join('') + '</div>' +
+      '<div class="note" style="margin-bottom:14px">剩余可分配点数：<b id="setup-attr-left">' + left + '</b> / 20。属性影响考试、健康、相亲成功率、晋升与机遇，分配后开局即生效。</div>';
   }
 
   function updateSetupAvatar() {
@@ -1054,7 +1127,8 @@
     var cfg = {
       gender: setup.gender, name: (nameInput && nameInput.value.trim()) || '',
       province: prov || undefined, city: city || undefined, county: county || undefined,
-      clsKey: setup.clsKey || undefined, structKey: setup.structKey || undefined
+      clsKey: setup.clsKey || undefined, structKey: setup.structKey || undefined,
+      attrBonus: setup.attrBonus || undefined
     };
     if (!cfg.province) {
       var r = G.randomOrigin();
@@ -1070,13 +1144,73 @@
     G.toast('人生开始了', 'good');
   }
 
+  /* ---------------- 党派与党支部 ---------------- */
+  function renderParty() {
+    var s = G.state;
+    if (!s || !s.partyInfo) return;
+    var pi = s.partyInfo, pol = s.politics || { powers: {}, history: [], coups: 0 };
+    var html = '<div class="card"><div class="card-head"><h3>政治面貌</h3><div class="card-tools"><span class="tag gold">' + esc(G.partyNameOf(s)) + '</span></div></div>';
+    html += '<div class="kv-grid">' +
+      kv('当前身份', esc(G.partyNameOf(s))) +
+      kv('入党/入团年份', pi.joinedYear ? pi.joinedYear + ' 年' : '—') +
+      kv('党支部', pi.branch ? esc(pi.branch.name) : '—') +
+      kv('支部职务', pi.role ? esc(pi.role) : (pi.party === 'ccp' ? '普通党员' : '—')) +
+      kv('支部贡献', pi.branchScore || 0) +
+      kv('支部活动', (pi.activities || 0) + ' 次') +
+      '</div>';
+    html += '<div class="note" style="margin-top:8px">初中阶段可申请加入共青团；大学期间可申请加入中国共产党或民主党派。公务员系统中，市长（厅局级正职）直至国家主席等领导职务均要求中共党员身份；民主党派可参政议政、参与政治博弈，但不能担任市长及以上政府正职。</div>';
+    var btns = '';
+    if (pi.party === '群众' && s.age >= 13 && s.age <= 15 && (s.phase === 'junior' || G.isStudent(s))) btns += '<button class="btn btn-sm btn-primary" data-act="do-action" data-k="join_league">申请加入共青团</button>';
+    if (pi.party !== 'ccp' && (s.phase === 'college' || s.phase === 'grad')) btns += '<button class="btn btn-sm btn-primary" data-act="do-action" data-k="apply_party">' + (pi.party === '群众' || pi.party === '共青团' ? '申请入党 / 民主党派' : '申请加入中国共产党') + '</button>';
+    if (pi.party === 'ccp' && pi.branch) {
+      if (pi.lastActivityYear !== s.date.y) btns += '<button class="btn btn-sm btn-ghost" data-act="do-action" data-k="branch_act">参加党支部活动</button>';
+      if (pi.role !== '党支部书记') btns += '<button class="btn btn-sm btn-primary" data-act="do-action" data-k="branch_election">竞选党支部书记</button>';
+    }
+    if (btns) html += '<div class="fin-actions" style="margin-top:10px">' + btns + '</div>';
+    else if (pi.party === 'ccp' && pi.role === '党支部书记') html += '<div class="note" style="margin-top:8px">你已担任党支部书记，可继续参加支部活动积累声望。</div>';
+    html += '</div>';
+
+    if (pi.party === 'ccp' && pi.branch) {
+      var membersHtml = '';
+      var names = []; for (var i = 0; i < 5; i++) names.push(G.randomName(U.chance(0.5) ? '男' : '女'));
+      membersHtml = '<div class="branch-box"><div class="org-dept-head"><span>' + esc(pi.branch.name) + '</span><span class="tag">' + pi.branch.members + ' 名党员</span></div>' +
+        '<div class="row-sub">支部书记：' + esc(pi.role === '党支部书记' ? s.name : (pi.branch.secretary || '—')) + ' · 你的支部贡献 ' + (pi.branchScore || 0) + ' · 参加活动 ' + (pi.activities || 0) + ' 次</div>' +
+        '<div class="note" style="margin-top:6px">支部党员：' + esc(names.join('、')) + ' 等</div>' +
+        '<div class="note" style="margin-top:4px">竞选党支部书记需要：声誉、情商、品德与支部贡献。当选后可获得荣誉与更高政治声望，是走向领导岗位的重要资历。</div></div>';
+      html += '<div class="card"><div class="card-head"><h3>党支部</h3></div>' + membersHtml + '</div>';
+    }
+
+    /* 势力看板 */
+    html += '<div class="card"><div class="card-head"><h3>党派势力看板</h3><div class="card-tools"><span class="tag">夺权/博弈 ' + (pol.coups || 0) + ' 次</span></div></div>';
+    var sorted = G.PARTIES.slice().sort(function (a, b) { return (pol.powers[b.k] || 0) - (pol.powers[a.k] || 0); });
+    html += '<div class="party-bar">' + sorted.map(function (p) {
+      var v = Math.max(0, pol.powers[p.k] || 0);
+      return '<i style="width:' + U.clamp(v, 0, 100) + '%;background:' + p.color + '" title="' + esc(p.short) + '"></i>';
+    }).join('') + '</div>';
+    sorted.forEach(function (p) {
+      var v = Math.max(0, pol.powers[p.k] || 0);
+      html += '<div class="party-row"><span class="party-dot" style="background:' + p.color + '"></span><span class="pname">' + esc(p.n) + (pi.party === p.k ? ' <span class="tag green">你的党派</span>' : '') + '</span><span class="pwr">' + v + '%</span></div>';
+    });
+    html += '<div class="note" style="margin-top:8px">每年有一定概率发生其他党派夺权/扩张影响力的政治博弈；你的应对会改变各党势力对比与个人声誉。选票与人心，是长期博弈的结果。</div>';
+    if (pol.history && pol.history.length) {
+      html += '<div class="hr"></div><div class="section-title">党派动态</div><div class="list-rows">';
+      pol.history.slice(-8).reverse().forEach(function (hh) {
+        var pp = G.partyByKey(hh.party);
+        html += '<div class="row"><div class="row-main"><div class="row-title">' + hh.year + ' 年 · ' + esc(pp ? pp.short : '') + '夺权攻势</div><div class="row-sub">' + esc(hh.text) + '</div></div></div>';
+      });
+      html += '</div>';
+    }
+    html += '</div>';
+    $('party-body').innerHTML = html;
+  }
+
   /* ---------------- 主渲染（分块容错） ---------------- */
   function renderAll() {
     if (!G.state) return;
     var errs = [];
     var steps = [
       ['顶栏', renderTop], ['人生', renderLife], ['学业', renderEdu],
-      ['事业', renderWork], ['财务', renderFinance], ['家庭', renderFamily], ['档案', renderProfile],
+      ['事业', renderWork], ['财务', renderFinance], ['家庭', renderFamily], ['党派', renderParty], ['档案', renderProfile],
       ['属性', renderAttrs], ['目标', renderGoals], ['弹窗', renderModal]
     ];
     steps.forEach(function (p) {
@@ -1155,6 +1289,22 @@
       if (act === 'close-info') {
         G.resolvePending(null);
         renderAll();
+        return;
+      }
+      if (act === 'death-inherit') {
+        var ns = G.openInheritChoice(s);
+        if (ns) { renderAll(); G.toast('你继承了 ' + ns.name + ' 的人生，家族进入第 ' + ns.generation + ' 代', 'good'); }
+        else if (s && s.pending) renderAll();
+        return;
+      }
+      if (act === 'death-end') {
+        G.clearSave();
+        G.state = null;
+        $('modal-layer').classList.add('hidden');
+        $('app').classList.add('hidden');
+        $('app').style.display = 'none';
+        $('boot').classList.remove('hidden');
+        $('boot').style.display = 'flex';
         return;
       }
       if (act === 'open-actions') { openActions(); return; }
@@ -1260,6 +1410,17 @@
           G.consume(fa);
         }
         renderAll();
+        return;
+      }
+      if (act === 'attr-plus' || act === 'attr-minus') {
+        if (!setup || !setup.attrBonus) return;
+        var ak = el.getAttribute('data-k');
+        if (act === 'attr-plus') {
+          if (attrUsed() < 20) setup.attrBonus[ak] = (setup.attrBonus[ak] || 0) + 1;
+        } else {
+          setup.attrBonus[ak] = Math.max(0, (setup.attrBonus[ak] || 0) - 1);
+        }
+        renderSetupAttrs();
         return;
       }
       if (act === 'start-game') { startGame(); return; }
