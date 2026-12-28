@@ -449,16 +449,29 @@
     var ladder = j.ladder;
     var pay = G.payroll ? G.payroll(j.salary || 0) : { employee: { total: 0 }, employer: { total: 0 }, tax: 0, net: j.salary || 0 };
     var insured = j.insured !== false && j.special !== 'biz';
+    var isProb = !!j.probation;
+    var probMonths = j.probationMonths || 0;
+    var probTotal = j.probationTotal || 3;
+    var probAvg = isProb ? (probMonths ? Math.round((j.probAcc || 0) / probMonths) : 0) : 0;
+    var certOk = !j.certNeed || G.hasCert(s, j.certNeed);
     var h = '<div class="kv-grid">' +
       kv('单位', esc(j.org || j.company || '—')) +
+      kv('部门 / 岗位', esc((j.dept ? j.dept + ' · ' : '') + (j.position || j.rankName))) +
       kv('岗位方向', esc(j.track || '—')) +
-      kv('职级/岗位', esc(j.rankName)) +
-      kv('月薪（应发）', '¥' + U.money(j.salary)) +
+      kv('员工状态', isProb ? '<span class="tag gold">' + (j.campus ? '实习期/试用期' : '试用期') + '</span> ' + probMonths + '/' + probTotal + ' 个月' : '<span class="tag green">正式员工</span>' + (j.campus ? '（校招）' : '')) +
+      kv('月薪（应发）', '¥' + U.money(j.salary) + (isProb && j.salaryBase ? ' <small>（转正后 ¥' + U.money(j.salaryBase) + '）</small>' : '')) +
       kv('五险一金', insured ? '<span class="tag green">单位缴纳</span> 个人扣 ¥' + U.money(pay.employee.total) + ' · 单位缴 ¥' + U.money(pay.employer.total) : '<span class="tag">未缴纳</span>') +
       kv('个税 / 实发', '¥' + U.money(pay.tax) + ' / <b>¥' + U.money(pay.net) + '</b>') +
       kv('任职时间', Math.floor(j.months / 12) + ' 年 ' + (j.months % 12) + ' 个月') +
+      (j.needEdu ? kv('岗位学历要求', esc(j.needEdu)) : '') +
       (j.concurrent && j.concurrent.length ? kv('兼任', esc(j.concurrent.join('、'))) : '') +
       '</div>';
+    if (isProb) {
+      h += '<div class="note" style="margin-top:8px">试用期/实习期考核：已进行 ' + probMonths + ' / ' + probTotal + ' 个月 · 平均考核分 <b>' + probAvg + '</b>（需 ≥62 分）。试用期工资为转正工资的 80%（转正后 ¥' + U.money(j.salaryBase) + '），试用期内不参与晋升。' +
+        (j.certNeed ? '<br>岗位证书要求：<b>' + esc(j.certNeed) + '</b> — ' + (certOk ? '<span class="tag green">已取得</span>' : '<span class="tag pink">未取得</span> ' + (j.campus ? '校招可先入职后考，须在转正前取得' : '社招须持证上岗')) : '') +
+        (j.probationExtends ? '<br>已延长试用期 ' + j.probationExtends + ' 次（再次考核不通过将被解除劳动合同）。' : '') +
+        '</div>';
+    }
     var next = ladder[j.rankI + 1];
     if (next) {
       var need = (ladder[j.rankI].y || 2) * 12;

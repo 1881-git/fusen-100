@@ -777,15 +777,18 @@
   }
 
   function afterGraduate(s) {
-    var cs = jobCandidates(s);
-    var opts = cs.map(function (c) {
+    var pool = G.COMPANIES.slice();
+    var comps = [];
+    for (var ci = 0; ci < 6; ci++) {
+      var co = pool.splice(U.int(0, pool.length - 1), 1)[0];
+      if (co) comps.push(co);
+    }
+    var opts = comps.map(function (c) {
       return {
-        t: c.company + ' · ' + c.position,
-        d: c.industry + ' · 年薪 ' + c.payMin + '-' + c.payMax + ' 万 · ' + c.city,
-        note: c.match ? '专业对口' : '',
-        fx: {},
-        res: '你通过了' + c.company + '的校招面试。',
-        job: c
+        t: c.name + ' · 校园招聘',
+        d: c.industry + ' · ' + c.city + ' · 多部门多岗位（' + c.positions.length + ' 类岗位 + 职能岗位）· 学历要求 ' + c.need,
+        note: '校招',
+        co: c
       };
     });
     opts.push({ t: '报考公务员', d: '参加国考/省考（毕业后可报）', res: '你开始准备公务员考试。', action: 'civil' });
@@ -794,19 +797,12 @@
     opts.push({ t: '自主创业（大学生创业扶持基金 50 万元）', d: '选择创业方向，政府给 50 万启动资金', note: '50万基金', res: '你决定自己创业。', action: 'startup' });
 
     s.pending = {
-      kind: 'choice', eyebrow: '校 园 招 聘', title: '选择第一份工作',
-      desc: '校招季，多家企业来学校宣讲。同专业对口岗位入职免笔试；也可选择考公、考研、参军或自主创业（可申请 50 万元大学生创业扶持基金）。',
+      kind: 'choice', eyebrow: '校 园 招 聘', title: '选择要应聘的公司',
+      desc: '校招季，多家企业来学校宣讲。每家公司按自身业务设有多个部门与岗位，要求各不相同；校招对经验、年龄与证书放宽（证书可先入职再考），入职后需通过实习期/试用期考核才能转正；学历越高起薪越高。也可选择考公、考研、参军或自主创业（50 万基金）。',
       options: opts,
       onPick: function (i, opt) {
-        if (opt.job) {
-          var c = opt.job;
-          s.job = makeJob(s, c.careerId, 0);
-          s.job.company = c.company;
-          s.job.salary = Math.round(U.rand(c.payMin, c.payMax) * 10000 / 12);
-          s.job.salaryBase = s.job.salary;
-          addLog(s, 'work', '你入职' + c.company + '，岗位：' + c.position + (s.job.track ? '（' + s.job.track + '）' : '') + '，年薪约 ' + U.money(s.job.salary * 12) + '。', true);
-          s.phase = 'work';
-          s.jobHistory.push({ year: s.date.y, text: '入职' + c.company + ' · ' + c.position });
+        if (opt.co) {
+          openCompanyJobs(s, opt.co, true, function () { afterGraduate(s); });
         } else if (opt.action === 'civil') {
           startCivilExam(s);
         } else if (opt.action === 'postgrad') {
@@ -820,27 +816,190 @@
     };
   }
 
-  /* 校招岗位生成 */
-  function jobCandidates(s) {
-    var list = [];
-    var myMajors = G.careersForMajor(s.edu.major);
-    var pool = G.COMPANIES.slice();
-    for (var i = 0; i < 6; i++) {
-      var co = pool.splice(U.int(0, pool.length - 1), 1)[0];
-      if (!co) break;
-      var pos = U.pick(co.positions);
-      var careerId = guessCareerFromPosition(pos, myMajors, s.edu.major);
-      var payMin = co.payMin, payMax = co.payMax;
-      if (s.edu.uniTier >= 3) { payMin = Math.round(payMin * 0.78); payMax = Math.round(payMax * 0.85); }
-      else if (s.edu.uniTier >= 5) { payMin = Math.round(payMin * 0.6); payMax = Math.round(payMax * 0.7); }
+  /* ================= 企业招聘：多部门多岗位、入职条件与试用期 ================= */
+  function hashStr(str) {
+    var h = 0;
+    for (var i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) % 2147483647;
+    return h || 1;
+  }
+  /* 学历薪资系数：学历越高，同岗位起薪越高 */
+  G.eduSalaryFactor = function (degOrRank) {
+    var r = typeof degOrRank === 'number' ? degOrRank : (G.EDU_RANK[degOrRank] || 0);
+    if (r >= 7) return 1.38;
+    if (r >= 6) return 1.20;
+    if (r >= 5) return 1.00;
+    if (r >= 4) return 0.90;
+    if (r >= 3) return 0.82;
+    return 0.75;
+  };
+
+  function classifyPosition(pos) {
+    if (/财务|会计|审计|成本|资金|税务/.test(pos)) return { dept: '财务部', careerId: /审计/.test(pos) ? 'auditor' : 'accountant', cert: '初级会计职称', need: '本科', majors: ['会计学', '财务管理', '审计学', '金融学'], exp: 1, factor: 0.90 };
+    if (/人力资源|HR|招聘|薪酬|人事/.test(pos)) return { dept: '人力资源部', careerId: 'hr', cert: '', need: '本科', majors: ['人力资源管理', '心理学', '工商管理'], exp: 1, factor: 0.86 };
+    if (/法务|律师|合规|知识产权/.test(pos)) return { dept: '法务部', careerId: 'lawyer', cert: '法律职业资格证', need: '本科', majors: ['法学'], exp: 1, factor: 0.95 };
+    if (/教师|教研|学科|课程|讲师/.test(pos)) return { dept: '教学部', careerId: 'teacher_junior', cert: '教师资格证', need: '本科', majors: ['教育学', '汉语言文学', '数学', '英语'], exp: 0, factor: 0.90 };
+    if (/销售|客户经理|采销|渠道|商务/.test(pos)) return { dept: '销售部', careerId: 'sales', cert: /客户经理|渠道|商务/.test(pos) ? '驾驶证' : '', need: '大专', majors: ['市场营销', '工商管理', '经济学'], exp: 1, factor: 0.88 };
+    if (/市场|品牌|营销|运营|内容|策划|城市/.test(pos)) return { dept: /运营|内容/.test(pos) ? '运营部' : '市场部', careerId: 'marketing', cert: '', need: '大专', majors: ['市场营销', '新闻传播学', '工商管理'], exp: 1, factor: 0.86 };
+    if (/柜员|银行|金融科技|风险|精算|保险/.test(pos)) return { dept: '金融业务部', careerId: /柜员/.test(pos) ? 'banker' : 'accountant', cert: /风险|精算/.test(pos) ? '初级会计职称' : '', need: '本科', majors: ['金融学', '经济学', '会计学'], exp: 0, factor: 1.00 };
+    if (/建筑|土木|施工|造价|测量|工程管理|监理/.test(pos)) return { dept: '工程部', careerId: /造价/.test(pos) ? 'accountant' : 'civil_engineer', cert: /施工|工程管理|测量/.test(pos) ? '二级建造师' : '', need: '本科', majors: ['土木工程', '工程管理', '工程造价'], exp: 1, factor: 0.95 };
+    if (/设计|美术|动画|版面|UI|视觉/.test(pos)) return { dept: '设计部', careerId: 'designer', cert: '', need: '本科', majors: ['视觉传达设计', '工业设计', '动画'], exp: 0, factor: 0.90 };
+    if (/电气|电控|电工/.test(pos)) return { dept: '技术研发部', careerId: 'elec_engineer', cert: '电工证', need: '本科', majors: ['电气工程及其自动化', '自动化', '电子信息工程'], exp: 1, factor: 1.02 };
+    if (/机械|结构|整车|工艺|设备|质量|生产|制造|电芯|电池/.test(pos)) return { dept: '技术研发部', careerId: /质量/.test(pos) ? 'soe_staff' : 'mech_engineer', cert: /质量|安全/.test(pos) ? '计算机等级证书' : '', need: '本科', majors: ['机械工程', '车辆工程', '材料科学与工程', '自动化'], exp: 1, factor: 0.98 };
+    if (/研发|研究|有机合成|分析化学|生物实验|药物|临床|医药代表/.test(pos)) return { dept: '技术研发部', careerId: /临床|医药代表/.test(pos) ? 'pharmacist' : 'chemist', cert: /医药代表/.test(pos) ? '执业药师证' : '', need: '硕士', majors: ['药学', '化学', '生物科学', '临床医学'], exp: 1, factor: 1.02 };
+    if (/物流|仓储|配送|供应链/.test(pos)) return { dept: '供应链部', careerId: 'logistics', cert: '驾驶证', need: '大专', majors: ['物流管理', '供应链管理', '交通运输'], exp: 0, factor: 0.85 };
+    if (/算法|开发|软件|后端|前端|客户端|Java|C\+\+|嵌入式|硬件|版图|智能化|数据|网络|通信|控制|航电|总体|石油|化工/.test(pos)) {
+      var majors = ['计算机科学与技术', '软件工程', '电子信息工程', '自动化', '通信工程'];
+      return { dept: '技术研发部', careerId: guessCareerFromPosition(pos, majors, '计算机科学与技术'), cert: /网络|运维/.test(pos) ? '计算机等级证书' : '', need: /算法|研发/.test(pos) ? '硕士' : '本科', majors: majors, exp: 1, factor: 1.05 };
+    }
+    return { dept: '综合业务部', careerId: guessCareerFromPosition(pos, ['soe_staff'], ''), cert: '', need: '本科', majors: [], exp: 0, factor: 0.90 };
+  }
+
+  /* 根据公司自身业务生成多部门多岗位招聘计划 */
+  function genCompanyOpenings(s, co) {
+    var list = [], seen = {};
+    function add(pos, override) {
+      if (seen[pos]) return;
+      seen[pos] = 1;
+      var info = override || classifyPosition(pos);
+      var need = info.need || co.need || '本科';
+      if (!override && co.need === '硕士' && (G.EDU_RANK[need] || 5) < 6) need = '硕士';
+      var factor = info.factor || 0.95;
+      var pmin = Math.max(5, Math.round(co.payMin * factor * 10) / 10);
+      var pmax = Math.max(pmin + 1, Math.round(co.payMax * factor * 10) / 10);
+      var majors = info.majors || [];
+      var exp = info.exp != null ? info.exp : 1;
+      var cert = info.cert || '';
+      var headcount = 1 + (hashStr(co.name + pos) % 5);
+      var reqText = '学历' + need + (majors.length ? ' · ' + majors.slice(0, 2).join('/') + '等相关专业' : ' · 专业不限') +
+        (exp > 0 ? ' · ' + exp + '年以上经验' : ' · 应届可投') + (cert ? ' · 需持' + cert : '') + ' · 年龄40岁以下';
       list.push({
-        company: co.name, city: co.city, industry: co.industry, position: pos,
-        payMin: payMin, payMax: payMax, careerId: careerId,
-        match: myMajors.indexOf(careerId) >= 0
+        company: co.name, city: co.city, industry: co.industry,
+        deptKey: info.dept, deptName: info.dept, position: pos, careerId: info.careerId,
+        cert: cert, needEdu: need, majors: majors, minExp: exp,
+        payMin: pmin, payMax: pmax, headcount: headcount, reqText: reqText
       });
     }
+    co.positions.forEach(function (pos) { add(pos); });
+    /* 公司必需的职能部门（根据行业调整岗位名称） */
+    add('财务会计', { dept: '财务部', careerId: 'accountant', cert: '初级会计职称', need: '本科', majors: ['会计学', '财务管理', '审计学'], exp: 1, factor: 0.90 });
+    add('人力资源专员', { dept: '人力资源部', careerId: 'hr', cert: '', need: '本科', majors: ['人力资源管理', '心理学', '工商管理'], exp: 1, factor: 0.86 });
+    var salesTitle = /金融|保险/.test(co.industry) ? '客户经理' : /互联网|软件|IT|游戏/.test(co.industry) ? '商务拓展经理' : /快消|零售|家电|食品|汽车|新能源/.test(co.industry) ? '区域销售经理' : '市场专员';
+    add(salesTitle, { dept: /市场/.test(salesTitle) ? '市场部' : '销售部', careerId: /销售|客户经理|商务/.test(salesTitle) ? 'sales' : 'marketing', cert: /客户经理|销售/.test(salesTitle) ? '驾驶证' : '', need: '大专', majors: ['市场营销', '工商管理', '经济学'], exp: 1, factor: 0.88 });
+    add('销售代表', { dept: '销售部', careerId: 'sales', cert: '', need: '大专', majors: [], exp: 0, factor: 0.82 });
+    var opsTitle = /物流|供应链/.test(co.industry) ? '供应链专员' : /教育/.test(co.industry) ? '课程顾问' : '运营专员';
+    add(opsTitle, { dept: /供应链/.test(opsTitle) ? '供应链部' : '运营部', careerId: /供应链/.test(opsTitle) ? 'logistics' : 'marketing', cert: '', need: '大专', majors: [], exp: 0, factor: 0.85 });
+    add('行政专员', { dept: '综合管理部', careerId: 'soe_staff', cert: '', need: '大专', majors: [], exp: 0, factor: 0.82 });
+    if (co.payMax >= 22 || /金融|能源|汽车|地产|医药|通信/.test(co.industry)) add('法务专员', { dept: '法务部', careerId: 'lawyer', cert: '法律职业资格证', need: '本科', majors: ['法学'], exp: 1, factor: 0.95 });
+    if (/互联网|游戏|消费电子|家电|汽车/.test(co.industry)) add('视觉设计师', { dept: '设计部', careerId: 'designer', cert: '', need: '本科', majors: ['视觉传达设计', '工业设计', '数字媒体艺术'], exp: 0, factor: 0.90 });
     return list;
   }
+
+  /* 判断是否符合某岗位入职条件（校招放宽：经验/年龄/证书豁免，证书可入职后考） */
+  function evalOpening(s, op, campus) {
+    var unmet = [];
+    var rank = G.eduRank(s);
+    var needRank = G.EDU_RANK[op.needEdu] || 5;
+    if (rank < needRank) unmet.push('学历需' + op.needEdu + '及以上');
+    if (!campus) {
+      var majorOk = !op.majors.length || op.majors.indexOf(s.edu.major) >= 0 || G.careersForMajor(s.edu.major).indexOf(op.careerId) >= 0;
+      if (!majorOk && (s.stat.yearsWorked || 0) < op.minExp + 3) unmet.push('专业不对口');
+      if ((s.stat.yearsWorked || 0) < op.minExp) unmet.push('需' + op.minExp + '年以上工作经验');
+      if (op.cert && !G.hasCert(s, op.cert)) unmet.push('需持' + op.cert);
+      if (s.age > 40) unmet.push('年龄超过40岁');
+    }
+    return { ok: !unmet.length, unmet: unmet, certLater: (campus && op.cert && !G.hasCert(s, op.cert)) ? op.cert : '' };
+  }
+
+  function hireIntoJob(s, op, campus) {
+    var j = makeJob(s, op.careerId, 0);
+    j.company = op.company; j.org = op.company;
+    j.dept = op.deptName; j.deptKey = op.deptKey; j.position = op.position;
+    j.rankName = op.position + ' · ' + op.deptName;
+    j.campus = !!campus; j.needEdu = op.needEdu;
+    var factor = G.eduSalaryFactor(s.edu.degree);
+    var annual = U.rand(op.payMin, op.payMax) * factor;
+    var full = Math.max(2500, Math.round(annual * 10000 / 12 / 100) * 100);
+    j.salaryBase = full;
+    j.salary = Math.round(full * 0.8);
+    j.probation = true; j.regular = false;
+    j.probationTotal = campus ? 6 : 3; j.probationMonths = 0; j.probAcc = 0; j.probationExtends = 0;
+    j.certNeed = (op.cert && !G.hasCert(s, op.cert)) ? op.cert : '';
+    j.insured = true; j.perf = 60;
+    s.job = j; s.phase = 'work';
+    addLog(s, 'work', '你通过' + (campus ? '校园招聘' : '社会招聘') + '入职' + op.company + '·' + op.deptName + '·' + op.position + '（' + s.edu.degree + '学历系数 ×' + factor.toFixed(2) + '）。转正后月薪 ¥' + U.money(full) + '，试用期按 80% 发放即 ¥' + U.money(j.salary) + '。' +
+      (campus ? '试用期/实习期 ' + j.probationTotal + ' 个月，考核≥62分转正' : '试用期 ' + j.probationTotal + ' 个月，考核≥62分转正') +
+      (j.certNeed ? '，且须取得「' + j.certNeed + '」' + (campus ? '（校招可入职后考）' : '') : '') + '。', true);
+    s.jobHistory.push({ year: s.date.y, text: '入职' + op.company + ' · ' + op.deptName + ' · ' + op.position + '（' + (campus ? '校招' : '社招') + '）' });
+    return j;
+  }
+
+  function openCompanyJobs(s, co, campus, backFn) {
+    var openings = genCompanyOpenings(s, co);
+    var opts = openings.map(function (op) {
+      var ev = evalOpening(s, op, campus);
+      return {
+        t: op.deptName + ' · ' + op.position,
+        d: '招 ' + op.headcount + ' 人 · 年薪 ' + op.payMin + '-' + op.payMax + ' 万 · ' + op.reqText + ' ｜ ' + (ev.ok ? (ev.certLater ? '符合（' + ev.certLater + '可入职后考）' : '符合条件') : '不符合：' + ev.unmet.join('、')),
+        note: ev.ok ? '可投递' : '不符合',
+        op: op
+      };
+    });
+    if (backFn) opts.push({ t: '← 返回上一级', d: '重新选择公司/去向', back: true });
+    s.pending = {
+      kind: 'choice', eyebrow: (campus ? '校 园 招 聘' : '社 会 招 聘') + ' · ' + co.name, title: co.name + ' 在招岗位（' + openings.length + ' 个）',
+      desc: co.industry + ' · ' + co.city + ' · 企业学历要求 ' + co.need + '。岗位与部门根据公司自身业务需要生成，不同部门岗位的学历、专业、经验、证书要求各不相同。' +
+        (campus ? '校招只看学历，经验/年龄/证书放宽，证书可先入职后考。' : '社招须同时满足学历、专业、工作经验、证书与年龄要求。') +
+        '学历薪资系数：大专 0.90 / 本科 1.00 / 硕士 1.20 / 博士 1.38。入职后均有 ' + (campus ? '6' : '3') + ' 个月试用期/实习期，考核通过才能转正。',
+      options: opts,
+      onPick: function (i, opt) {
+        if (opt.back) return backFn();
+        var ev = evalOpening(s, opt.op, campus);
+        if (!ev.ok) {
+          if (G.toast) G.toast('未通过筛选：' + ev.unmet.join('、'), 'bad');
+          addLog(s, 'work', '你投递了' + co.name + '·' + opt.op.deptName + '·' + opt.op.position + '，但不符合入职条件：' + ev.unmet.join('、') + '。');
+          openCompanyJobs(s, co, campus, backFn);
+          return;
+        }
+        hireIntoJob(s, opt.op, campus);
+      }
+    };
+  }
+  G.genCompanyOpenings = genCompanyOpenings;
+  G.evalOpening = evalOpening;
+  G.afterGraduate = afterGraduate;
+
+  /* 试用期/实习期按月考核 */
+  function updateProbation(s, job) {
+    job.probationMonths = (job.probationMonths || 0) + 1;
+    var certOk = !job.certNeed || G.hasCert(s, job.certNeed);
+    var monthly = U.clamp(45 + (job.perf || 60) * 0.4 + (s.attrs.int + s.attrs.eq + s.attrs.con) / 30 + (job.certNeed && certOk ? 12 : 0) + U.rand(-6, 10), 0, 100);
+    job.probAcc = (job.probAcc || 0) + monthly;
+    if (job.probationMonths >= (job.probationTotal || 3)) {
+      var avg = Math.round(job.probAcc / job.probationMonths);
+      job.probationAvg = avg;
+      if (avg >= 62 && certOk) {
+        job.probation = false; job.regular = true;
+        job.salary = job.salaryBase;
+        addLog(s, 'work', '试用期/实习期考核通过（平均 ' + avg + ' 分），你正式转正为' + job.company + '·' + job.dept + '的' + job.position + '，月薪恢复为 ¥' + U.money(job.salaryBase) + '。', true);
+        if (s.honors) s.honors.push({ name: '转正 · ' + job.company + job.position, year: s.date.y, age: s.age });
+        if (G.toast) G.toast('考核通过，正式转正！', 'good');
+      } else {
+        job.probationExtends = (job.probationExtends || 0) + 1;
+        var why = !certOk ? '未取得岗位要求的「' + job.certNeed + '」' : '考核平均仅 ' + avg + ' 分（需≥62）';
+        if (job.probationExtends >= 2) {
+          addLog(s, 'work', '试用期再次考核未通过（' + why + '），公司决定不予转正并解除劳动合同，你失去了这份工作。', true);
+          if (G.toast) G.toast('试用期未通过，被辞退', 'bad');
+          s.job = null;
+        } else {
+          job.probationTotal = (job.probationTotal || 3) + 3;
+          job.probAcc = 0; job.probationMonths = 0;
+          addLog(s, 'work', '试用期考核未通过（' + why + '），公司决定延长试用期 3 个月。' + (certOk ? '' : '请尽快考取「' + job.certNeed + '」，') + '延长期考核达标后才能转正。', true);
+          if (G.toast) G.toast('试用期延长3个月：' + why, 'bad');
+        }
+      }
+    }
+  }
+  G.updateProbation = updateProbation;
 
   function guessCareerFromPosition(pos, majors, majorName) {
     if (/算法/.test(pos)) return 'algorithm_engineer';
@@ -2752,6 +2911,7 @@
      ========================================================== */
   function tryPromote(s) {
     var job = s.job;
+    if (job && job.probation) return; /* 试用期未转正，不参与晋升 */
     if (!job) return;
     if (job.special === 'civil') { tryCivilPromote(s, job); return; }
     if (job.special === 'biz') return;
@@ -2846,6 +3006,7 @@
       s.job.totalMonths++;
       if (s.job.special === 'civil' || (s.job.org && s.job.leader)) s.job.posMonths++;
       s.stat.yearsWorked += 1 / 12;
+      if (s.job.probation) updateProbation(s, s.job);
     }
     /* ---- 夫妻共同财产：婚后配偶收入并入家庭账户 ---- */
     if (s.marriage) {
@@ -3539,26 +3700,19 @@
     }
     if (k === 'jobhunt') {
       if (G.isStudent(s)) { G.toast('在校学生以学业为重。', 'bad'); return; }
-      var cands = jobCandidates(s);
-      var opts = cands.map(function (c) {
-        return {
-          t: c.company + ' · ' + c.position, d: c.industry + ' · 年薪 ' + c.payMin + '-' + c.payMax + ' 万', job: c,
-          res: '你入职' + c.company + '。'
-        };
-      });
-      if (!opts.length) return;
+      var pool = G.COMPANIES.slice(), comps = [];
+      for (var ci = 0; ci < 6; ci++) {
+        var co = pool.splice(U.int(0, pool.length - 1), 1)[0];
+        if (co) comps.push(co);
+      }
       return beginChoice(s, {
-        eyebrow: '社 会 招 聘', title: '投简历',
-        desc: '社招更看重经验。选择一家公司：',
-        options: opts,
+        eyebrow: '社 会 招 聘', title: '选择要应聘的公司',
+        desc: '每家公司按自身业务设有多个部门与岗位，要求各不相同。社招入职需满足学历、专业、工作经验、证书与年龄条件；校招除外（校招可先入职后考证）。入职后均有试用期，考核通过才能转正；学历越高起薪越高。',
+        options: comps.map(function (c) {
+          return { t: c.name + ' · ' + c.city, d: c.industry + ' · 多部门多岗位在招', co: c };
+        }),
         onPick: function (i, opt) {
-          s.job = makeJob(s, opt.job.careerId, 0);
-          s.job.company = opt.job.company;
-          s.job.salary = Math.round(U.rand(opt.job.payMin, opt.job.payMax) * 10000 / 12);
-          s.job.salaryBase = s.job.salary;
-          s.phase = 'work';
-          addLog(s, 'work', '你入职' + opt.job.company + '，岗位' + opt.job.position + (s.job.track ? '（' + s.job.track + '）' : '') + '。', true);
-          s.jobHistory.push({ year: s.date.y, text: '入职' + opt.job.company + ' · ' + opt.job.position });
+          openCompanyJobs(s, opt.co, false, function () { G.doAction('jobhunt'); });
         }
       });
     }
