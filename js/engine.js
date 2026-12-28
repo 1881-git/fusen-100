@@ -1085,23 +1085,22 @@
     /* ---- 1. 职级晋升 ---- */
     var rk = G.CIVIL_RANKS[job.rankI];
     var maxRank = civilOrgMaxRank(job);
-    if (rk && job.rankI < G.CIVIL_RANKS.length - 1 && job.rankI < maxRank && job.months % 12 === 0 && job.months >= rk.y * 12) {
+    if (rk && job.rankI < G.CIVIL_RANKS.length - 1 && job.rankI < maxRank && job.months >= rk.y * 12 && job.lastRankCheckYear !== s.date.y) {
+      job.lastRankCheckYear = s.date.y;
       var nextRank = G.CIVIL_RANKS[job.rankI + 1];
       if (rk.mode === 'auto') {
         if (U.chance(0.88)) civilPromoteRank(s, job, nextRank);
       } else if (rk.mode === 'exam') {
-        if (!job.examPending) {
-          job.examPending = true;
-          beginQuiz(s, {
-            title: '职级晋升考核 · ' + nextRank.n, eyebrow: '组 织 考 核', cat: rk.exam || 'public', count: 3, pass: 0.66,
-            desc: '晋升' + nextRank.n + '需通过组织考核，答对 2/3 以上通过。当前职级：' + rk.n + '（' + U.clamp(job.lv, rk.lvMin, rk.lvMax) + '级）。',
-            onDone: function (r) {
-              job.examPending = false;
-              if (r.ok) civilPromoteRank(s, job, nextRank);
-              else addLog(s, 'work', '晋升' + nextRank.n + '的考核没有通过，明年再考。');
-            }
-          });
-        }
+        job.examPending = true;
+        beginQuiz(s, {
+          title: '职级晋升考核 · ' + nextRank.n, eyebrow: '组 织 考 核', cat: rk.exam || 'public', count: 3, pass: 0.66,
+          desc: '晋升' + nextRank.n + '需通过组织考核，答对 2/3 以上通过。当前职级：' + rk.n + '（' + U.clamp(job.lv, rk.lvMin, rk.lvMax) + '级）。',
+          onDone: function (r) {
+            job.examPending = false;
+            if (r.ok) civilPromoteRank(s, job, nextRank);
+            else addLog(s, 'work', '晋升' + nextRank.n + '的考核没有通过，明年再考。');
+          }
+        });
       } else {
         var p = 0.14 + s.st.rep / 360 + s.attrs.eq / 480 + (s.attrs.mor > 60 ? 0.05 : 0) + ((job.perf || 60) - 55) / 500;
         p *= Math.max(0.15, 1 - job.rankI * 0.06);
@@ -1110,14 +1109,15 @@
         if (U.chance(U.clamp(p, 0.02, 0.55))) civilPromoteRank(s, job, nextRank);
       }
     }
-    /* ---- 2. 领导职务晋升（每年一次评估） ---- */
+    /* ---- 2. 领导职务晋升（每年一次评估，满足条件后按月检查直至触发） ---- */
     if (job.orgFlag) { /* no-op */ }
     var range = civilPosRange(job);
-    if (job.posI < range.max && job.posMonths >= 12 && job.posMonths % 12 === 0) {
+    if (job.posI < range.max && job.posMonths >= 12) {
       var targetPos = job.posI < 0 ? range.min : job.posI + 1;
       var waitYears = job.posI < 0 ? (job.orgLevel >= 4 ? 4 : 3) : G.CIVIL_POSITIONS[job.posI].y;
       var targetDef = G.CIVIL_POSITIONS[targetPos];
-      if (job.posMonths >= waitYears * 12 && job.rankI >= targetDef.rankNeed && s.age >= 23 + targetPos * 2) {
+      if (job.posMonths >= waitYears * 12 && job.rankI >= targetDef.rankNeed && s.age >= 23 + targetPos * 2 && job.lastPosCheckYear !== s.date.y) {
+        job.lastPosCheckYear = s.date.y;
         var factors = [1, 0.82, 0.5, 0.32, 0.17, 0.085, 0.038, 0.017, 0.006, 0.002];
         var pp = (0.20 + s.st.rep / 330 + s.attrs.eq / 460 + ((job.perf || 60) - 55) / 520 + (s.attrs.mor - 50) / 900) * factors[targetPos];
         if (s.st.corr > 35) pp *= 0.45;
@@ -1137,7 +1137,8 @@
       }
     }
     /* ---- 3. 已到本单位最高职务：遴选/调任上级机关 ---- */
-    if (job.posI >= range.max && job.posI >= 0 && job.orgLevel < 5 && job.posMonths >= 36 && job.posMonths % 24 === 0) {
+    if (job.posI >= range.max && job.posI >= 0 && job.orgLevel < 5 && job.posMonths >= 36 && job.lastTransferCheckYear !== s.date.y) {
+      job.lastTransferCheckYear = s.date.y;
       var po = 0.18 + s.st.rep / 400 + s.attrs.eq / 500;
       var newLv = job.orgLevel + 1;
       var t = G.getOrgType(job.orgType);
@@ -2917,16 +2918,16 @@
     if (job.special === 'biz') return;
     var ladder = job.ladder;
     if (job.rankI >= ladder.length - 1) return;
-    if (job.months % 12 !== 0) return;
     var cur = ladder[job.rankI];
     var needMonths = (cur.y || 2) * 12;
     if (job.months < needMonths) return;
+    if (job.lastPromoYear === s.date.y) return;
+    job.lastPromoYear = s.date.y;
 
     var next = ladder[job.rankI + 1];
     if (cur.mode === 'auto') {
       if (U.chance(0.9)) doPromote(s, job, next);
     } else if (cur.mode === 'exam') {
-      if (job.examPending) return;
       job.examPending = true;
       beginQuiz(s, {
         title: '晋升考试 · ' + next.n, eyebrow: '考 核', cat: cur.exam || 'general', count: 3, pass: 0.66,
