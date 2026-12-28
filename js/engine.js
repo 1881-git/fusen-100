@@ -417,10 +417,10 @@
 
   /* ---------------- 中考 / 高考（真实考题，按答题计分） ---------------- */
   function startZhongkao(s) {
-    var qs = G.examQuestions ? G.examQuestions('zhongkao', null, 8) : G.questions('general', 8);
+    var qs = G.examQuestions ? G.examQuestions('zhongkao', null, 5) : G.questions('general', 5);
     beginQuiz(s, {
-      title: '中考（初中学业水平考试）', eyebrow: '中 考', questions: qs, count: 8, pass: 0,
-      desc: '共 8 题，覆盖语文、数学、英语、物理、化学、历史、道德与法治。按答对比例结合个人能力折算中考总分（满分 700 分）。',
+      title: '中考（初中学业水平考试）', eyebrow: '中 考', questions: qs, count: 5, pass: 0,
+      desc: '共 5 题，从语文、数学、英语、物理、化学、历史、道德与法治中各科均衡抽取。按答对比例结合个人能力折算中考总分（满分 700 分）。',
       onDone: function (r) { zhongkaoFinal(s, r); }
     });
   }
@@ -495,10 +495,10 @@
 
   function startGaokao(s) {
     var track = s.edu.track || '理科';
-    var qs = G.examQuestions ? G.examQuestions('gaokao', track, 10) : G.questions('general', 10);
+    var qs = G.examQuestions ? G.examQuestions('gaokao', track, 5) : G.questions('general', 5);
     beginQuiz(s, {
-      title: '普通高等学校招生全国统一考试（' + track + '）', eyebrow: '高 考', questions: qs, count: 10, pass: 0,
-      desc: '共 10 题，按' + track + '科目抽取：语文、数学、英语、' + (track === '文科' ? '文综（政治/历史/地理）' : '理综（物理/化学/生物）') + '。按答对比例结合个人能力折算总分（满分 750 分）。',
+      title: '普通高等学校招生全国统一考试（' + track + '）', eyebrow: '高 考', questions: qs, count: 5, pass: 0,
+      desc: '共 5 题，按' + track + '科目均衡抽取：语文、数学、英语、' + (track === '文科' ? '文综（政治/历史/地理）' : '理综（物理/化学/生物）') + '。按答对比例结合个人能力折算总分（满分 750 分）。',
       onDone: function (r) { gaokaoFinal(s, r); }
     });
   }

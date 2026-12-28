@@ -721,12 +721,21 @@
 
   /* ---------------- 弹窗 ---------------- */
   var quizState = null;
+  var lastModalPending = null;
 
   function renderModal() {
     var s = G.state;
     var layer = $('modal-layer');
-    if (!s || !s.pending) { layer.classList.add('hidden'); layer.innerHTML = ''; return; }
+    if (!s || !s.pending) {
+      lastModalPending = null;
+      layer.classList.add('hidden'); layer.innerHTML = ''; return;
+    }
     var p = s.pending;
+    var keepScroll = 0;
+    if (lastModalPending === p) {
+      var prevBody = layer.querySelector('.modal-body');
+      if (prevBody) keepScroll = prevBody.scrollTop;
+    }
     layer.classList.remove('hidden');
 
     var body = '', foot = '';
@@ -801,6 +810,11 @@
       '<div class="modal-title">' + esc(p.title) + '</div></div>' +
       '<div class="modal-body">' + body + '</div>' +
       (foot ? '<div class="modal-foot">' + foot + '</div>' : '') + '</div>';
+    lastModalPending = p;
+    if (keepScroll) {
+      var newBody = layer.querySelector('.modal-body');
+      if (newBody) newBody.scrollTop = keepScroll;
+    }
   }
 
   /* ---------------- 主动行动列表 ---------------- */
@@ -981,7 +995,10 @@
         var qi = parseInt(el.getAttribute('data-q'), 10);
         var oi = parseInt(el.getAttribute('data-o'), 10);
         if (quizState) quizState.answers[qi] = oi;
-        renderModal();
+        var sameQOptions = $('modal-layer').querySelectorAll('.quiz-opt[data-q="' + qi + '"]');
+        sameQOptions.forEach(function (b) {
+          b.classList.toggle('sel', parseInt(b.getAttribute('data-o'), 10) === oi);
+        });
         return;
       }
       if (act === 'submit-quiz') {
