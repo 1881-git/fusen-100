@@ -1,0 +1,1184 @@
+/* ==========================================================
+   界面层：渲染、弹窗、交互
+   ========================================================== */
+(function () {
+  var G = (window.G = window.G || {});
+  var UI = G.UI = {};
+  var tab = 'life';
+  var logFilter = 'all';
+  var setup = null;
+
+  var $ = function (id) { return document.getElementById(id); };
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+  }
+  G.esc = esc;
+
+  /* ---------------- toast ---------------- */
+  G.toast = function (msg, type) {
+    var layer = $('toast-layer');
+    if (!layer) return;
+    var d = document.createElement('div');
+    d.className = 'toast' + (type ? ' ' + type : '');
+    d.textContent = msg;
+    layer.appendChild(d);
+    setTimeout(function () { d.style.opacity = '0'; d.style.transition = 'opacity .3s'; }, 2200);
+    setTimeout(function () { d.remove(); }, 2600);
+  };
+
+  /* ---------------- 顶部 ---------------- */
+  function renderTop() {
+    var s = G.state;
+    $('clock').innerHTML =
+      '<span class="clock-date">' + G.fmtDate(s.date) + '</span>' +
+      '<span class="clock-age">' + s.age + ' 岁 · ' + G.phaseName(s) + ' · ' + G.zodiac(s.born.y) + '</span>';
+
+    var st = s.st;
+    function bar(v, color) { return '<span class="v-bar"><i style="width:' + U.clamp(v, 0, 100) + '%;background:' + color + '"></i></span>'; }
+    var hpColor = st.hp > 60 ? '#7fa07f' : st.hp > 30 ? '#c9a24a' : '#b0544a';
+    var stressColor = st.stress > 70 ? '#b0544a' : st.stress > 40 ? '#c9a24a' : '#8fa89a';
+    var corrColor = st.corr > 60 ? '#b0544a' : st.corr > 30 ? '#c9a24a' : '#9aa892';
+    $('vitals').innerHTML =
+      '<div class="vital"><span class="v-label">健康</span>' + bar(st.hp, hpColor) + '<span class="v-val">' + Math.round(st.hp) + '</span></div>' +
+      '<div class="vital"><span class="v-label">压力</span>' + bar(st.stress, stressColor) + '<span class="v-val">' + Math.round(st.stress) + '</span></div>' +
+      '<div class="vital"><span class="v-label">金钱</span><span class="v-val">' + (st.money < 0 ? '-' : '') + '¥' + U.money(Math.abs(st.money)) + '</span></div>' +
+      '<div class="vital"><span class="v-label">声誉</span>' + bar(st.rep + 50, '#a3805a') + '<span class="v-val">' + Math.round(st.rep) + '</span></div>' +
+      '<div class="vital"><span class="v-label">廉政</span>' + bar(100 - st.corr, corrColor) + '<span class="v-val">' + Math.round(st.corr) + '</span></div>';
+  }
+
+  /* ---------------- 属性 ---------------- */
+  function attrRow(label, v, max, color) {
+    return '<div class="attr-row"><div class="attr-top"><span>' + label + '</span><span>' + Math.round(v) + '</span></div>' +
+      '<div class="attr-bar"><i style="width:' + U.clamp(v / (max || 100) * 100, 0, 100) + '%;background:' + color + '"></i></div></div>';
+  }
+
+  function renderAttrs() {
+    var s = G.state, a = s.attrs;
+    var html = '<div class="attr-grid">' +
+      attrRow('智力', a.int, 100, 'linear-gradient(90deg,#8fa9c4,#5f7f9e)') +
+      attrRow('体质', a.con, 100, 'linear-gradient(90deg,#a8bfa4,#6f9268)') +
+      attrRow('魅力', a.cha, 100, 'linear-gradient(90deg,#d5b1a0,#b4785f)') +
+      attrRow('情商', a.eq, 100, 'linear-gradient(90deg,#c7b4d6,#8d76a8)') +
+      attrRow('品德', a.mor, 100, 'linear-gradient(90deg,#e0cb9a,#bd9a52)') +
+      attrRow('运气', a.luck, 100, 'linear-gradient(90deg,#b8c9c9,#7e9b9b)') +
+      '</div><div class="attr-sep"></div>';
+
+    var eduTxt = s.edu.degree + (s.edu.major ? ' · ' + s.edu.major : '');
+    html += '<div class="stat-list">' +
+      '<div class="stat-line"><span>学历</span><b>' + esc(eduTxt) + '</b></div>' +
+      '<div class="stat-line"><span>出生地</span><b>' + esc(s.loc.county) + '</b></div>' +
+      '<div class="stat-line"><span>家庭</span><b>' + esc(s.fam.clsName) + '</b></div>' +
+      '<div class="stat-line"><span>现金</span><b class="money">¥' + (s.st.money < 0 ? '-' : '') + U.money(Math.abs(s.st.money)) + '</b></div>' +
+      '<div class="stat-line"><span>荣誉</span><b>' + s.honors.length + ' 项</b></div>' +
+      '</div>';
+    $('attrs-body').innerHTML = html;
+  }
+
+  /* ---------------- 目标 ---------------- */
+  function goals() {
+    var s = G.state, list = [];
+    if (s.age < 6) list = [{ t: '健康长大', d: true }, { t: '上幼儿园', d: s.age >= 3 }];
+    else if (s.phase === 'primary' || s.phase === 'junior') list = [
+      { t: '读完小学、初中', d: s.phase === 'junior' },
+      { t: '中考考上高中', d: ['high', 'college', 'grad', 'work'].indexOf(s.phase) >= 0 }
+    ];
+    else if (s.phase === 'high') list = [
+      { t: '完成文理分科', d: !!s.edu.track },
+      { t: '参加高考', d: !!s.flags.gaokaoScore },
+      { t: '考上大学', d: !!s.edu.uni }
+    ];
+    else if (s.phase === 'college' || s.phase === 'grad') list = [
+      { t: '修满学分（' + s.edu.credits + '/' + (s.edu.totalSem * 6) + '）', d: s.edu.credits >= s.edu.totalSem * 6 * 0.85 },
+      { t: '完成毕业论文', d: s.edu.thesis },
+      { t: '拿到 offer', d: !!s.job }
+    ];
+    else {
+      if (!s.job) list.push({ t: '找到一份工作', d: false });
+      else list.push({ t: '当前：' + s.job.rankName, d: true });
+      if (!s.marriage && s.age >= G.marryAge(s)) list.push({ t: '结婚成家', d: false });
+      if (s.marriage) list.push({ t: '经营好家庭', d: true });
+      if (s.job && s.job.rankI < s.job.ladder.length - 1) list.push({ t: '晋升：' + s.job.ladder[s.job.rankI + 1].n, d: false });
+      if (s.st.corr > 50) list.push({ t: '降低廉政风险', d: false });
+      if (s.age >= 55) list.push({ t: '安度晚年', d: false });
+    }
+    return list;
+  }
+
+  function renderGoals() {
+    var s = G.state;
+    var html = '<div class="goal-title">' + (s.dead ? '人生已落幕' : G.phaseName(s) + '阶段') + '</div><ul>';
+    goals().forEach(function (g) {
+      html += '<li class="' + (g.d ? 'done' : '') + '">' + esc(g.t) + '</li>';
+    });
+    html += '</ul>';
+    $('goal-body').innerHTML = html;
+  }
+
+  /* ---------------- 人生主视图 ---------------- */
+  function renderLife() {
+    var s = G.state;
+    var eduLine = s.edu.uni ? (s.edu.uni + ' · ' + s.edu.major + ' · ' + s.edu.degree)
+      : (s.edu.school ? (s.edu.school + ' · ' + s.edu.level) : (s.edu.degree === '无' ? '尚未入学' : s.edu.degree));
+    var jobLine = s.job ? ((s.job.org || s.job.company || '') + ' · ' + s.job.rankName +
+      (s.job.concurrent.length ? '（兼' + s.job.concurrent.join('、') + '）' : '')) : (s.flags.retired ? '已退休' : '待业');
+    var lastStory = s.log.length ? s.log[0].text : '';
+
+    $('life-hero').innerHTML =
+      '<div class="hero">' +
+      '<div class="hero-top">' +
+      '<div class="hero-avatar"><img src="' + G.avatar(s.name) + '" alt="头像" /></div>' +
+      '<div class="hero-id">' +
+      '<div class="hero-name">' + esc(s.name) + '<button class="name-edit" data-act="rename">改名</button></div>' +
+      '<div class="hero-meta">' + s.gender + ' · ' + s.age + ' 岁 · ' + esc(s.loc.province) + esc(s.loc.city) + esc(s.loc.county) +
+      ' · ' + esc(s.fam.clsName) + '（' + esc(s.fam.structName) + '）</div>' +
+      '<div class="hero-meta">' + esc(eduLine) + '</div>' +
+      '<div class="hero-meta">' + esc(jobLine) + '</div>' +
+      '</div>' +
+      '<div class="hero-phase"><span class="phase-badge' + (s.st.hp < 35 ? ' warn' : '') + '">' + G.phaseName(s) + '</span>' +
+      '<span class="hero-meta">' + G.fmtShort(s.date) + ' · 第 ' + s.stat.days + ' 天</span></div>' +
+      '</div>' +
+      '<div class="hero-story">' + esc(lastStory) + '</div>' +
+      '</div>';
+
+    /* 时间推进按钮 */
+    var btns = '<button class="time-btn primary" data-act="adv" data-k="day"><b>下一天</b><small>随机触发今日事件</small></button>' +
+      '<button class="time-btn" data-act="adv" data-k="month"><b>一个月</b><small>结算收入与开支</small></button>' +
+      '<button class="time-btn" data-act="adv" data-k="half"><b>半年</b><small>学期 / 半年考核</small></button>' +
+      '<button class="time-btn" data-act="adv" data-k="year"><b>一年</b><small>年度考核与晋升</small></button>';
+    var acts = G.actions();
+    if (acts.length) {
+      btns += '<button class="time-btn" data-act="open-actions"><b>主动行动</b><small>' + acts.length + ' 项可选</small></button>';
+    }
+    $('life-actions').innerHTML = btns;
+
+    renderLogs();
+  }
+
+  function renderLogs() {
+    var s = G.state;
+    var list = s.log.filter(function (l) { return logFilter === 'all' || l.tag === logFilter; });
+    if (!list.length) { $('log-list').innerHTML = '<div class="empty">还没有记录</div>'; return; }
+    var html = '';
+    list.slice(0, 120).forEach(function (l) {
+      html += '<div class="log-item"><div class="log-when">' + l.y + '.' + (l.m < 10 ? '0' + l.m : l.m) + '</div>' +
+        '<div class="log-body"><span class="log-tag ' + l.tag + '">' + tagName(l.tag) + '</span>' + esc(l.text) + '</div></div>';
+    });
+    $('log-list').innerHTML = html;
+  }
+
+  function tagName(t) {
+    return { edu: '学业', work: '事业', family: '家庭', event: '事件', corruption: '廉政', health: '健康' }[t] || '人生';
+  }
+
+  /* ---------------- 学业 ---------------- */
+  function renderEdu() {
+    var s = G.state, e = s.edu;
+    var html = '<div class="card"><div class="card-head"><h3>学业概览</h3></div><div class="kv-grid">' +
+      '<div class="kv"><span class="k">当前学历</span><span class="v">' + esc(e.degree) + '</span></div>' +
+      '<div class="kv"><span class="k">就读学校</span><span class="v">' + esc(e.uni || e.school || '—') + '</span></div>' +
+      '<div class="kv"><span class="k">专业</span><span class="v">' + esc(e.major || '—') + '</span></div>' +
+      '<div class="kv"><span class="k">文理分科</span><span class="v">' + esc(e.track || '—') + '</span></div>' +
+      '<div class="kv"><span class="k">中考成绩</span><span class="v">' + (s.flags.zhongkaoScore ? s.flags.zhongkaoScore + ' 分（答对 ' + (s.flags.zhongkaoRight || 0) + '/' + (s.flags.zhongkaoTotal || 8) + '）' : '—') + '</span></div>' +
+      '<div class="kv"><span class="k">高考成绩</span><span class="v">' + (s.flags.gaokaoScore ? s.flags.gaokaoScore + ' 分（答对 ' + (s.flags.gaokaoRight || 0) + '/' + (s.flags.gaokaoTotal || 10) + '）' : '—') + '</span></div>' +
+      '<div class="kv"><span class="k">挂科次数</span><span class="v">' + e.failCount + '</span></div>' +
+      '</div>';
+
+    if (e.uni) {
+      var req = e.totalSem * 6;
+      html += '<div class="hr"></div><div class="section-title">学分进度</div>' +
+        '<div class="row"><div class="row-main"><div class="row-title">已修 ' + e.credits + ' / ' + req + ' 学分</div>' +
+        '<div class="row-sub">共 ' + e.totalSem + ' 个学期，已完成 ' + e.semIndex + ' 个</div>' +
+        '<div class="meter"><i style="width:' + U.clamp(e.credits / req * 100, 0, 100) + '%"></i></div></div></div>';
+
+      if (e.semesterLog.length) {
+        html += '<div class="hr"></div><div class="section-title">学期成绩</div><div class="sem-grid">';
+        e.semesterLog.forEach(function (x) {
+          html += '<div class="sem-item ' + (x.score >= 60 ? 'pass' : 'fail') + '"><div class="s-name">' + x.name + '</div>' +
+            '<div class="s-val">' + x.score + '</div><div class="s-name">学分 +' + x.credits + '</div></div>';
+        });
+        html += '</div>';
+      }
+    } else if (e.school) {
+      html += '<div class="hr"></div><div class="row"><div class="row-main">' +
+        '<div class="row-title">' + esc(e.school) + '</div>' +
+        '<div class="row-sub">' + G.SCHOOL_TIER_NAME[e.tier] + ' · 在校时间 ' + (e.stageStart || '—') + ' 年至今</div>' +
+        '</div><div class="row-right"><span class="tag blue">' + esc(e.level) + '</span></div></div>';
+    }
+    html += '</div>';
+
+    /* 证书 */
+    var certs = s.certs.length ? s.certs.map(function (c) {
+      return '<span class="tag green">' + esc(c.name) + '（' + c.year + '）</span>';
+    }).join('') : '<span class="note">暂无</span>';
+    html += '<div class="card"><div class="card-head"><h3>职业资格证书</h3></div><div>' + certs + '</div>' +
+      '<div class="note" style="margin-top:8px">在「人生 → 主动行动」中可报名参加各类资格考试。</div></div>';
+
+    $('edu-body').innerHTML = html;
+  }
+
+  /* ---------------- 事业 ---------------- */
+  function kv(k, v) { return '<div class="kv"><span class="k">' + k + '</span><span class="v">' + v + '</span></div>'; }
+
+  function renderCivilJob(s, j) {
+    var h = '';
+    var lvName = G.civilLvName(j.lv);
+    h += '<div class="kv-grid">' +
+      kv('机关类型', esc(j.orgTypeName || '政府机关')) +
+      kv('单位', esc(j.org || '—')) +
+      kv('单位层级', esc(G.CIVIL_ORG_LEVEL_NAME[j.orgLevel] || '—')) +
+      kv('领导职务', esc(j.posTitle || '—（职级序列）')) +
+      kv('职级', esc(j.rankTitle || '')) +
+      kv('级别', '<b>' + lvName + '</b>') +
+      kv('月薪', '¥' + U.money(j.salary)) +
+      kv('职级年限', Math.floor(j.months / 12) + ' 年 ' + (j.months % 12) + ' 个月') +
+      kv('任现职级/职务年限', Math.floor(j.posMonths / 12) + ' 年 ' + (j.posMonths % 12) + ' 个月') +
+      kv('兼任', j.concurrent && j.concurrent.length ? esc(j.concurrent.join('、')) : '—') +
+      kv('廉政风险', Math.round(s.st.corr) + ' / 100') +
+      '</div>';
+
+    if (j.posI >= 0) {
+      var band = G.CIVIL_GRADE_BANDS[9 - j.posI];
+      if (band) {
+        h += '<div class="hr"></div><div class="section-title">职务层次：' + esc(band.n) + '（对应 ' + band.lvMin + '—' + band.lvMax + ' 级）</div>' +
+          '<div class="note">' + esc(band.desc) + '</div>' +
+          '<div class="note" style="margin-top:4px">军地对应：<b>' + esc(band.mil) + '</b></div>';
+      }
+    } else {
+      h += '<div class="hr"></div><div class="note">你目前在职级序列内发展，尚未担任领导职务。' +
+        '领导职务与职级并行：职级到年限且考核合格可晋升；担任领导职务还需职数空缺、组织考察与民主推荐。</div>';
+    }
+
+    /* 职级晋升进度 */
+    var rk = G.CIVIL_RANKS[j.rankI];
+    var maxRank = G.CIVIL_ORG_RANK_MAX[j.orgLevel] != null ? G.CIVIL_ORG_RANK_MAX[j.orgLevel] : 11;
+    if (rk && j.rankI < G.CIVIL_RANKS.length - 1) {
+      var nextRank = G.CIVIL_RANKS[j.rankI + 1];
+      if (j.rankI < maxRank) {
+        var need = rk.y * 12;
+        var p = U.clamp(Math.min(j.months / need, 1) * 100, 0, 100);
+        var modeName = { auto: '到年限自然晋升', exam: '需通过晋升考核', review: '需考核+职数空缺' }[rk.mode] || '';
+        h += '<div class="hr"></div><div class="section-title">下一职级：' + esc(nextRank.n) + '（' + nextRank.lvMin + '—' + nextRank.lvMax + ' 级）</div>' +
+          '<div class="row"><div class="row-main"><div class="row-title">职级年限 ' + j.months + ' / ' + need + ' 个月<span class="tag">' + modeName + '</span></div>' +
+          '<div class="meter"><i style="width:' + p + '%"></i></div></div></div>';
+      } else {
+        h += '<div class="hr"></div><div class="note">受本单位层级职数限制，你已到达' + esc(G.CIVIL_ORG_LEVEL_NAME[j.orgLevel] || '') + '可晋升的最高职级（' + esc(rk.n) + '）。可通过调任上级机关获得更高空间。</div>';
+      }
+    } else {
+      h += '<div class="hr"></div><div class="note">你已到达公务员职级序列的最高职级——一级巡视员。</div>';
+    }
+
+    /* 领导职务通道 */
+    var range = G.CIVIL_ORG_POS_RANGE[j.orgLevel] || { min: 0, max: 1 };
+    if (j.posI < range.max) {
+      var targetPos = j.posI < 0 ? range.min : j.posI + 1;
+      var td = G.CIVIL_POSITIONS[targetPos];
+      var waitY = j.posI < 0 ? (j.orgLevel >= 4 ? 4 : 3) : G.CIVIL_POSITIONS[j.posI].y;
+      var title = ((G.CIVIL_POS_TITLES[j.orgLevel] || {})[targetPos] || td.n);
+      h += '<div class="hr"></div><div class="section-title">下一领导职务：' + esc(title) + '</div>' +
+        '<div class="row"><div class="row-main"><div class="row-title">组织考察（需任现职满 ' + waitY + ' 年、职级达' + G.CIVIL_RANKS[td.rankNeed].n + '以上）</div>' +
+        '<div class="row-sub">达成后每年年底按声誉、情商、廉政与职数综合研判，层级越高越难。</div></div></div>';
+    } else if (j.orgLevel < 5) {
+      h += '<div class="hr"></div><div class="note">你已担任' + esc(G.CIVIL_ORG_LEVEL_NAME[j.orgLevel] || '') + '最高领导职务，表现突出时可调任上级机关。</div>';
+    } else {
+      h += '<div class="hr"></div><div class="note">你已到达公务员职务层次的最高峰。</div>';
+    }
+
+    /* 职级并行序列 */
+    h += '<div class="hr"></div><div class="section-title">职级并行序列（逐级晋升）</div><div class="list-rows">';
+    G.CIVIL_RANKS.forEach(function (r, i) {
+      var cur = i === j.rankI;
+      h += '<div class="row"' + (cur ? ' style="border-color:#c9a878;background:#fffbf0"' : '') + '><div class="row-main"><div class="row-title">' +
+        (cur ? '<span class="tag gold">当前</span>' : '') + esc(r.n) + '</div>' +
+        '<div class="row-sub">对应级别 ' + r.lvMin + '—' + r.lvMax + ' 级 · 晋升需任职 ' + r.y + ' 年 · ' + ({ auto: '自然晋升', exam: '考试晋升', review: '考核晋升' }[r.mode]) + '</div></div></div>';
+    });
+    h += '</div>';
+
+    /* 职务层次与级别对应表 */
+    h += '<div class="hr"></div><div class="section-title">职务层次 · 级别 · 军队级别对应表</div><div class="list-rows">';
+    G.CIVIL_GRADE_BANDS.forEach(function (b) {
+      var curBand = j.posI >= 0 && b.n === (G.CIVIL_POSITIONS[j.posI] || {}).n;
+      h += '<div class="row"' + (curBand ? ' style="border-color:#c9a878;background:#fffbf0"' : '') + '><div class="row-main"><div class="row-title">' +
+        (curBand ? '<span class="tag gold">当前职务层次</span>' : '') + esc(b.n) + '</div>' +
+        '<div class="row-sub">级别 ' + b.lvMin + '—' + b.lvMax + ' 级 · 对应军队：' + esc(b.mil) + '</div></div></div>';
+    });
+    h += '</div>';
+    return h;
+  }
+
+  function renderMilitaryJob(s, j) {
+    var h = '';
+    var posts = G.MILITARY.officer;
+    var postInfo = j.id === 'officer' ? G.MIL_OFFICER_POSTS[j.rankI] : null;
+    h += '<div class="kv-grid">' +
+      kv('军种', esc(j.service || (j.company || '').replace('中国人民解放军', ''))) +
+      kv('兵种/部队', esc(j.branch || '—')) +
+      kv('军衔', esc(j.ladder[j.rankI] ? j.ladder[j.rankI].n : j.rankName)) +
+      (postInfo ? kv('职务级别', esc(postInfo.post + '（' + postInfo.grade + '）')) : kv('身份', '义务兵 / 士官')) +
+      kv('月薪', '¥' + U.money(j.salary)) +
+      kv('服役时间', Math.floor(j.months / 12) + ' 年 ' + (j.months % 12) + ' 个月') +
+      (postInfo ? kv('军地对应', '转业可安置：' + esc(G.CIVIL_POSITIONS[postInfo.civilPos] ? G.CIVIL_POSITIONS[postInfo.civilPos].n : '科员级（' + G.CIVIL_RANKS[postInfo.civilRank].n + '）')) : kv('军衔说明', esc((G.MILITARY.soldierNote || {})[(j.ladder[j.rankI] || {}).n] || '—'))) +
+      '</div>';
+    /* 晋升进度 */
+    if (j.rankI < j.ladder.length - 1) {
+      var cur = j.ladder[j.rankI], next = j.ladder[j.rankI + 1];
+      var need = (cur.y || 2) * 12;
+      var p = U.clamp(Math.min(j.months / need, 1) * 100, 0, 100);
+      h += '<div class="hr"></div><div class="section-title">下一军衔：' + esc(next.n) + (next.post ? '（' + esc(next.post) + '）' : '') + '</div>' +
+        '<div class="row"><div class="row-main"><div class="row-title">服役年限 ' + j.months + ' / ' + need + ' 个月<span class="tag">' + ({ auto: '自然晋升', exam: '需通过考核', review: '需考核+名额' }[cur.mode] || '') + '</span></div>' +
+        '<div class="meter"><i style="width:' + p + '%"></i></div></div></div>';
+    } else {
+      h += '<div class="hr"></div><div class="note">你已到达该序列的最高军衔。</div>';
+    }
+    /* 序列 */
+    h += '<div class="hr"></div><div class="section-title">' + (j.id === 'officer' ? '军官军衔与职务级别' : '士兵军衔序列') + '</div><div class="list-rows">';
+    j.ladder.forEach(function (st, i) {
+      var cur = i === j.rankI;
+      h += '<div class="row"' + (cur ? ' style="border-color:#c9a878;background:#fffbf0"' : '') + '><div class="row-main"><div class="row-title">' +
+        (cur ? '<span class="tag gold">当前</span>' : '') + esc(st.n) + (st.post ? ' · ' + esc(st.post) : '') + '</div>' +
+        '<div class="row-sub">' + (st.grade ? '级别：' + esc(st.grade) + ' · ' : '') + '服役 ' + st.y + ' 年 · ' + ({ auto: '自然晋升', exam: '考核晋升', review: '考察晋升' }[st.mode] || '') + '</div></div>' +
+        '<div class="row-right"><span class="tag">¥' + U.money(st.pay) + '</span></div></div>';
+    });
+    h += '</div>';
+    if (j.id === 'officer') {
+      h += '<div class="hr"></div><div class="section-title">军地对应关系</div><div class="list-rows">';
+      G.MIL_CIVIL_MAP.forEach(function (m) {
+        h += '<div class="row"><div class="row-main"><div class="row-title">' + esc(m.mil) + '</div></div><div class="row-right"><span class="tag blue">' + esc(m.civil) + '</span></div></div>';
+      });
+      h += '</div>';
+    }
+    return h;
+  }
+
+  function renderBizJob(s, j) {
+    var b = s.biz;
+    if (!b) return '<div class="empty">公司已关闭。</div>';
+    var t = G.bizByKey(b.typeKey);
+    var stageNames = ['初创期', '成长期', '扩张期', '成熟期', '上市集团'];
+    var thresholds = [1200000, 6000000, 30000000, 120000000, 1e12];
+    var ar = Math.round(b.rev * 12);
+    var nextTh = thresholds[b.stage];
+    var pct = U.clamp(ar / nextTh * 100, 0, 100);
+    var h = '<div class="kv-grid">' +
+      kv('公司', esc(j.company || '—')) +
+      kv('创业方向', esc(b.typeName)) +
+      kv('发展阶段', '<b>' + stageNames[b.stage] + '</b>') +
+      kv('月营收', '¥' + U.money(b.rev)) +
+      kv('年化营收', '¥' + U.money(ar)) +
+      kv('账上现金', '¥' + U.money(b.cash)) +
+      kv('公司估值', '¥' + U.money(b.val)) +
+      kv('你的持股', b.equity + '%') +
+      kv('累计利润', '¥' + U.money(b.totalProfit)) +
+      kv('创业基金', b.govFund ? '¥' + U.money(b.govFund) : '无（自有资金）') +
+      '</div>' +
+      '<div class="note" style="margin-top:8px">' + esc(t.desc) + ' · 毛利率约 ' + Math.round(t.margin * 100) + '% · 关键属性：' + ({ con: '体质/吃苦', cha: '魅力', int: '智力', eq: '情商' }[t.attr] || '') + '</div>';
+    if (b.stage < 4) {
+      h += '<div class="hr"></div><div class="section-title">下一阶段：' + stageNames[b.stage + 1] + '（年营收达到 ¥' + U.money(nextTh) + '）</div>' +
+        '<div class="meter"><i style="width:' + pct + '%"></i></div>';
+    }
+    h += '<div class="note" style="margin-top:8px">公司每月按经营情况结算盈亏：净利润的 45% 作为你的个人收入，55% 留作公司发展资金。可在「主动行动」中融资或关闭公司。</div>';
+    return h;
+  }
+
+  function renderGenericJob(s, j) {
+    var ladder = j.ladder;
+    var h = '<div class="kv-grid">' +
+      kv('单位', esc(j.org || j.company || '—')) +
+      kv('岗位方向', esc(j.track || '—')) +
+      kv('职级/岗位', esc(j.rankName)) +
+      kv('月薪', '¥' + U.money(j.salary)) +
+      kv('任职时间', Math.floor(j.months / 12) + ' 年 ' + (j.months % 12) + ' 个月') +
+      (j.concurrent && j.concurrent.length ? kv('兼任', esc(j.concurrent.join('、'))) : '') +
+      '</div>';
+    var next = ladder[j.rankI + 1];
+    if (next) {
+      var need = (ladder[j.rankI].y || 2) * 12;
+      var p = U.clamp(Math.min(j.months / need, 1) * 100, 0, 100);
+      var modeName = { auto: '到年限自然晋升', exam: '需通过晋升考核', review: '需考核+名额' }[ladder[j.rankI].mode] || '';
+      h += '<div class="hr"></div><div class="section-title">下一台阶：' + esc(next.n) + '</div>' +
+        '<div class="row"><div class="row-main"><div class="row-title">任职年限 ' + j.months + ' / ' + need + ' 个月<span class="tag">' + modeName + '</span></div>' +
+        '<div class="meter"><i style="width:' + p + '%"></i></div></div>' +
+        '<div class="row-right"><span class="tag gold">¥' + U.money(next.pay) + '</span></div></div>';
+    } else {
+      h += '<div class="hr"></div><div class="note">你已到达该序列的最高台阶。</div>';
+    }
+    h += '<div class="hr"></div><div class="section-title">晋升通道</div><div class="list-rows">';
+    ladder.forEach(function (st, i) {
+      var cls = i === j.rankI ? ' style="border-color:#c9a878;background:#fffbf0"' : '';
+      h += '<div class="row"' + cls + '><div class="row-main"><div class="row-title">' +
+        (i === j.rankI ? '<span class="tag gold">当前</span>' : '') + esc(st.n) + (st.post ? ' · ' + esc(st.post) : '') + '</div>' +
+        '<div class="row-sub">任职 ' + st.y + ' 年 · ' + ({ auto: '自然晋升', exam: '考试晋升', review: '考核晋升' }[st.mode]) + '</div></div>' +
+        '<div class="row-right"><span class="tag">¥' + U.money(st.pay) + '</span></div></div>';
+    });
+    h += '</div>';
+    return h;
+  }
+
+  function renderWork() {
+    var s = G.state;
+    var html = '';
+    if (!s.job) {
+      html += '<div class="card"><div class="card-head"><h3>事业</h3></div>' +
+        '<div class="empty">' + (s.flags.retired ? '你已退休，颐养天年。' : G.isStudent(s) ? '你目前在校就读，毕业后可以在校招中选择工作、考公、参军或自主创业。' : '目前待业。可以在「人生」页使用「主动行动」找工作、考公、参军或自主创业。') + '</div></div>';
+      if (s.jobHistory.length) {
+        html += '<div class="card"><div class="card-head"><h3>职业履历</h3></div><div class="timeline">';
+        s.jobHistory.slice().reverse().forEach(function (h2) {
+          html += '<div class="tl-item"><div class="tl-year">' + h2.year + ' 年</div><div class="tl-text">' + esc(h2.text) + '</div></div>';
+        });
+        html += '</div></div>';
+      }
+      $('work-body').innerHTML = html;
+      return;
+    }
+    var j = s.job;
+    var catObj = G.CAREER_CATS.filter(function (c) { return c.k === j.cat; })[0] || {};
+    html += '<div class="card"><div class="card-head"><h3>当前岗位 · ' + esc(j.name) + '</h3>' +
+      '<div class="card-tools"><span class="tag gold">' + esc(catObj.n || '') + '</span></div></div>';
+    if (j.special === 'civil') html += renderCivilJob(s, j);
+    else if (j.cat === 'military') html += renderMilitaryJob(s, j);
+    else if (j.special === 'biz') html += renderBizJob(s, j);
+    else html += renderGenericJob(s, j);
+    html += '</div>';
+
+    if (s.jobHistory.length) {
+      html += '<div class="card"><div class="card-head"><h3>职业履历</h3></div><div class="timeline">';
+      s.jobHistory.slice().reverse().forEach(function (h2) {
+        html += '<div class="tl-item"><div class="tl-year">' + h2.year + ' 年</div><div class="tl-text">' + esc(h2.text) + '</div></div>';
+      });
+      html += '</div></div>';
+    }
+    $('work-body').innerHTML = html;
+  }
+
+  /* ---------------- 家庭 ---------------- */
+  function renderFamily() {
+    var s = G.state;
+    var html = '<div class="card"><div class="card-head"><h3>原生家庭</h3></div><div class="kv-grid">' +
+      '<div class="kv"><span class="k">家庭阶层</span><span class="v">' + esc(s.fam.clsName) + '</span></div>' +
+      '<div class="kv"><span class="k">家庭结构</span><span class="v">' + esc(s.fam.structName) + '</span></div>' +
+      '<div class="kv"><span class="k">父亲</span><span class="v">' + (s.fam.father ? esc(s.fam.father.name + ' · ' + (s.fam.father.alive ? s.fam.father.job : '已故')) : '不详') + '</span></div>' +
+      '<div class="kv"><span class="k">母亲</span><span class="v">' + (s.fam.mother ? esc(s.fam.mother.name + ' · ' + (s.fam.mother.alive ? s.fam.mother.job : '已故')) : '不详') + '</span></div>' +
+      '<div class="kv"><span class="k">兄弟姐妹</span><span class="v">' + (s.fam.siblings.length ? esc(s.fam.siblings.map(function (x) { return x.name; }).join('、')) : '独生子女') + '</span></div>' +
+      '</div></div>';
+
+    /* 婚姻 */
+    html += '<div class="card"><div class="card-head"><h3>婚姻</h3></div>';
+    if (s.marriage) {
+      var m = s.marriage;
+      html += '<div class="row"><div class="row-main"><div class="row-title">' + esc(m.name) +
+        '<span class="tag green">' + esc(m.job) + '</span><span class="tag">' + esc(m.family) + '</span></div>' +
+        '<div class="row-sub">结婚年份 ' + m.marryYear + ' · 感情 ' + Math.round(m.rel) + '/100</div>' +
+        '<div class="meter"><i style="width:' + m.rel + '%"></i></div></div></div>' +
+        '<div class="kv-grid" style="margin-top:10px">' +
+        kv('配偶学历', esc(m.edu || '—')) +
+        kv('配偶月收入', '¥' + U.money(m.income || 0)) +
+        kv('籍贯', esc((m.province || '') + (m.city ? ' · ' + m.city : ''))) +
+        kv('彩礼', m.bridePrice ? '¥' + U.money(m.bridePrice) + '（' + esc(m.province || '') + '习俗）' : '象征性') +
+        '</div>' +
+        (m.brideCustom ? '<div class="note" style="margin-top:8px">' + esc(m.province || '') + '婚俗：' + esc(m.brideCustom) + '</div>' : '');
+    } else {
+      html += '<div class="empty">' + (s.age >= G.marryAge(s)
+        ? '未婚。可在「人生 → 主动行动」中进入<b>相亲市场</b>，按条件筛选对象并提亲。彩礼按对方所在省份习俗给付。'
+        : '尚未到法定婚龄（' + (s.gender === '女' ? '女20周岁' : '男22周岁') + '）。') + '</div>';
+    }
+    html += '</div>';
+
+    /* 子女 */
+    html += '<div class="card"><div class="card-head"><h3>子女</h3></div>';
+    if (s.children.length) {
+      html += '<div class="list-rows">';
+      s.children.forEach(function (c) {
+        html += '<div class="row"><div class="row-main"><div class="row-title">' + esc(c.name) +
+          '<span class="tag blue">' + c.gender + '</span></div><div class="row-sub">' + c.age + ' 岁</div></div></div>';
+      });
+      html += '</div>';
+    } else {
+      html += '<div class="empty">暂无子女</div>';
+    }
+    html += '</div>';
+
+    /* 资产概览 */
+    var nw = G.netWorth ? G.netWorth(s) : s.st.money;
+    var stockVal = 0, codes = Object.keys(s.finance.stocks || {});
+    codes.forEach(function (c) {
+      var hh = s.finance.stocks[c];
+      if (hh && hh.shares) stockVal += (s.finance.mkt[c] || 0) * hh.shares;
+    });
+    var loanBal = 0;
+    (s.finance.loans || []).forEach(function (l) { loanBal += l.balance; });
+    html += '<div class="card"><div class="card-head"><h3>家庭资产</h3><div class="card-tools"><span class="tag gold">净资产 ¥' + U.money(nw) + '</span></div></div><div class="stat-list">' +
+      '<div class="stat-line"><span>现金与存款</span><b class="money">¥' + U.money(s.st.money) + '</b></div>' +
+      '<div class="stat-line"><span>房产（' + s.finance.houses.length + ' 套）</span><b>' + (s.finance.houses.length ? '估值 ¥' + U.money(s.finance.houses.reduce(function (a, x) { return a + x.value; }, 0)) : '无') + '</b></div>' +
+      '<div class="stat-line"><span>车辆（' + s.finance.cars.length + ' 辆）</span><b>' + (s.finance.cars.length ? '估值 ¥' + U.money(s.finance.cars.reduce(function (a, x) { return a + x.value; }, 0)) : '无') + '</b></div>' +
+      '<div class="stat-line"><span>股票市值</span><b>' + (stockVal ? '¥' + U.money(stockVal) : '无持仓') + '</b></div>' +
+      '<div class="stat-line"><span>贷款余额</span><b' + (loanBal ? ' style="color:#c0392b"' : '') + '>' + (loanBal ? '¥' + U.money(loanBal) : '无负债') + '</b></div>' +
+      '<div class="stat-line"><span>退休金</span><b>' + (s.pension ? '¥' + U.money(s.pension) + '/月' : '—') + '</b></div>' +
+      '</div><div class="note" style="margin-top:10px">贷款、股票、买房买车与消费请前往「财务」页签操作。</div></div>';
+
+    $('family-body').innerHTML = html;
+  }
+
+  /* ---------------- 财务（银行 / 股票 / 房产 / 车辆 / 消费） ---------------- */
+  function renderFinance() {
+    var s = G.state;
+    if (!s) return;
+    var f = s.finance;
+    var h = '';
+    /* 资产总览 */
+    var stockVal = 0, stockCost = 0;
+    Object.keys(f.stocks).forEach(function (code) {
+      var hh = f.stocks[code];
+      if (hh && hh.shares) { stockVal += (f.mkt[code] || 0) * hh.shares; stockCost += hh.cost; }
+    });
+    var houseVal = f.houses.reduce(function (a, x) { return a + x.value; }, 0);
+    var carVal = f.cars.reduce(function (a, x) { return a + x.value; }, 0);
+    var loanBal = f.loans.reduce(function (a, x) { return a + x.balance; }, 0);
+    var nw = G.netWorth(s);
+    h += '<div class="fin-cards">' +
+      '<div class="fin-card"><span>现金与存款</span><b>¥' + U.money(s.st.money) + '</b><small>年化 ' + (G.FIN.depositRate * 100).toFixed(1) + '% 利息</small></div>' +
+      '<div class="fin-card"><span>股票市值</span><b>¥' + U.money(stockVal) + '</b><small>' + (stockCost ? '盈亏 ' + (stockVal - stockCost >= 0 ? '+' : '') + U.money(stockVal - stockCost) : '暂无持仓') + '</small></div>' +
+      '<div class="fin-card"><span>房产估值</span><b>¥' + U.money(houseVal) + '</b><small>' + f.houses.length + ' 套</small></div>' +
+      '<div class="fin-card"><span>车辆估值</span><b>¥' + U.money(carVal) + '</b><small>' + f.cars.length + ' 辆</small></div>' +
+      '<div class="fin-card"><span>贷款余额</span><b' + (loanBal ? ' class="neg"' : '') + '>¥' + U.money(loanBal) + '</b><small>月供 ¥' + U.money(f.loans.reduce(function (a, x) { return a + x.monthly; }, 0)) + '</small></div>' +
+      '<div class="fin-card gold"><span>家庭净资产</span><b>¥' + U.money(nw) + '</b><small>信用评分 ' + Math.round(G.creditScore(s)) + '</small></div>' +
+      '</div>';
+
+    /* 银行与贷款 */
+    h += '<div class="card"><div class="card-head"><h3>银行 · 贷款</h3><div class="card-tools"><span class="tag">信用评分 ' + Math.round(G.creditScore(s)) + '</span></div></div>';
+    h += '<div class="note">存款按月自动计息。贷款均为等额本息，每月自动从现金扣月供。可贷额度参考：消费贷 ¥' + U.money(G.loanMax(s, G.LOAN_PRODUCTS.consumer)) + '。</div>';
+    h += '<div class="fin-actions">' +
+      '<button class="btn btn-sm btn-ghost" data-act="fin" data-k="loan" data-arg="consumer:50000:3">消费贷 5万/3年</button>' +
+      '<button class="btn btn-sm btn-ghost" data-act="fin" data-k="loan" data-arg="consumer:100000:3">消费贷 10万/3年</button>' +
+      '<button class="btn btn-sm btn-ghost" data-act="fin" data-k="loan" data-arg="consumer:200000:5">消费贷 20万/5年</button>' +
+      '</div>';
+    if (f.loans.length) {
+      h += '<div class="list-rows" style="margin-top:10px">';
+      f.loans.forEach(function (l) {
+        h += '<div class="row"><div class="row-main"><div class="row-title">' + esc(l.name) + '<span class="tag">' + (l.rate * 100).toFixed(2) + '%</span></div>' +
+          '<div class="row-sub">剩余本金 ¥' + U.money(l.balance) + ' · 月供 ¥' + U.money(l.monthly) + ' · 剩余 ' + l.monthsLeft + ' 期 · 已还 ' + (l.totalMonths - l.monthsLeft) + '/' + l.totalMonths + ' 期</div>' +
+          '<div class="meter"><i style="width:' + Math.round((1 - l.monthsLeft / l.totalMonths) * 100) + '%"></i></div></div>' +
+          '<div class="row-right"><button class="btn btn-sm btn-ghost" data-act="fin" data-k="repay" data-arg="' + l.id + '">提前结清</button></div></div>';
+      });
+      h += '</div>';
+    } else {
+      h += '<div class="empty" style="margin-top:8px">暂无贷款</div>';
+    }
+    h += '</div>';
+
+    /* 股票 */
+    h += '<div class="card"><div class="card-head"><h3>股票市场</h3><div class="card-tools"><span class="tag">一手 = 100 股 · 佣金 0.05%</span></div></div>' +
+      '<div class="fin-actions" style="margin-bottom:8px">' +
+      '<button class="btn btn-sm btn-ghost" data-act="fin" data-k="stock-buy" data-arg="all:1">各买 1 手</button>' +
+      '<button class="btn btn-sm btn-ghost" data-act="fin" data-k="stock-sell" data-arg="all:1">各卖 1 手</button></div>';
+    h += '<div class="stock-table"><div class="st-head"><span>名称/行业</span><span>现价</span><span>本月涨跌</span><span>持仓</span><span>操作</span></div>';
+    G.STOCKS.forEach(function (st) {
+      var price = f.mkt[st.code] || st.price;
+      var chg = (f.mktChg[st.code] || 0) * 100;
+      var hh = f.stocks[st.code];
+      var shares = hh ? hh.shares : 0;
+      var cls = chg >= 0 ? 'up' : 'down';
+      h += '<div class="st-row"><span><b>' + esc(st.name) + '</b><small>' + esc(st.industry) + ' · ' + st.code + '</small></span>' +
+        '<span>¥' + price.toFixed(2) + '</span>' +
+        '<span class="' + cls + '">' + (chg >= 0 ? '+' : '') + chg.toFixed(2) + '%</span>' +
+        '<span>' + (shares ? shares + '股<small>' + (shares && hh ? ((price * shares - hh.cost) >= 0 ? '盈' : '亏') + U.money(Math.abs(price * shares - hh.cost)) : '') + '</small>' : '—') + '</span>' +
+        '<span class="st-ops">' +
+        '<button class="mini-btn" data-act="fin" data-k="stock-buy" data-arg="' + st.code + ':1">买1手</button>' +
+        '<button class="mini-btn" data-act="fin" data-k="stock-sell" data-arg="' + st.code + ':1">卖1手</button>' +
+        '</span></div>';
+    });
+    h += '</div><div class="note" style="margin-top:8px">股价每月随大盘与个股波动，可自选买卖时机；股市有风险，入市需谨慎。</div></div>';
+
+    /* 房产 */
+    var unit = G.houseUnitPrice(s.loc.tier);
+    h += '<div class="card"><div class="card-head"><h3>房产</h3><div class="card-tools"><span class="tag gold">' + esc(s.loc.city) + ' 均价 ¥' + unit.toLocaleString('zh-CN') + '/㎡</span></div></div>';
+    h += '<div class="house-grid">';
+    G.HOUSE_AREAS.forEach(function (ha) {
+      var total = unit * ha.area;
+      var down = Math.round(total * 0.3);
+      var loanAmt = total - down;
+      var monthly = Math.round(G.monthlyPayment(loanAmt, G.LOAN_PRODUCTS.house.rate, 360));
+      var tax = Math.round(total * 0.015);
+      h += '<div class="house-card"><div class="hc-name">' + ha.n + ' · ' + ha.area + '㎡</div>' +
+        '<div class="hc-price">总价 ¥' + U.money(total) + '</div>' +
+        '<div class="hc-sub">首付三成 ¥' + U.money(down) + ' + 税费 ¥' + U.money(tax) + '</div>' +
+        '<div class="hc-sub">商贷30年 月供约 ¥' + U.money(monthly) + '</div>' +
+        '<div class="hc-ops">' +
+        '<button class="mini-btn primary" data-act="fin" data-k="house-buy" data-arg="' + ha.area + ':loan">按揭购买</button>' +
+        '<button class="mini-btn" data-act="fin" data-k="house-buy" data-arg="' + ha.area + ':full">全款 ¥' + U.money(total + tax) + '</button>' +
+        '</div></div>';
+    });
+    h += '</div>';
+    if (f.houses.length) {
+      h += '<div class="list-rows" style="margin-top:10px">';
+      f.houses.forEach(function (ho, i) {
+        h += '<div class="row"><div class="row-main"><div class="row-title">' + esc(ho.name) + (ho.rented ? '<span class="tag green">出租中</span>' : '') + (ho.loanId ? '<span class="tag">有按揭</span>' : '') + '</div>' +
+          '<div class="row-sub">' + ho.buyYear + ' 年购入 · 购入价 ¥' + U.money(ho.buyPrice) + ' · 现估值 ¥' + U.money(ho.value) + (ho.rented ? ' · 月租 ¥' + U.money(ho.rent) : '') + '</div></div>' +
+          '<div class="row-right"><button class="mini-btn" data-act="fin" data-k="house-rent" data-arg="' + i + '">' + (ho.rented ? '收回' : '出租') + '</button>' +
+          '<button class="mini-btn" data-act="fin" data-k="house-sell" data-arg="' + i + '">出售</button></div></div>';
+      });
+      h += '</div>';
+    }
+    h += '</div>';
+
+    /* 车辆 */
+    h += '<div class="card"><div class="card-head"><h3>车辆</h3><div class="card-tools"><span class="tag">年折旧约 14%</span></div></div><div class="house-grid">';
+    G.CARS.forEach(function (car) {
+      var tax = Math.round(car.price * 0.085);
+      var down = Math.round(car.price * 0.3);
+      var monthly = Math.round(G.monthlyPayment(car.price - down, G.LOAN_PRODUCTS.car.rate, 36));
+      h += '<div class="house-card"><div class="hc-name">' + esc(car.name) + '</div>' +
+        '<div class="hc-price">¥' + U.money(car.price) + ' <small>' + esc(car.level) + '</small></div>' +
+        '<div class="hc-sub">购置税约 ¥' + U.money(tax) + ' · 年养车约 ¥' + U.money(car.upkeep) + '</div>' +
+        '<div class="hc-sub">分期首付三成 ¥' + U.money(down) + '，月供 ¥' + U.money(monthly) + '</div>' +
+        '<div class="hc-ops"><button class="mini-btn primary" data-act="fin" data-k="car-buy" data-arg="' + car.id + ':full">全款</button>' +
+        '<button class="mini-btn" data-act="fin" data-k="car-buy" data-arg="' + car.id + ':loan">分期</button></div></div>';
+    });
+    h += '</div>';
+    if (f.cars.length) {
+      h += '<div class="list-rows" style="margin-top:10px">';
+      f.cars.forEach(function (c, i) {
+        h += '<div class="row"><div class="row-main"><div class="row-title">' + esc(c.name) + '</div>' +
+          '<div class="row-sub">' + c.buyYear + ' 年购入 ¥' + U.money(c.buyPrice) + ' · 现估值 ¥' + U.money(c.value) + ' · 年养护 ¥' + U.money(c.upkeep) + '</div></div>' +
+          '<div class="row-right"><button class="mini-btn" data-act="fin" data-k="car-sell" data-arg="' + i + '">出售</button></div></div>';
+      });
+      h += '</div>';
+    }
+    h += '</div>';
+
+    /* 消费 */
+    h += '<div class="card"><div class="card-head"><h3>消费升级</h3><div class="card-tools"><span class="tag">按所在城市物价浮动</span></div></div><div class="cons-grid">';
+    G.CONSUMPTION.forEach(function (it) {
+      var cost = Math.round(it.cost * (s.loc.tier <= 2 ? 1.2 : s.loc.tier >= 5 ? 0.8 : 1));
+      var fxDesc = [];
+      if (it.fx.hp) fxDesc.push('健康+' + it.fx.hp);
+      if (it.fx.stress) fxDesc.push('压力' + it.fx.stress);
+      if (it.fx.cha) fxDesc.push('魅力+' + it.fx.cha);
+      if (it.fx.con) fxDesc.push('体质+' + it.fx.con);
+      if (it.fx.int) fxDesc.push('智力+' + it.fx.int);
+      if (it.fx.eq) fxDesc.push('情商+' + it.fx.eq);
+      if (it.fx.mor) fxDesc.push('品德+' + it.fx.mor);
+      if (it.fx.rep) fxDesc.push('声誉+' + it.fx.rep);
+      if (it.fx.rel) fxDesc.push('感情+' + it.fx.rel);
+      h += '<button class="cons-item" data-act="fin" data-k="consume" data-arg="' + it.k + '">' +
+        '<div class="ci-name">' + esc(it.n) + '</div><div class="ci-cost">¥' + U.money(cost) + '</div>' +
+        '<div class="ci-desc">' + esc(it.desc) + '<br>' + fxDesc.join(' · ') + '</div></button>';
+    });
+    h += '</div></div>';
+
+    $('finance-body').innerHTML = h;
+  }
+
+  /* ---------------- 个人档案 ---------------- */
+  function renderProfile() {
+    var s = G.state;
+    var finalTitle = s.job ? s.job.rankName : (s.flags.retired ? '退休人员' : '待业');
+    var html = '<div class="card"><div class="card-head"><h3>个人主页</h3></div>' +
+      '<div class="hero" style="border:0;padding:0;background:none;box-shadow:none">' +
+      '<div class="hero-top"><div class="hero-avatar" style="width:64px;height:64px;font-size:28px"><img src="' + G.avatar(s.name) + '" alt="头像" /></div>' +
+      '<div class="hero-id"><div class="hero-name" style="font-size:26px">' + esc(s.name) + '<button class="name-edit" data-act="rename">改名</button></div>' +
+      '<div class="hero-meta">' + s.gender + ' · ' + s.age + ' 岁 · ' + esc(s.loc.province) + esc(s.loc.city) + esc(s.loc.county) + '</div>' +
+      '<div class="hero-meta">' + esc(finalTitle) + ' · ' + esc(s.edu.degree) + (s.edu.major ? ' · ' + esc(s.edu.major) : '') + '</div>' +
+      '</div></div></div></div>';
+
+    html += '<div class="card"><div class="card-head"><h3>人生数据</h3></div><div class="kv-grid">' +
+      '<div class="kv"><span class="k">出生日期</span><span class="v">' + s.born.y + '年' + s.born.m + '月' + s.born.d + '日</span></div>' +
+      '<div class="kv"><span class="k">人生天数</span><span class="v">' + s.stat.days + ' 天</span></div>' +
+      '<div class="kv"><span class="k">晋升次数</span><span class="v">' + s.stat.promotions + ' 次</span></div>' +
+      '<div class="kv"><span class="k">考试通过率</span><span class="v">' + (s.stat.exams ? Math.round(s.stat.examPass / s.stat.exams * 100) + '%' : '—') + '</span></div>' +
+      '<div class="kv"><span class="k">荣誉</span><span class="v">' + s.honors.length + ' 项</span></div>' +
+      '<div class="kv"><span class="k">廉政风险</span><span class="v">' + Math.round(s.st.corr) + ' / 100</span></div>' +
+      '</div></div>';
+
+    /* 荣誉 */
+    html += '<div class="card"><div class="card-head"><h3>荣誉墙</h3></div>';
+    if (s.honors.length) {
+      html += '<div class="honor-grid">';
+      s.honors.forEach(function (h) {
+        html += '<div class="honor"><div class="medal">★</div><div><div class="h-name">' + esc(h.name) + '</div>' +
+          '<div class="h-when">' + h.year + ' 年 · ' + h.age + ' 岁</div></div></div>';
+      });
+      html += '</div>';
+    } else {
+      html += '<div class="empty">还没有获得荣誉</div>';
+    }
+    html += '</div>';
+
+    /* 经历 */
+    html += '<div class="card"><div class="card-head"><h3>人生经历</h3></div><div class="timeline">';
+    if (s.timeline.length) {
+      s.timeline.slice().reverse().forEach(function (t) {
+        html += '<div class="tl-item major"><div class="tl-year">' + t.y + ' 年 · ' + t.age + ' 岁</div>' +
+          '<div class="tl-text">' + esc(t.text) + '</div></div>';
+      });
+    } else {
+      html += '<div class="empty">暂无</div>';
+    }
+    html += '</div></div>';
+
+    $('profile-body').innerHTML = html;
+  }
+
+  /* ---------------- 弹窗 ---------------- */
+  var quizState = null;
+
+  function renderModal() {
+    var s = G.state;
+    var layer = $('modal-layer');
+    if (!s || !s.pending) { layer.classList.add('hidden'); layer.innerHTML = ''; return; }
+    var p = s.pending;
+    layer.classList.remove('hidden');
+
+    var body = '', foot = '';
+    if (p.kind === 'choice') {
+      body = '<div class="opt-list">';
+      p.options.forEach(function (o, i) {
+        body += '<button class="opt" data-act="pick" data-i="' + i + '"><div class="o-label"><span>' + esc(o.t) + '</span>' +
+          (o.note ? '<span class="o-cost">' + esc(o.note) + '</span>' : '') + '</div>' +
+          (o.d ? '<div class="o-desc">' + esc(o.d) + '</div>' : '') + '</button>';
+      });
+      body += '</div>';
+    } else if (p.kind === 'quiz') {
+      if (!quizState || quizState.token !== p) {
+        quizState = { token: p, answers: p.questions.map(function () { return null; }) };
+      }
+      body = '<div class="note" style="margin-bottom:12px">' + esc(p.desc) + '</div>';
+      p.questions.forEach(function (q, qi) {
+        body += '<div class="quiz-q"><div class="quiz-stem">' + (qi + 1) + '. ' + esc(q.q) + '</div><div class="quiz-opts">';
+        q.o.forEach(function (o, oi) {
+          var sel = quizState.answers[qi] === oi ? ' sel' : '';
+          body += '<button class="quiz-opt' + sel + '" data-act="ans" data-q="' + qi + '" data-o="' + oi + '">' +
+            String.fromCharCode(65 + oi) + '. ' + esc(o) + '</button>';
+        });
+        body += '</div></div>';
+      });
+      foot = '<button class="btn btn-primary" data-act="submit-quiz">交 卷</button>';
+    } else if (p.kind === 'daily') {
+      var ev = p.events[p.idx];
+      if (ev) {
+        body = '<div class="note" style="margin-bottom:10px">今日事件 ' + (p.idx + 1) + ' / ' + p.events.length + '</div>' +
+          '<div class="quiz-stem">' + esc(ev.text) + '</div><div class="opt-list" style="margin-top:12px">';
+        ev.opts.forEach(function (o, i) {
+          body += '<button class="opt" data-act="daily-pick" data-i="' + i + '"><div class="o-label"><span>' + esc(o.t) + '</span></div></button>';
+        });
+        body += '</div>';
+        foot = '<button class="btn btn-ghost" data-act="daily-skip">跳过这件事</button>';
+      }
+    } else if (p.kind === 'info') {
+      body = '<div class="result-box"><div class="result-score">' + esc(p.title) + '</div>' +
+        '<div class="result-label">' + esc(p.eyebrow || '') + '</div>' +
+        '<div class="result-text">' + esc(p.desc) + '</div></div>';
+      foot = '<button class="btn btn-primary" data-act="close-info">继 续</button>';
+    } else if (p.kind === 'market') {
+      body = '<div class="note" style="margin-bottom:12px">' + esc(p.desc) + '</div><div class="market-grid">';
+      p.cands.forEach(function (c, i) {
+        var pct = Math.round(c.chance * 100);
+        body += '<div class="m-card">' +
+          '<div class="m-top"><div class="m-avatar"><img src="' + G.avatar(c.name) + '" alt="" /></div>' +
+          '<div><div class="m-name">' + esc(c.name) + '<span class="tag ' + (c.gender === '女' ? 'pink' : 'blue') + '">' + c.gender + '</span></div>' +
+          '<div class="m-sub">' + c.age + ' 岁 · ' + esc(c.edu) + ' · ' + esc(c.job) + '</div>' +
+          '<div class="m-sub">' + esc(c.province) + esc(c.city) + ' · ' + esc(c.family) + '</div></div></div>' +
+          '<div class="m-stats">' +
+          '<span>月收入 <b>¥' + U.money(c.income) + '</b></span>' +
+          '<span>颜值 <b>' + c.cha + '</b></span><span>情商 <b>' + c.eq + '</b></span><span>品德 <b>' + c.mor + '</b></span>' +
+          '</div>' +
+          '<div class="m-bride">彩礼参考：<b>¥' + U.money(c.bridePrice * 10000) + '</b>（' + esc(c.province) + '习俗' + (s.gender === '女' ? '，男方给付' : '') + '）' +
+          '<div class="m-note">' + esc(c.brideNote || '') + '</div></div>' +
+          '<div class="m-chance">提亲成功率约 <b>' + pct + '%</b>' + (c.looked ? ' <span class="tag green">已约见</span>' : '') + '</div>' +
+          '<div class="m-ops">' +
+          '<button class="btn btn-sm btn-ghost" data-act="market-meet" data-i="' + i + '">约见（¥200）</button>' +
+          '<button class="btn btn-sm btn-primary" data-act="market-propose" data-i="' + i + '">提亲</button>' +
+          '</div></div>';
+      });
+      body += '</div>';
+      if (!p.cands.length) body += '<div class="empty">这一批对象都已经没有缘分了，换一批看看吧。</div>';
+      foot = '<button class="btn btn-ghost" data-act="market-refresh">换一批（¥200）</button>' +
+        '<button class="btn btn-ghost" data-act="market-close">离 开</button>';
+    }
+
+    layer.innerHTML = '<div class="modal"><div class="modal-head">' +
+      '<div class="modal-eyebrow">' + esc(p.eyebrow || '') + '</div>' +
+      '<div class="modal-title">' + esc(p.title) + '</div></div>' +
+      '<div class="modal-body">' + body + '</div>' +
+      (foot ? '<div class="modal-foot">' + foot + '</div>' : '') + '</div>';
+  }
+
+  /* ---------------- 主动行动列表 ---------------- */
+  function openActions() {
+    var acts = G.actions();
+    var s = G.state;
+    var body = '<div class="choice-cards">';
+    acts.forEach(function (a, i) {
+      body += '<button class="choice-card" data-act="do-action" data-k="' + a.k + '" data-arg="' + esc(a.cert || '') + '">' +
+        '<div class="c-name">' + esc(a.n) + '</div><div class="c-sub">' + esc(a.d || '') + '</div></button>';
+    });
+    body += '</div>';
+    var layer = $('modal-layer');
+    layer.classList.remove('hidden');
+    layer.innerHTML = '<div class="modal"><div class="modal-head"><div class="modal-eyebrow">主 动 行 动</div>' +
+      '<div class="modal-title">你想做什么</div></div><div class="modal-body">' + body + '</div>' +
+      '<div class="modal-foot"><button class="btn btn-ghost" data-act="close-sheet">关 闭</button></div></div>';
+  }
+
+  /* ---------------- 新游戏设置 ---------------- */
+  function openSetup() {
+    setup = {
+      gender: '男',
+      province: '', city: '', county: '',
+      clsKey: '', structKey: '',
+      name: ''
+    };
+    var clsOpts = G.FAMILY_CLASSES.map(function (c) {
+      return '<button class="choice-card" data-act="set-cls" data-k="' + c.key + '"><div class="c-name">' + c.name +
+        '</div><div class="c-sub">' + c.desc.slice(0, 26) + '…</div></button>';
+    }).join('');
+    var stOpts = G.FAMILY_STRUCTS.map(function (c) {
+      return '<button class="choice-card" data-act="set-struct" data-k="' + c.key + '"><div class="c-name">' + c.name +
+        '</div><div class="c-sub">' + c.desc + '</div></button>';
+    }).join('');
+    var provOpts = G.REGIONS.map(function (p) { return '<option value="' + p.name + '">' + p.name + '</option>'; }).join('');
+
+    var layer = $('modal-layer');
+    layer.classList.remove('hidden');
+    layer.innerHTML = '<div class="modal" style="width:min(760px,100%)">' +
+      '<div class="modal-head"><div class="modal-eyebrow">人 生 设 置</div><div class="modal-title">你将以怎样的身份来到这个世界</div></div>' +
+      '<div class="modal-body">' +
+      '<div class="section-title">性别与姓名</div>' +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px">' +
+      '<div class="hero-avatar" id="setup-avatar" style="width:48px;height:48px;font-size:22px"><img src="' + G.avatar('无名') + '" alt="头像预览" /></div>' +
+      '<button class="chip active" data-act="set-gender" data-k="男">男</button>' +
+      '<button class="chip" data-act="set-gender" data-k="女">女</button>' +
+      '<input id="setup-name" class="setup-input" placeholder="姓名（留空则随机）" value="" />' +
+      '<button class="btn btn-sm btn-ghost" data-act="rand-name">随机姓名</button>' +
+      '</div>' +
+      '<div class="note" style="margin-bottom:14px">头像会根据你的姓名自动生成（同名同头像），改名后头像也会随之变化。</div>' +
+      '<div class="section-title">出生地</div>' +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:6px">' +
+      '<select id="sel-prov" class="setup-select">' + provOpts + '</select>' +
+      '<select id="sel-city" class="setup-select"></select>' +
+      '<select id="sel-county" class="setup-select"></select>' +
+      '<button class="btn btn-sm btn-ghost" data-act="rand-place">随机出生地</button>' +
+      '</div>' +
+      '<div class="note" style="margin-bottom:14px">共收录 ' + G.regionMeta.provinces + ' 个省级行政区、' +
+      G.regionMeta.cities + ' 个地级行政区、' + G.regionMeta.counties + ' 个县级行政区。</div>' +
+      '<div class="section-title">家庭阶层</div><div class="choice-cards" style="margin-bottom:14px">' + clsOpts + '</div>' +
+      '<div class="section-title">家庭结构</div><div class="choice-cards">' + stOpts + '</div>' +
+      '</div>' +
+      '<div class="modal-foot"><button class="btn btn-ghost" data-act="cancel-setup">取 消</button>' +
+      '<button class="btn btn-primary" data-act="start-game">开 始 人 生</button></div>' +
+      '</div>';
+
+    setTimeout(function () {
+      var sp = $('sel-prov');
+      if (!sp) return;
+      fillCities();
+      sp.onchange = function () { fillCities(); };
+      $('sel-city').onchange = fillCounties;
+      fillCounties();
+      var ni = $('setup-name');
+      if (ni) ni.addEventListener('input', updateSetupAvatar);
+    }, 0);
+  }
+
+  function updateSetupAvatar() {
+    var box = $('setup-avatar');
+    if (!box) return;
+    var ni = $('setup-name');
+    var nm = (ni && ni.value.trim()) || '无名';
+    var img = box.querySelector('img');
+    if (img) img.src = G.avatar(nm);
+  }
+
+  function fillCities() {
+    var sp = $('sel-prov'), sc = $('sel-city'), sn = $('sel-county');
+    if (!sp || !sc) return;
+    var p = G.getProvince(sp.value);
+    sc.innerHTML = p.cities.map(function (c) { return '<option value="' + c.name + '">' + c.name + '</option>'; }).join('');
+    fillCounties();
+  }
+
+  function fillCounties() {
+    var sc = $('sel-city'), sn = $('sel-county');
+    if (!sc || !sn) return;
+    var prov = $('sel-prov').value;
+    var counties = G.getCounties(prov, sc.value);
+    sn.innerHTML = counties.map(function (c) { return '<option value="' + c + '">' + c + '</option>'; }).join('');
+  }
+
+  function startGame() {
+    var nameInput = $('setup-name');
+    var prov = $('sel-prov').value;
+    var city = $('sel-city').value;
+    var county = $('sel-county').value;
+    var cfg = {
+      gender: setup.gender, name: (nameInput && nameInput.value.trim()) || '',
+      province: prov || undefined, city: city || undefined, county: county || undefined,
+      clsKey: setup.clsKey || undefined, structKey: setup.structKey || undefined
+    };
+    if (!cfg.province) {
+      var r = G.randomOrigin();
+      cfg.province = r.province; cfg.city = r.city; cfg.county = r.county;
+    }
+    G.newGame(cfg);
+    $('modal-layer').classList.add('hidden');
+    $('boot').classList.add('hidden');
+    $('boot').style.display = 'none';
+    $('app').classList.remove('hidden');
+    $('app').style.display = 'flex';
+    renderAll();
+    G.toast('人生开始了', 'good');
+  }
+
+  /* ---------------- 主渲染（分块容错） ---------------- */
+  function renderAll() {
+    if (!G.state) return;
+    var errs = [];
+    var steps = [
+      ['顶栏', renderTop], ['人生', renderLife], ['学业', renderEdu],
+      ['事业', renderWork], ['财务', renderFinance], ['家庭', renderFamily], ['档案', renderProfile],
+      ['属性', renderAttrs], ['目标', renderGoals], ['弹窗', renderModal]
+    ];
+    steps.forEach(function (p) {
+      try { p[1](); } catch (e) { errs.push(p[0] + '：' + (e && e.message ? e.message : e)); }
+    });
+    var fatal = document.getElementById('fatal');
+    if (errs.length) {
+      if (fatal) {
+        fatal.textContent = '渲染出错 → ' + errs.join(' ｜ ');
+        fatal.style.display = 'block';
+      }
+      if (window.console && console.error) console.error('[浮生百年] 渲染错误', errs);
+    } else {
+      var hero = document.getElementById('life-hero');
+      if (fatal && hero && !hero.innerHTML) {
+        fatal.textContent = '内容未渲染出来，请按 Ctrl+Shift+R 强制刷新页面';
+        fatal.style.display = 'block';
+      }
+    }
+  }
+  G.render = renderAll;
+
+  /* ---------------- 事件绑定 ---------------- */
+  function bind() {
+    document.addEventListener('click', function (ev) {
+      var el = ev.target.closest('[data-act]');
+      if (!el) return;
+      var act = el.getAttribute('data-act');
+      var s = G.state;
+
+      if (act === 'adv') {
+        if (!s || s.dead) return;
+        G.advance(el.getAttribute('data-k'));
+        renderAll();
+        return;
+      }
+      if (act === 'pick') {
+        G.resolvePending(parseInt(el.getAttribute('data-i'), 10));
+        renderAll();
+        return;
+      }
+      if (act === 'ans') {
+        var qi = parseInt(el.getAttribute('data-q'), 10);
+        var oi = parseInt(el.getAttribute('data-o'), 10);
+        if (quizState) quizState.answers[qi] = oi;
+        renderModal();
+        return;
+      }
+      if (act === 'submit-quiz') {
+        if (!quizState) return;
+        if (quizState.answers.some(function (a) { return a === null; })) {
+          G.toast('还有题目没有作答', 'bad');
+          return;
+        }
+        var res = G.resolvePending(quizState.answers);
+        quizState = null;
+        renderAll();
+        if (res) {
+          G.toast(res.ok ? '通过（' + res.right + '/' + res.total + '）' : '未通过（' + res.right + '/' + res.total + '）', res.ok ? 'good' : 'bad');
+        }
+        return;
+      }
+      if (act === 'daily-pick') {
+        G.resolvePending(parseInt(el.getAttribute('data-i'), 10));
+        renderAll();
+        return;
+      }
+      if (act === 'daily-skip') {
+        G.resolvePending(-1);
+        renderAll();
+        return;
+      }
+      if (act === 'close-info') {
+        G.resolvePending(null);
+        renderAll();
+        return;
+      }
+      if (act === 'open-actions') { openActions(); return; }
+      if (act === 'close-sheet') {
+        if (s) s.pending = null;
+        $('modal-layer').classList.add('hidden');
+        return;
+      }
+      if (act === 'do-action') {
+        var k = el.getAttribute('data-k');
+        var arg = el.getAttribute('data-arg');
+        if (s) s.pending = null;
+        $('modal-layer').classList.add('hidden');
+        G.doAction(k, arg);
+        renderAll();
+        return;
+      }
+      if (act === 'rename') {
+        var n = prompt('请输入新的姓名', s.name);
+        if (n && n.trim()) {
+          s.name = n.trim();
+          s.given = s.name.slice(s.surname.length) || s.name;
+          renderAll();
+        }
+        return;
+      }
+      /* setup */
+      if (act === 'set-gender') {
+        setup.gender = el.getAttribute('data-k');
+        el.parentNode.querySelectorAll('[data-act="set-gender"]').forEach(function (b) { b.classList.remove('active'); });
+        el.classList.add('active');
+        return;
+      }
+      if (act === 'set-cls') {
+        setup.clsKey = el.getAttribute('data-k');
+        el.parentNode.querySelectorAll('[data-act="set-cls"]').forEach(function (b) { b.style.borderColor = ''; });
+        el.style.borderColor = '#c9a878';
+        return;
+      }
+      if (act === 'set-struct') {
+        setup.structKey = el.getAttribute('data-k');
+        el.parentNode.querySelectorAll('[data-act="set-struct"]').forEach(function (b) { b.style.borderColor = ''; });
+        el.style.borderColor = '#c9a878';
+        return;
+      }
+      if (act === 'rand-place') {
+        var r = G.randomOrigin();
+        $('sel-prov').value = r.province;
+        fillCities();
+        $('sel-city').value = r.city;
+        fillCounties();
+        $('sel-county').value = r.county;
+        return;
+      }
+      if (act === 'rand-name') {
+        $('setup-name').value = G.randomName(setup.gender);
+        updateSetupAvatar();
+        return;
+      }
+      /* 相亲市场 */
+      if (act === 'market-meet') { G.marketMeet(parseInt(el.getAttribute('data-i'), 10)); renderAll(); return; }
+      if (act === 'market-propose') { G.marketPropose(parseInt(el.getAttribute('data-i'), 10)); renderAll(); return; }
+      if (act === 'market-refresh') { G.marketRefresh(); renderAll(); return; }
+      if (act === 'market-close') { G.marketClose(); renderAll(); return; }
+      /* 财务操作 */
+      if (act === 'fin') {
+        if (!s || s.dead) return;
+        var fk = el.getAttribute('data-k');
+        var fa = el.getAttribute('data-arg') || '';
+        if (fk === 'loan') {
+          var parts = fa.split(':');
+          G.takeLoan(parts[0], +parts[1], +parts[2]);
+        } else if (fk === 'repay') {
+          G.repayLoan(fa);
+        } else if (fk === 'stock-buy') {
+          var pb = fa.split(':');
+          if (pb[0] === 'all') { G.STOCKS.forEach(function (st) { G.fin.buyStock(s, st.code, +pb[1]); }); G.toast('已各买入 1 手（现金不足的会自动跳过）'); }
+          else G.buyStock(pb[0], +pb[1]);
+        } else if (fk === 'stock-sell') {
+          var ps = fa.split(':');
+          if (ps[0] === 'all') { Object.keys(s.finance.stocks).forEach(function (cd) { G.fin.sellStock(s, cd, +ps[1]); }); G.toast('已各卖出 1 手（持仓不足的会自动跳过）'); }
+          else G.sellStock(ps[0], +ps[1]);
+        } else if (fk === 'house-buy') {
+          var ph = fa.split(':');
+          G.buyHouse(+ph[0], ph[1]);
+        } else if (fk === 'house-sell') {
+          G.sellHouse(parseInt(fa, 10));
+        } else if (fk === 'house-rent') {
+          G.toggleRent(parseInt(fa, 10));
+        } else if (fk === 'car-buy') {
+          var pc = fa.split(':');
+          G.buyCar(pc[0], pc[1]);
+        } else if (fk === 'car-sell') {
+          G.sellCar(parseInt(fa, 10));
+        } else if (fk === 'consume') {
+          G.consume(fa);
+        }
+        renderAll();
+        return;
+      }
+      if (act === 'start-game') { startGame(); return; }
+      if (act === 'cancel-setup') {
+        $('modal-layer').classList.add('hidden');
+        $('boot').classList.remove('hidden');
+        $('boot').style.display = 'flex';
+        return;
+      }
+    });
+
+    $('tabs').addEventListener('click', function (ev) {
+      var b = ev.target.closest('.tab');
+      if (!b) return;
+      tab = b.getAttribute('data-tab');
+      document.querySelectorAll('.tab').forEach(function (t) { t.classList.toggle('active', t === b); });
+      document.querySelectorAll('.panel').forEach(function (p) {
+        p.classList.toggle('hidden', p.getAttribute('data-panel') !== tab);
+      });
+    });
+
+    document.querySelectorAll('[data-logfilter]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        logFilter = b.getAttribute('data-logfilter');
+        document.querySelectorAll('[data-logfilter]').forEach(function (x) { x.classList.toggle('active', x === b); });
+        if (G.state) renderLogs();
+      });
+    });
+
+    $('btn-boot-new').addEventListener('click', function () {
+      $('boot').classList.add('hidden');
+      openSetup();
+    });
+    $('btn-boot-continue').addEventListener('click', function () {
+      if (G.load()) {
+        $('boot').classList.add('hidden');
+        $('boot').style.display = 'none';
+        $('app').classList.remove('hidden');
+        $('app').style.display = 'flex';
+        tab = 'life';
+        renderAll();
+        G.toast('已读取存档', 'good');
+      } else {
+        G.toast('没有找到存档', 'bad');
+      }
+    });
+    $('btn-save').addEventListener('click', function () { G.save(); });
+    $('btn-load').addEventListener('click', function () {
+      if (G.load()) { renderAll(); G.toast('已读取存档', 'good'); }
+      else G.toast('没有找到存档', 'bad');
+    });
+    $('btn-restart').addEventListener('click', function () {
+      if (!confirm('重新开始会丢失当前进度，确定吗？')) return;
+      G.clearSave();
+      G.state = null;
+      $('app').classList.add('hidden');
+      $('app').style.display = 'none';
+      $('boot').classList.remove('hidden');
+      $('boot').style.display = 'flex';
+    });
+  }
+
+  var U = G.util;
+
+  UI.init = function () {
+    bind();
+    if (G.hasSave()) {
+      $('btn-boot-continue').style.display = '';
+    } else {
+      $('btn-boot-continue').style.display = 'none';
+    }
+  };
+})();
