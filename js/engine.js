@@ -137,19 +137,27 @@
     var wealth = U.rand(cls.wealth[0], cls.wealth[1]) * 10000 * struct.moneyMul;
     var income = U.rand(cls.income[0], cls.income[1]) * 10000 * struct.moneyMul;
 
-    var attrs = { int: 20, con: 20, cha: 18, eq: 18, mor: 22, luck: 20 };
-    ['int', 'con', 'cha', 'eq', 'mor', 'luck'].forEach(function (k) {
-      attrs[k] += (cls.base[k] || 0) + (struct.fx[k] || 0) + U.rand(-3, 3);
-      attrs[k] = U.clamp(Math.round(attrs[k]), 1, 100);
-    });
-    /* 初始 20 点自主加点（最多 20 点，可分配到任意属性） */
+    var attrs = {};
+    if (cfg.baseAttrs && typeof cfg.baseAttrs === 'object') {
+      /* 开局已随机生成基础属性，直接采用（与设置页显示一致） */
+      ['int', 'con', 'cha', 'eq', 'mor', 'luck'].forEach(function (k) {
+        attrs[k] = U.clamp(Math.round(cfg.baseAttrs[k] != null ? cfg.baseAttrs[k] : 20), 1, 100);
+      });
+    } else {
+      attrs = { int: 20, con: 20, cha: 18, eq: 18, mor: 22, luck: 20 };
+      ['int', 'con', 'cha', 'eq', 'mor', 'luck'].forEach(function (k) {
+        attrs[k] += (cls.base[k] || 0) + (struct.fx[k] || 0) + U.rand(-3, 3);
+        attrs[k] = U.clamp(Math.round(attrs[k]), 1, 100);
+      });
+    }
+    /* 随机生成基础属性后，再提供 30 点自主加点（可分配到任意属性） */
     if (cfg.attrBonus && typeof cfg.attrBonus === 'object') {
       var usedBonus = 0, bonusMap = {};
       ['int', 'con', 'cha', 'eq', 'mor', 'luck'].forEach(function (k) {
-        var b = Math.max(0, Math.min(20, Math.round(cfg.attrBonus[k] || 0)));
+        var b = Math.max(0, Math.min(30, Math.round(cfg.attrBonus[k] || 0)));
         bonusMap[k] = b; usedBonus += b;
       });
-      var over = Math.max(0, usedBonus - 20);
+      var over = Math.max(0, usedBonus - 30);
       ['luck', 'mor', 'cha', 'con', 'eq', 'int'].forEach(function (k) {
         if (over <= 0) return;
         var take = Math.min(bonusMap[k], over);

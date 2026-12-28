@@ -1008,11 +1008,14 @@
 
   /* ---------------- 新游戏设置 ---------------- */
   function openSetup() {
+    var baseAttrs = {};
+    ATTR_META.forEach(function (a) { baseAttrs[a.k] = G.util.int(18, 38); });
     setup = {
       gender: '男',
       province: '', city: '', county: '',
       clsKey: '', structKey: '',
       name: '',
+      baseAttrs: baseAttrs,
       attrBonus: { int: 0, con: 0, cha: 0, eq: 0, mor: 0, luck: 0 }
     };
     var clsOpts = G.FAMILY_CLASSES.map(function (c) {
@@ -1048,7 +1051,7 @@
       '</div>' +
       '<div class="note" style="margin-bottom:14px">共收录 ' + G.regionMeta.provinces + ' 个省级行政区、' +
       G.regionMeta.cities + ' 个地级行政区、' + G.regionMeta.counties + ' 个县级行政区。</div>' +
-      '<div class="section-title">自主属性加点（共 20 点，可自由分配）</div>' +
+      '<div class="section-title">随机基础属性 + 自主加点（共 30 点，可自由分配）</div>' +
       '<div id="setup-attrs"></div>' +
       '<div class="section-title">家庭阶层</div><div class="choice-cards" style="margin-bottom:14px">' + clsOpts + '</div>' +
       '<div class="section-title">家庭结构</div><div class="choice-cards">' + stOpts + '</div>' +
@@ -1083,15 +1086,17 @@
   function renderSetupAttrs() {
     var box = $('setup-attrs');
     if (!box) return;
-    var left = 20 - attrUsed();
+    var left = 30 - attrUsed();
     box.innerHTML = '<div class="attr-alloc">' + ATTR_META.map(function (a) {
       var v = setup.attrBonus[a.k] || 0;
-      return '<div class="attr-alloc-row"><div><div class="nm">' + a.n + '</div><div class="note" style="font-size:11px">' + a.d + '</div></div>' +
+      var base = (setup.baseAttrs && setup.baseAttrs[a.k]) || 20;
+      return '<div class="attr-alloc-row"><div><div class="nm">' + a.n + '</div><div class="note" style="font-size:11px">' + a.d + '</div>' +
+        '<div class="note" style="font-size:11px">随机基础 ' + base + ' → 最终 <b>' + (base + v) + '</b></div></div>' +
         '<button class="mini-round" data-act="attr-minus" data-k="' + a.k + '"' + (v <= 0 ? ' disabled' : '') + '>−</button>' +
         '<span class="val">+' + v + '</span>' +
         '<button class="mini-round" data-act="attr-plus" data-k="' + a.k + '"' + (left <= 0 ? ' disabled' : '') + '>＋</button></div>';
     }).join('') + '</div>' +
-      '<div class="note" style="margin-bottom:14px">剩余可分配点数：<b id="setup-attr-left">' + left + '</b> / 20。属性影响考试、健康、相亲成功率、晋升与机遇，分配后开局即生效。</div>';
+      '<div class="note" style="margin-bottom:14px">已先为你随机生成基础属性，再提供 <b>30 点</b> 自主加点。剩余可分配点数：<b id="setup-attr-left">' + left + '</b> / 30。属性影响考试、健康、相亲成功率、晋升与机遇，分配后开局即生效。</div>';
   }
 
   function updateSetupAvatar() {
@@ -1128,6 +1133,7 @@
       gender: setup.gender, name: (nameInput && nameInput.value.trim()) || '',
       province: prov || undefined, city: city || undefined, county: county || undefined,
       clsKey: setup.clsKey || undefined, structKey: setup.structKey || undefined,
+      baseAttrs: setup.baseAttrs || undefined,
       attrBonus: setup.attrBonus || undefined
     };
     if (!cfg.province) {
@@ -1416,7 +1422,7 @@
         if (!setup || !setup.attrBonus) return;
         var ak = el.getAttribute('data-k');
         if (act === 'attr-plus') {
-          if (attrUsed() < 20) setup.attrBonus[ak] = (setup.attrBonus[ak] || 0) + 1;
+          if (attrUsed() < 30) setup.attrBonus[ak] = (setup.attrBonus[ak] || 0) + 1;
         } else {
           setup.attrBonus[ak] = Math.max(0, (setup.attrBonus[ak] || 0) - 1);
         }
