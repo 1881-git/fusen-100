@@ -227,6 +227,7 @@
     h += '<div class="kv-grid">' +
       kv('所属系统', esc(j.orgTypeName || G.civilSystemName(j.orgType) || '政府系统')) +
       kv('政治面貌', esc(G.partyNameOf ? G.partyNameOf(s) : '群众')) +
+      kv('所属党派支持', (G.partySupportOf ? Math.round(G.partySupportOf(s)) : 0) + ' / 100') +
       kv('跨系统经历', (j.crossSystems || 0) + ' 次') +
       kv('单位', esc(j.org || '—')) +
       kv('单位层级', esc(G.CIVIL_ORG_LEVEL_NAME[j.orgLevel] || '—')) +
@@ -278,11 +279,15 @@
       var td = G.CIVIL_POSITIONS[targetPos];
       var waitY = j.posI < 0 ? (j.orgLevel >= 4 ? 4 : 3) : G.CIVIL_POSITIONS[j.posI].y;
       var title = ((G.CIVIL_POS_TITLES[j.orgLevel] || {})[targetPos] || td.n);
-      var needParty = targetPos >= 5 && !(s.partyInfo && s.partyInfo.party === 'ccp');
+      var needSupport = targetPos >= 5 ? G.civilPartySupportNeed(targetPos) : 0;
+      var mySupport = G.partySupportOf ? Math.round(G.partySupportOf(s)) : 0;
+      var isMass = !s.partyInfo || s.partyInfo.party === '群众';
+      var lackSupport = targetPos >= 5 && (isMass || mySupport < needSupport);
       h += '<div class="hr"></div><div class="section-title">下一领导职务：' + esc(title) + '</div>' +
-        '<div class="row"><div class="row-main"><div class="row-title">组织考察（需任现职满 ' + waitY + ' 年、职级达' + G.CIVIL_RANKS[td.rankNeed].n + '以上' + (targetPos >= 5 ? '、且须为中共党员' : '') + '）</div>' +
+        '<div class="row"><div class="row-main"><div class="row-title">组织考察（需任现职满 ' + waitY + ' 年、职级达' + G.CIVIL_RANKS[td.rankNeed].n + '以上' + (targetPos >= 5 ? '、且须获得所属党派支持 ≥ ' + needSupport : '') + '）</div>' +
         '<div class="row-sub">达成后每年年底按声誉、情商、廉政与职数综合研判，层级越高越难。每次晋升后还可选择是否调入其他系统。</div>' +
-        (needParty ? '<div class="note" style="color:#b0451c">当前政治面貌为' + esc(G.partyNameOf(s)) + '，市长/厅局级正职及以上职务要求中共党员身份，请先在大学期间申请入党。</div>' : '') +
+        (targetPos >= 5 ? '<div class="note" style="color:' + (lackSupport ? '#b0451c' : '#4b7f52') + '">竞选' + esc(title) + '须获得所属党派支持：当前政治面貌' + esc(G.partyNameOf(s)) + '，支持度 ' + mySupport + ' / ' + needSupport + '。' +
+          (isMass ? '你尚无党派，请先在初中入团、大学申请入党或加入民主党派。' : (lackSupport ? '请在「党派」页签或「主动行动」中争取所属党派支持。' : '已满足党派支持条件。')) + '</div>' : '') +
         '</div></div>';
     } else if (j.orgLevel < 5) {
       h += '<div class="hr"></div><div class="note">你已担任' + esc(G.CIVIL_ORG_LEVEL_NAME[j.orgLevel] || '') + '最高领导职务，表现突出时可调任上级机关。</div>';
@@ -1163,9 +1168,14 @@
       kv('支部职务', pi.role ? esc(pi.role) : (pi.party === 'ccp' ? '普通党员' : '—')) +
       kv('支部贡献', pi.branchScore || 0) +
       kv('支部活动', (pi.activities || 0) + ' 次') +
+      kv('所属党派支持', '<b>' + Math.round(G.partySupportOf ? G.partySupportOf(s) : (pi.support || 0)) + '</b> / 100') +
       '</div>';
-    html += '<div class="note" style="margin-top:8px">初中阶段可申请加入共青团；大学期间可申请加入中国共产党或民主党派。公务员系统中，市长（厅局级正职）直至国家主席等领导职务均要求中共党员身份；民主党派可参政议政、参与政治博弈，但不能担任市长及以上政府正职。</div>';
+    if (pi.party !== '群众') {
+      html += '<div class="meter" style="margin-top:8px"><i style="width:' + U.clamp(G.partySupportOf ? G.partySupportOf(s) : 0, 0, 100) + '%"></i></div>';
+    }
+    html += '<div class="note" style="margin-top:8px">初中阶段可申请加入共青团；大学期间可申请加入中国共产党或民主党派。公务员系统中，竞选市长（厅局级正职）直至国家主席等领导职务，都需要获得<b>所属党派的支持</b>（群众无法获得提名）：市长需 50、副省长 56、省长 62、副国级 68、正国级 75。参加党支部活动、当选支部书记或「争取所属党派支持」可提升支持度。</div>';
     var btns = '';
+    if (pi.party !== '群众' && s.age >= 18 && pi.lastLobbyYear !== s.date.y) btns += '<button class="btn btn-sm btn-primary" data-act="do-action" data-k="party_lobby">争取所属党派支持</button>';
     if (pi.party === '群众' && s.age >= 13 && s.age <= 15 && (s.phase === 'junior' || G.isStudent(s))) btns += '<button class="btn btn-sm btn-primary" data-act="do-action" data-k="join_league">申请加入共青团</button>';
     if (pi.party !== 'ccp' && (s.phase === 'college' || s.phase === 'grad')) btns += '<button class="btn btn-sm btn-primary" data-act="do-action" data-k="apply_party">' + (pi.party === '群众' || pi.party === '共青团' ? '申请入党 / 民主党派' : '申请加入中国共产党') + '</button>';
     if (pi.party === 'ccp' && pi.branch) {
