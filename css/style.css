@@ -744,3 +744,10 @@ button { font-family: inherit; cursor: pointer; }
 .party-row .pname { flex: 1; }
 .party-row .pwr { font-weight: 700; min-width: 38px; text-align: right; }
 .branch-box { border: 1px solid #e6d8bf; border-radius: 12px; padding: 12px 14px; background: linear-gradient(135deg, #fffdf8, #faf3e4); margin-bottom: 10px; }
+.pol-row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 10px; padding: 8px 0; border-bottom: 1px dashed #eee3d1; font-size: 13px; }
+.pol-row .pol-name { font-weight: 600; color: #4a3a24; }
+.pol-row .pol-stats { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; color: #7a6b57; font-size: 12px; }
+.pol-row .pol-stats b { color: #4a3a24; }
+.pol-row .pol-meters { grid-column: 1 / -1; }
+.pol-row .pol-meters .meter { height: 6px; border-radius: 3px; overflow: hidden; background: #f0e8d8; }
+.pol-row .pol-meters .meter i { display: block; height: 100%; }

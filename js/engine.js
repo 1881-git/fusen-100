@@ -218,6 +218,7 @@
       eventSeen: {},
       stat: { days: 0, yearsWorked: 0, jobsChanged: 0, promotions: 0, exams: 0, examPass: 0 }
     };
+    ensurePartyData(s);
 
     if (struct.key === 'single') {
       var gone = U.chance(0.5) ? 'father' : 'mother';
@@ -342,6 +343,7 @@
     }
     if (s.job && s.job.special === 'officer' && s.job.ladder && !s.job.ladder[0].post) s.job.ladder = G.MILITARY.officer;
     if (typeof s.marriage === 'object' && s.marriage && !s.marriage.province) { s.marriage.province = s.loc.prov; s.marriage.bridePrice = s.marriage.bridePrice || 0; }
+    ensurePartyData(s);
     return s;
   };
 
@@ -1124,10 +1126,10 @@
         if (job.orgLevel >= 4 && s.edu.degree === '大专') pp *= 0.6;
         var needSupport = targetPos >= 5 ? G.civilPartySupportNeed(targetPos) : 0;
         var mySupport = partySupportOf(s);
-        var noParty = !s.partyInfo || s.partyInfo.party === '群众';
+        var noParty = !isPartyMember(s);
         if (targetPos >= 5 && (noParty || mySupport < needSupport)) {
           addLog(s, 'work', '组织部门提示：竞选' + targetDef.n + '（市长/厅局级正职及以上）须获得所属党派支持。' +
-            (noParty ? '你目前为群众，没有所属党派，无法获得提名。' : '你所在' + partyNameOf(s) + '的支持度当前为 ' + Math.round(mySupport) + '，未达到 ' + needSupport + ' 的提名门槛。') +
+            (noParty ? '你目前没有正式所属党派' + (isYouthMember(s) ? '（青年团组织身份不等同于正式党派）' : '，属于群众') + '，无法获得提名。' : '你所在' + partyNameOf(s) + '的支持度当前为 ' + Math.round(mySupport) + '，未达到 ' + needSupport + ' 的提名门槛。') +
             '可通过参加党支部活动或「争取所属党派支持」提升。', true);
         } else if (U.chance(U.clamp(pp, 0.001, 0.6))) {
           civilPromotePos(s, job, targetPos);
@@ -2242,92 +2244,425 @@
   }
   G.partySupportOf = partySupportOf;
 
+  /* ================= 扩展党派体系：青年团、入党条件、转党、党内地区选举与政策 ================= */
+  function newPolitics(baseYear) {
+    var pw = {}, cred = {}, app = {};
+    G.PARTIES.forEach(function (p) {
+      pw[p.k] = p.power;
+      cred[p.k] = p.cred != null ? p.cred : 60;
+      app[p.k] = p.approval != null ? p.approval : 4;
+    });
+    return {
+      powers: pw, cred: cred, approval: app, ruling: 'ccp', satisfaction: (G.POLITICS && G.POLITICS.satisfactionStart) || 55,
+      coups: 0, history: [], policies: [], betrayals: [], elections: [], lastPolicyYear: {},
+      lastElectionYear: typeof baseYear === 'number' ? baseYear : 0, lastVoteYear: 0, leaders: {}, nextPolicyId: 1
+    };
+  }
+
+  function ensurePartyData(s) {
+    if (!s) return;
+    if (!s.partyInfo) s.partyInfo = {};
+    var pi = s.partyInfo;
+    if (pi.party === '共青团') {
+      pi.party = 'youth'; pi.youthKey = pi.youthKey || 'cyl';
+      pi.youthName = pi.youthName || '中国共产主义青年团'; pi.youthParent = pi.youthParent || 'ccp';
+    }
+    if (!pi.party) pi.party = '群众';
+    if (pi.party === 'youth') {
+      var y = G.youthByKey(pi.youthKey || 'cyl') || G.YOUTH_LEAGUES[0];
+      pi.youthKey = y.k; pi.youthParent = y.parent; if (!pi.youthName) pi.youthName = y.n; pi.youth = true;
+    } else if (pi.party !== '群众' && !G.partyByKey(pi.party)) {
+      pi.party = '群众';
+    }
+    if (pi.branch == null) pi.branch = null;
+    if (!pi.role) pi.role = '';
+    ['branchScore', 'support', 'activities', 'lastActivityYear', 'lastLobbyYear', 'partyPos', 'regionYears'].forEach(function (k) {
+      if (typeof pi[k] !== 'number') pi[k] = k === 'partyPos' ? -1 : 0;
+    });
+    if (pi.party === '群众' || pi.party === 'youth') { pi.partyPos = -1; pi.delegate = false; pi.region = null; pi.regionSince = null; pi.regionTitle = ''; }
+    if (typeof pi.delegate !== 'boolean') pi.delegate = pi.partyPos >= 0;
+    if (!pi.regionHistory) pi.regionHistory = [];
+    if (!('region' in pi)) pi.region = null;
+    if (!('regionSince' in pi)) pi.regionSince = null;
+    if (!('regionTitle' in pi)) pi.regionTitle = '';
+    if (!('youth' in pi)) pi.youth = pi.party === 'youth';
+    if (!s.politics) s.politics = newPolitics(s.date ? s.date.y : 0);
+    var pol = s.politics;
+    if (!pol.powers || typeof pol.powers !== 'object') pol.powers = {};
+    if (!pol.cred || typeof pol.cred !== 'object') pol.cred = {};
+    if (!pol.approval || typeof pol.approval !== 'object') pol.approval = {};
+    G.PARTIES.forEach(function (p) {
+      if (pol.powers[p.k] == null) pol.powers[p.k] = p.power;
+      if (pol.cred[p.k] == null) pol.cred[p.k] = p.cred != null ? p.cred : 60;
+      if (pol.approval[p.k] == null) pol.approval[p.k] = p.approval != null ? p.approval : 4;
+    });
+    if (!pol.ruling || !G.partyByKey(pol.ruling)) pol.ruling = 'ccp';
+    if (typeof pol.satisfaction !== 'number') pol.satisfaction = (G.POLITICS && G.POLITICS.satisfactionStart) || 55;
+    if (typeof pol.coups !== 'number') pol.coups = 0;
+    if (!pol.history) pol.history = [];
+    if (!pol.policies) pol.policies = [];
+    if (!pol.betrayals) pol.betrayals = [];
+    if (!pol.elections) pol.elections = [];
+    if (!pol.votes) pol.votes = [];
+    if (!pol.lastPolicyYear) pol.lastPolicyYear = {};
+    if (typeof pol.lastElectionYear !== 'number') pol.lastElectionYear = s.date ? s.date.y : 0;
+    if (typeof pol.lastVoteYear !== 'number') pol.lastVoteYear = 0;
+    if (!pol.leaders) pol.leaders = {};
+    if (typeof pol.nextPolicyId !== 'number') pol.nextPolicyId = 1;
+  }
+  G.ensurePartyData = ensurePartyData;
+
   function partyNameOf(s) {
     if (!s.partyInfo || s.partyInfo.party === '群众') return '群众';
-    if (s.partyInfo.party === '共青团') return '共青团员';
+    if (s.partyInfo.party === 'youth' || s.partyInfo.party === '共青团') {
+      var y = G.youthByKey(s.partyInfo.youthKey || 'cyl');
+      if (y && y.k === 'cyl') return '共青团员';
+      return (y ? y.n : (s.partyInfo.youthName || '青年团组织')) + '成员';
+    }
     var p = G.partyByKey(s.partyInfo.party);
     return p ? p.n + '党员' : '群众';
   }
   G.partyNameOf = partyNameOf;
 
-  G.joinLeague = function (s) {
-    s = s || G.state;
-    if (!s || s.partyInfo.party !== '群众') { if (G.toast) G.toast('你已经加入其他政治面貌。'); return; }
-    if (s.phase !== 'junior' && !(s.age >= 13 && s.age < 16 && G.isStudent(s))) { if (G.toast) G.toast('初中阶段（13—15岁）才可申请加入共青团。', 'bad'); return; }
-    if (s.flags.leagueTriedYear === s.date.y) { if (G.toast) G.toast('今年已经申请过了，明年再试。'); return; }
-    s.flags.leagueTriedYear = s.date.y;
-    var p = U.clamp(0.55 + s.attrs.mor / 300 + s.attrs.eq / 400 + (s.edu.gpa || 70) / 500, 0.25, 0.95);
-    if (U.chance(p)) {
-      s.partyInfo.party = '共青团';
-      s.partyInfo.joinedYear = s.date.y;
-      s.st.rep = U.clamp(s.st.rep + 2, -50, 100);
-      addLog(s, 'edu', '你光荣加入中国共产主义青年团，成为一名共青团员。', true);
-      if (G.toast) G.toast('已加入共青团', 'good');
-    } else {
-      addLog(s, 'edu', '你向团支部递交了入团申请书，但这次没有通过，明年可以再申请。');
-      if (G.toast) G.toast('入团申请未通过', 'bad');
-    }
-  };
+  function isPartyMember(s) {
+    return !!(s && s.partyInfo && s.partyInfo.party && s.partyInfo.party !== '群众' && s.partyInfo.party !== 'youth' && s.partyInfo.party !== '共青团' && G.partyByKey(s.partyInfo.party));
+  }
+  G.isPartyMember = isPartyMember;
+  function isYouthMember(s) {
+    return !!(s && s.partyInfo && (s.partyInfo.party === 'youth' || s.partyInfo.party === '共青团'));
+  }
+  G.isYouthMember = isYouthMember;
 
-  G.applyParty = function (s) {
+  function effectiveEduRank(s) {
+    var r = G.eduRank(s);
+    if (s.phase === 'college') r = Math.max(r, 4);
+    else if (s.phase === 'grad') r = Math.max(r, 6);
+    else if (s.phase === 'high' || s.phase === 'vocational' || s.phase === 'tech') r = Math.max(r, 3);
+    return r;
+  }
+
+  function partyJoinCheck(s, key) {
+    var info = G.partyJoinReq(key);
+    var r = (info && info.req) || {};
+    var unmet = [];
+    if (!s || !info || !info.party) return { ok: false, unmet: ['党派不存在'], chance: 0 };
+    if (s.age < (r.ageMin || 18)) unmet.push('年龄需满' + (r.ageMin || 18) + '岁');
+    var edu = effectiveEduRank(s);
+    var eduOk = edu >= (r.edu || 0);
+    if (!eduOk) {
+      if (key === 'mge' && (s.st.rep || 0) >= 10) eduOk = true;
+      else if (key === 'mml' && s.attrs.int >= 55) eduOk = true;
+      else if (key === 'mjd' && ((s.st.money || 0) >= 80000 || s.biz)) eduOk = true;
+      else if (key === 'mj' && s.attrs.int >= 52) eduOk = true;
+      else if (key === 'ngd' && s.attrs.con >= 52) eduOk = true;
+      else if (key === 'jss' && s.attrs.int >= 62) eduOk = true;
+    }
+    if (!eduOk && (r.edu || 0) > 0) {
+      var needName = { 3: '高中/中专', 4: '大专', 5: '本科' }[r.edu] || '相应学历';
+      var alt = { mge: '（或声誉≥10）', mml: '（或智力≥55）', mjd: '（或现金≥8万/在营企业）', mj: '（或智力≥52）', ngd: '（或体质≥52）', jss: '（或智力≥62）' }[key] || '';
+      unmet.push('学历需' + needName + '及以上' + alt);
+    }
+    var LBL = { mor: '品德', int: '智力', eq: '情商', cha: '魅力', con: '体质', luck: '运气' };
+    ['mor', 'int', 'eq', 'cha', 'con', 'luck'].forEach(function (k) {
+      if (r[k] && s.attrs[k] < r[k]) unmet.push(LBL[k] + '需≥' + r[k] + '（当前' + Math.round(s.attrs[k]) + '）');
+    });
+    if (r.repMin != null && (s.st.rep || 0) < r.repMin) unmet.push('声誉需≥' + r.repMin);
+    var chance = 0;
+    if (!unmet.length) {
+      chance = (r.baseChance || 0.5) + (s.attrs.mor || 0) / 500 + (s.attrs.int || 0) / 900 + (s.attrs.eq || 0) / 900 + U.clamp((s.st.rep || 0) / 500, -0.1, 0.12);
+      if (isYouthMember(s)) {
+        chance += 0.05;
+        if (s.partyInfo.youthParent === key) chance += 0.12;
+      }
+      chance = U.clamp(chance, 0.08, 0.95);
+    }
+    return { ok: !unmet.length, unmet: unmet, chance: chance, req: r, party: info.party, cred: info.cred, approval: info.approval, ideology: info.ideology };
+  }
+  G.partyJoinCheck = partyJoinCheck;
+
+  /* ---------- 青年团组织（初中阶段不只共青团） ---------- */
+  function youthReqText(y) {
+    var LBL = { mor: '品德', int: '智力', eq: '情商', cha: '魅力', con: '体质', luck: '运气' };
+    var arr = [];
+    ['mor', 'int', 'eq', 'cha', 'con', 'luck'].forEach(function (k) { if (y.req && y.req[k]) arr.push(LBL[k] + '≥' + y.req[k]); });
+    return arr.join('、') || '无附加要求';
+  }
+  function evalYouth(s, y) {
+    var unmet = [];
+    if (!s || !y) return { ok: false, unmet: ['无效组织'], chance: 0 };
+    if (s.partyInfo && s.partyInfo.party !== '群众') unmet.push('你已有政治面貌');
+    if (s.age < 13 || s.age > 15) unmet.push('仅13—15岁初中阶段可申请');
+    var LBL = { mor: '品德', int: '智力', eq: '情商', cha: '魅力', con: '体质', luck: '运气' };
+    ['mor', 'int', 'eq', 'cha', 'con', 'luck'].forEach(function (k) {
+      if (y.req && y.req[k] && s.attrs[k] < y.req[k]) unmet.push(LBL[k] + '需≥' + y.req[k] + '（当前' + Math.round(s.attrs[k]) + '）');
+    });
+    var chance = 0;
+    if (!unmet.length) chance = U.clamp(0.66 + s.attrs.mor / 500 + s.attrs.eq / 600 + (s.attrs.int + s.attrs.cha) / 1200, 0.35, 0.95);
+    return { ok: !unmet.length, unmet: unmet, chance: chance };
+  }
+  G.openYouthLeagues = function (s) {
     s = s || G.state;
     if (!s) return;
-    if (s.partyInfo.party === 'ccp') { if (G.toast) G.toast('你已经是中共党员。'); return; }
-    if (!(s.phase === 'college' || s.phase === 'grad' || G.eduRank(s) >= 4 && G.isStudent(s))) {
-      if (G.toast) G.toast('大学在读期间才可申请加入中国共产党或民主党派。', 'bad'); return;
-    }
-    if (s.flags.partyTriedYear === s.date.y) { if (G.toast) G.toast('今年已经递交过入党/入派申请。'); return; }
-    var opts = [
-      { t: '申请加入中国共产党', d: '需政治品德与综合表现优秀；党员是竞选市长至国家领导人的必备条件', party: 'ccp' },
-      { t: '申请加入民主党派', d: '民主党派侧重专业与参政议政，加入成功率高；同样可积累所属党派支持竞选市长及以上职务', party: 'other' }
-    ];
+    if (s.partyInfo.party !== '群众') { if (G.toast) G.toast('你已经有政治面貌，如需更改请先退出或转党。'); return; }
+    if (!(s.age >= 13 && s.age <= 15 && (s.phase === 'junior' || G.isStudent(s)))) { if (G.toast) G.toast('初中阶段（13—15岁）才可申请加入青年团组织。', 'bad'); return; }
+    if (s.flags.youthTriedYear === s.date.y || s.flags.leagueTriedYear === s.date.y) { if (G.toast) G.toast('今年已经申请过青年团组织了，明年再试。'); return; }
+    var opts = G.YOUTH_LEAGUES.map(function (y) {
+      var c = evalYouth(s, y);
+      return {
+        t: y.n + '（' + y.short + '）',
+        d: y.desc + ' ｜ 要求：' + youthReqText(y) + ' ｜ ' + (c.ok ? '符合条件（通过率约 ' + Math.round(c.chance * 100) + '%）' : '不符合：' + c.unmet.join('、')),
+        note: c.ok ? '可申请' : '不符合', yKey: y.k
+      };
+    });
+    opts.push({ t: '← 暂不申请', d: '保持群众身份', back: true });
     s.pending = {
-      kind: 'choice', eyebrow: '入 党 申 请', title: '向哪个党派递交申请',
-      desc: '你目前政治面貌：' + partyNameOf(s) + '。大学期间可申请加入中国共产党，也可以选择加入民主党派；日后竞选市长直至国家主席，都需要获得所属党派的支持。',
+      kind: 'choice', eyebrow: '青 年 团 组 织', title: '选择要加入的青年团组织（共' + G.YOUTH_LEAGUES.length + '个）',
+      desc: '初中阶段不只共青团——各党派都设有青年团组织，各有不同条件与特色。加入青年团后，年满18岁申请对应党派会更有优势。',
       options: opts,
-      onPick: function (i, opt) { attemptPartyJoin(s, opt.party); }
+      onPick: function (i, opt) {
+        if (opt.back) return;
+        var y = G.youthByKey(opt.yKey), c = evalYouth(s, y);
+        if (!c.ok) {
+          if (G.toast) G.toast('不符合条件：' + c.unmet.join('、'), 'bad');
+          G.openYouthLeagues(s);
+          return;
+        }
+        attemptYouthJoin(s, y);
+      }
     };
   };
 
-  function attemptPartyJoin(s, kind) {
-    s.flags.partyTriedYear = s.date.y;
-    if (kind === 'ccp') {
-      var p = 0.34 + s.attrs.mor / 260 + s.st.rep / 320 + s.attrs.int / 600 + (s.partyInfo.party === '共青团' ? 0.12 : 0);
-      if (U.chance(U.clamp(p, 0.15, 0.9))) {
-        s.partyInfo.party = 'ccp';
-        s.partyInfo.joinedYear = s.date.y;
-        s.partyInfo.branch = {
-          name: (G.isStudent(s) && s.edu.uni ? s.edu.uni : (s.loc.city + '单位')) + '党支部',
-          members: U.int(15, 60), role: '党员', secretary: G.randomName(U.chance(0.5) ? '男' : '女')
-        };
-        s.partyInfo.branchScore = 10;
-        s.partyInfo.support = 12; s.partyInfo.lastLobbyYear = 0;
-        s.st.rep = U.clamp(s.st.rep + 4, -50, 100);
-        addLog(s, 'edu', '经党支部大会讨论通过，你光荣加入中国共产党，成为一名中共党员，编入「' + s.partyInfo.branch.name + '」。', true);
-        if (G.toast) G.toast('已加入中国共产党', 'good');
-      } else {
-        addLog(s, 'edu', '你向党组织递交了入党申请书，经过考察，这一批未被列为发展对象，来年可以继续申请。');
-        if (G.toast) G.toast('入党申请暂未通过', 'bad');
-      }
+  function attemptYouthJoin(s, y) {
+    if (!y) return;
+    if (s.flags.youthTriedYear === s.date.y || s.flags.leagueTriedYear === s.date.y) { if (G.toast) G.toast('今年已经申请过青年团组织了。'); return; }
+    s.flags.youthTriedYear = s.date.y; s.flags.leagueTriedYear = s.date.y;
+    var c = evalYouth(s, y);
+    if (!c.ok) { if (G.toast) G.toast('不符合条件：' + c.unmet.join('、'), 'bad'); return; }
+    if (U.chance(c.chance)) {
+      var pi = s.partyInfo;
+      pi.party = 'youth'; pi.youth = true; pi.youthKey = y.k; pi.youthName = y.n; pi.youthParent = y.parent;
+      pi.joinedYear = s.date.y; pi.branch = null; pi.role = ''; pi.branchScore = 0; pi.support = 0; pi.activities = 0;
+      pi.partyPos = -1; pi.region = null; pi.regionSince = null; pi.regionTitle = ''; pi.delegate = false; pi.regionHistory = [];
+      s.st.rep = U.clamp(s.st.rep + 1, -50, 100);
+      addLog(s, 'edu', '你光荣加入「' + y.n + '」（' + y.short + '），成为一名青年团组织成员。', true);
+      if (G.toast) G.toast('已加入' + y.short, 'good');
     } else {
-      var dp = U.pick(G.PARTIES.filter(function (x) { return x.k !== 'ccp'; }));
-      if (U.chance(0.82)) {
-        s.partyInfo.party = dp.k;
-        s.partyInfo.joinedYear = s.date.y;
-        s.partyInfo.support = 15; s.partyInfo.lastLobbyYear = 0;
-        s.st.rep = U.clamp(s.st.rep + 2, -50, 100);
-        addLog(s, 'edu', '你加入' + dp.n + '，成为一名' + dp.short + '党员，开始参与参政议政与社会服务活动。', true);
-        if (G.toast) G.toast('已加入' + dp.short, 'good');
-      } else {
-        addLog(s, 'edu', '你向' + dp.n + '递交了申请，但未能通过。');
-        if (G.toast) G.toast('申请未通过', 'bad');
-      }
+      addLog(s, 'edu', '你向「' + y.n + '」递交了申请，但这次没有通过，明年可以再申请。');
+      if (G.toast) G.toast('青年团申请未通过', 'bad');
     }
+  }
+
+  G.joinLeague = function (s) {
+    s = s || G.state;
+    if (!s) return;
+    if (s.partyInfo.party !== '群众') { if (G.toast) G.toast('你已经有政治面貌了。'); return; }
+    if (!(s.age >= 13 && s.age <= 15 && (s.phase === 'junior' || G.isStudent(s)))) { if (G.toast) G.toast('初中阶段（13—15岁）才可申请加入共青团。', 'bad'); return; }
+    attemptYouthJoin(s, G.youthByKey('cyl'));
+  };
+
+  /* ---------- 申请加入所有党派 ---------- */
+  G.applyParty = function (s) {
+    s = s || G.state;
+    if (!s) return;
+    if (isPartyMember(s)) { return G.openSwitchParty(s); }
+    if (s.age < 18) { if (G.toast) G.toast('年满18岁才可申请加入各党派；初中阶段可先加入青年团组织。', 'bad'); return; }
+    if (s.flags.partyTriedYear === s.date.y) { if (G.toast) G.toast('今年已经递交过入党/入派申请。'); return; }
+    var opts = G.PARTIES.map(function (p) {
+      var c = partyJoinCheck(s, p.k);
+      return {
+        t: p.n + '（' + p.short + '）',
+        d: (p.ideology || '') + ' ｜ 条件：' + (p.joinReq.desc || '') + ' ｜ ' + (c.ok ? '符合条件（通过率约 ' + Math.round(c.chance * 100) + '%）' : '不符合：' + c.unmet.join('、')),
+        note: c.ok ? '可申请' : '不符合', partyKey: p.k
+      };
+    });
+    opts.push({ t: '← 暂不加入', d: '保持当前政治面貌', back: true });
+    s.pending = {
+      kind: 'choice', eyebrow: '加 入 党 派', title: '选择要申请加入的党派（共' + G.PARTIES.length + '个）',
+      desc: '所有党派均开放申请，但各有不同的学历、能力、品德、声誉条件（条件自主生成，可逐项对照）。当前政治面貌：' + partyNameOf(s) + '。青年团成员申请对应党派有通过率加成。',
+      options: opts,
+      onPick: function (i, opt) {
+        if (opt.back) return;
+        var c = partyJoinCheck(s, opt.partyKey);
+        if (!c.ok) {
+          if (G.toast) G.toast('不符合条件：' + c.unmet.join('、'), 'bad');
+          addLog(s, 'edu', '你向' + G.partyByKey(opt.partyKey).n + '递交申请，但条件未达标：' + c.unmet.join('、') + '。');
+          if (s.flags.partyTriedYear !== s.date.y) G.applyParty(s);
+          return;
+        }
+        attemptPartyJoinFull(s, opt.partyKey);
+      }
+    };
+  };
+
+  function partyBranchFor(s, key) {
+    var p = G.partyByKey(key);
+    var baseName = (G.isStudent(s) && s.edu.uni) ? s.edu.uni : (s.loc.city + (s.loc.county || '') + '单位');
+    return {
+      name: baseName + (key === 'ccp' ? '党支部' : (p ? p.short : '') + '支部'),
+      members: U.int(15, 60), role: '党员', secretary: G.randomName(U.chance(0.5) ? '男' : '女')
+    };
+  }
+
+  function attemptPartyJoinFull(s, key) {
+    if (s.flags.partyTriedYear === s.date.y) { if (G.toast) G.toast('今年已经递交过申请了。'); return; }
+    var c = partyJoinCheck(s, key);
+    if (!c.ok) { if (G.toast) G.toast('不符合条件：' + c.unmet.join('、'), 'bad'); return; }
+    s.flags.partyTriedYear = s.date.y;
+    var p = G.partyByKey(key);
+    var youthParent = isYouthMember(s) ? s.partyInfo.youthParent : '';
+    var prevYouthKey = s.partyInfo.youthKey || null;
+    if (U.chance(c.chance)) {
+      var pi = s.partyInfo;
+      pi.party = key; pi.youth = false; pi.joinedYear = s.date.y;
+      pi.support = key === 'ccp' ? 12 : 15; pi.lastLobbyYear = 0; pi.lastActivityYear = 0; pi.activities = 0;
+      pi.branch = partyBranchFor(s, key); pi.branchScore = 10; pi.role = '';
+      pi.partyPos = -1; pi.region = null; pi.regionSince = null; pi.regionTitle = ''; pi.delegate = false; pi.regionHistory = [];
+      if (prevYouthKey) pi.prevYouthKey = prevYouthKey;
+      s.st.rep = U.clamp(s.st.rep + (key === 'ccp' ? 4 : 2), -50, 100);
+      addLog(s, 'edu', '经组织考察通过，你光荣加入' + p.n + '，成为一名' + p.short + '党员，编入「' + pi.branch.name + '」。' + (youthParent === key ? '（青年团组织经历获得加分）' : ''), true);
+      if (G.toast) G.toast('已加入' + p.short, 'good');
+    } else {
+      addLog(s, 'edu', '你向' + p.n + '递交了申请，但经过考察这一批未被列为发展对象，来年可以继续申请。');
+      if (G.toast) G.toast(p.short + '申请暂未通过', 'bad');
+    }
+  }
+
+  /* ---------- 退党 ---------- */
+  G.leaveParty = function (s) {
+    s = s || G.state;
+    if (!s || !s.partyInfo || s.partyInfo.party === '群众') { if (G.toast) G.toast('你目前没有党派或青年团身份。', 'bad'); return; }
+    var pi = s.partyInfo;
+    var wasFull = isPartyMember(s), key = pi.party, oldLabel = partyNameOf(s);
+    var oldP = G.partyByKey(key);
+    s.pending = {
+      kind: 'choice', eyebrow: '退 党 / 退 团', title: '确认退出' + oldLabel + '？',
+      desc: '退出后将失去党内职务、地区辖区、所属党派支持与参加政策投票的资格，声誉略降；' + (wasFull ? '原党派公信力也会下降 2 点。' : '青年团身份将一并放弃。'),
+      options: [
+        { t: '确认退出', d: '回到群众身份', confirmLeave: true },
+        { t: '留在党内', d: '继续保留身份', back: true }
+      ],
+      onPick: function (i, opt) {
+        if (opt.back) return;
+        if (wasFull) {
+          s.politics.cred[key] = U.clamp((s.politics.cred[key] || 60) - 2, 0, 100);
+          s.politics.approval[key] = U.clamp((s.politics.approval[key] || 4) - 1, 0, 100);
+          s.politics.history.push({ year: s.date.y, party: key, change: 0, text: s.name + '宣布退出' + oldP.n + '，引发舆论关注' });
+        }
+        s.st.rep = U.clamp(s.st.rep - (wasFull ? 2 : 1), -50, 100);
+        pi.party = '群众'; pi.youth = false; pi.youthKey = null; pi.youthName = ''; pi.youthParent = '';
+        pi.joinedYear = 0; pi.branch = null; pi.role = ''; pi.branchScore = 0; pi.support = 0; pi.activities = 0;
+        pi.partyPos = -1; pi.region = null; pi.regionSince = null; pi.regionTitle = ''; pi.delegate = false; pi.regionHistory = [];
+        addLog(s, 'edu', '你宣布退出' + oldLabel + '，重新成为群众。', true);
+        if (G.toast) G.toast('已退出' + (oldP ? oldP.short : '青年团组织'), 'good');
+      }
+    };
+  };
+
+  /* ---------- 转到其他党派：表达忠心 + 出卖原党派丑事 ---------- */
+  G.openSwitchParty = function (s) {
+    s = s || G.state;
+    if (!s) return;
+    if (!isPartyMember(s)) { return G.applyParty(s); }
+    if (s.age < 18) { if (G.toast) G.toast('年满18岁后才能转党。', 'bad'); return; }
+    if (s.flags.partySwitchYear === s.date.y) { if (G.toast) G.toast('今年已经转过党了，明年再考虑。'); return; }
+    var cur = s.partyInfo.party, curP = G.partyByKey(cur);
+    var opts = G.PARTIES.filter(function (p) { return p.k !== cur; }).map(function (p) {
+      var c = partyJoinCheck(s, p.k);
+      return {
+        t: '转入' + p.n + '（' + p.short + '）',
+        d: (p.ideology || '') + ' ｜ 条件：' + (p.joinReq.desc || '') + ' ｜ ' + (c.ok ? '符合转入条件' : '不符合：' + c.unmet.join('、')),
+        note: c.ok ? '可转入' : '不符合', targetKey: p.k
+      };
+    });
+    opts.push({ t: '← 暂不转党', d: '留在' + (curP ? curP.short : '本党'), back: true });
+    s.pending = {
+      kind: 'choice', eyebrow: '转 党', title: '选择要转入的党派',
+      desc: '你目前是' + partyNameOf(s) + '。转入其他党派必须满足目标党派条件，并缴纳「投名状」：公开表达忠心，同时出卖原党派「' + (curP ? curP.short : '') + '」的丑事。被出卖的党派公信力会下降，若其执政且公信力跌破 ' + G.POLITICS.credElectionThreshold + '，群众将投票改选执政党。',
+      options: opts,
+      onPick: function (i, opt) {
+        if (opt.back) return;
+        var c = partyJoinCheck(s, opt.targetKey);
+        if (!c.ok) {
+          if (G.toast) G.toast('不符合条件：' + c.unmet.join('、'), 'bad');
+          G.openSwitchParty(s);
+          return;
+        }
+        openSwitchLoyalty(s, opt.targetKey);
+      }
+    };
+  };
+  G.switchParty = G.openSwitchParty;
+
+  function openSwitchLoyalty(s, targetKey) {
+    if (s.flags.partySwitchYear === s.date.y) { if (G.toast) G.toast('今年已经转过党了。'); return; }
+    var curP = G.partyByKey(s.partyInfo.party), tarP = G.partyByKey(targetKey);
+    if (!curP || !tarP || curP.k === tarP.k) return;
+    var opts = G.BETRAYAL_OPTIONS.map(function (b) {
+      return { t: b.t, d: b.d + ' ｜ ' + b.desc, note: '旧党公信力 -' + b.credDrop, betrayal: b.k };
+    });
+    opts.push({ t: '← 再想想', d: '暂不转党', back: true });
+    s.pending = {
+      kind: 'choice', eyebrow: '转 党 投 名 状', title: '向' + tarP.short + '表达忠心，并出卖' + curP.short + '丑事',
+      desc: '转党不是换个名字：你必须向' + tarP.n + '表达忠心，还要出卖原党派' + curP.n + '的丑事。你选择的投名状越重磅，新党越信任你，但旧党公信力下跌越多，也可能立刻引发执政党改选。',
+      options: opts,
+      onPick: function (i, opt) {
+        if (opt.back) return;
+        executePartySwitch(s, targetKey, opt.betrayal);
+      }
+    };
+  }
+
+  function executePartySwitch(s, targetKey, betrayalKey) {
+    if (!isPartyMember(s) || s.flags.partySwitchYear === s.date.y) { if (G.toast) G.toast('今年已经转过党了。'); return; }
+    var oldKey = s.partyInfo.party;
+    if (oldKey === targetKey) return;
+    var oldP = G.partyByKey(oldKey), newP = G.partyByKey(targetKey);
+    var b = null;
+    for (var i = 0; i < G.BETRAYAL_OPTIONS.length; i++) if (G.BETRAYAL_OPTIONS[i].k === betrayalKey) b = G.BETRAYAL_OPTIONS[i];
+    if (!b || !oldP || !newP) return;
+    var c = partyJoinCheck(s, targetKey);
+    if (!c.ok) { if (G.toast) G.toast('不符合转入条件：' + c.unmet.join('、'), 'bad'); return; }
+    s.flags.partySwitchYear = s.date.y;
+    var pol = s.politics;
+    pol.cred[oldKey] = U.clamp((pol.cred[oldKey] || 60) - b.credDrop, 0, 100);
+    pol.approval[oldKey] = U.clamp((pol.approval[oldKey] || 4) - b.approvalDrop, 0, 100);
+    pol.powers[oldKey] = U.clamp((pol.powers[oldKey] || 0) - b.powerDrop, 0, 100);
+    pol.satisfaction = U.clamp(pol.satisfaction - Math.round(b.credDrop * 0.25), 0, 100);
+    pol.betrayals.push({
+      year: s.date.y, from: oldKey, to: targetKey, option: b.k,
+      title: b.t, credDrop: b.credDrop,
+      text: s.name + '向' + newP.short + '表达忠心，并' + b.t + '，公开揭露' + oldP.n + '丑事，导致' + oldP.short + '公信力下降 ' + b.credDrop + ' 点。'
+    });
+    pol.history.push({ year: s.date.y, party: oldKey, change: -b.powerDrop, text: pol.betrayals[pol.betrayals.length - 1].text });
+    var pi = s.partyInfo;
+    var prevParty = oldKey;
+    pi.party = targetKey; pi.youth = false; pi.joinedYear = s.date.y;
+    pi.support = U.clamp(10 + b.loyalty, 0, 100); pi.lastLobbyYear = 0; pi.lastActivityYear = 0; pi.activities = 0;
+    pi.branch = partyBranchFor(s, targetKey); pi.branchScore = 8; pi.role = '';
+    pi.partyPos = -1; pi.region = null; pi.regionSince = null; pi.regionTitle = ''; pi.delegate = false; pi.regionHistory = [];
+    pi.prevParty = prevParty;
+    s.st.rep = U.clamp((s.st.rep || 0) + b.rep, -50, 100);
+    addLog(s, 'edu', '你公开向' + newP.n + '表达忠心，并' + b.t + '，出卖原党派' + oldP.n + '的丑事。' + oldP.short + '公信力下降 ' + b.credDrop + ' 点（现为 ' + Math.round(pol.cred[oldKey]) + '）。你正式转入' + newP.n + '，新党支持度 ' + Math.round(pi.support) + '。', true);
+    if (pol.ruling === oldKey) {
+      addLog(s, 'event', '【政坛震动】执政党' + oldP.short + '因丑闻公信力跌至 ' + Math.round(pol.cred[oldKey]) + '（改选门槛 ' + G.POLITICS.credElectionThreshold + '）。', true);
+      checkRulingElection(s, '丑闻冲击导致执政党公信力大跌');
+    }
+    if (G.toast) G.toast('已转入' + newP.short + '（旧党公信力 -' + b.credDrop + '）', 'good');
+  }
+
+  /* ---------- 支部活动与支部书记 ---------- */
+  function ensureBranch(s) {
+    if (!s.partyInfo.branch) {
+      var key = s.partyInfo.party;
+      s.partyInfo.branch = partyBranchFor(s, key);
+    }
+    return s.partyInfo.branch;
   }
 
   G.branchActivity = function (s) {
     s = s || G.state;
-    if (!s || s.partyInfo.party !== 'ccp' || !s.partyInfo.branch) { if (G.toast) G.toast('你目前不是中共党员或尚未编入党支部。', 'bad'); return; }
+    if (!s || !isPartyMember(s)) { if (G.toast) G.toast('你目前不是正式党派成员，无法参加支部活动。', 'bad'); return; }
+    if (!s.partyInfo.branch) ensureBranch(s);
     if (s.partyInfo.lastActivityYear === s.date.y) { if (G.toast) G.toast('今年已经参加过支部活动了。'); return; }
     s.partyInfo.lastActivityYear = s.date.y;
     s.partyInfo.activities++;
@@ -2335,8 +2670,9 @@
     s.partyInfo.branchScore += gain;
     s.partyInfo.support = U.clamp(partySupportOf(s) + U.int(3, 6), 0, 100);
     s.st.rep = U.clamp(s.st.rep + 2, -50, 100);
-    addLog(s, 'edu', '你参加「' + s.partyInfo.branch.name + '」组织生活会与志愿服务，支部评价上升（支部贡献 ' + s.partyInfo.branchScore + '），所属党派支持度升至 ' + Math.round(s.partyInfo.support) + '，声誉 +2。', true);
-    if (G.toast) G.toast('参加支部活动，支部贡献 +' + gain + '，党派支持 +', 'good');
+    var pp = G.partyByKey(s.partyInfo.party);
+    addLog(s, 'edu', '你参加「' + s.partyInfo.branch.name + '」组织活动与志愿服务，支部评价上升（支部贡献 ' + s.partyInfo.branchScore + '），' + (pp ? pp.short : '所属党派') + '支持度升至 ' + Math.round(s.partyInfo.support) + '，声誉 +2。', true);
+    if (G.toast) G.toast('参加支部活动，支部贡献 +' + gain + '，党派支持上升', 'good');
   };
 
   G.runBranchElection = function (s) {
@@ -2363,7 +2699,7 @@
   /* 争取所属党派支持 */
   G.lobbyParty = function (s) {
     s = s || G.state;
-    if (!s || !s.partyInfo || s.partyInfo.party === '群众') { if (G.toast) G.toast('你目前无党派，无法争取党派支持。', 'bad'); return; }
+    if (!s || !isPartyMember(s)) { if (G.toast) G.toast('你目前没有正式党派身份，无法争取党派支持。', 'bad'); return; }
     var pi = s.partyInfo;
     if (pi.lastLobbyYear === s.date.y) { if (G.toast) G.toast('今年已经为党派奔走过了，明年再继续。'); return; }
     pi.lastLobbyYear = s.date.y;
@@ -2387,7 +2723,7 @@
           if (s.st.money < 20000) { if (G.toast) G.toast('现金不足 2 万元。', 'bad'); return; }
           s.st.money -= 20000; gain = U.int(8, 14);
         } else {
-          var hasB = pi.party === 'ccp' && pi.branch;
+          var hasB = !!pi.branch;
           p = hasB ? U.clamp(0.4 + pi.branchScore / 150 + (pi.role === '党支部书记' ? 0.2 : 0), 0.1, 0.95) : 0.1;
           if (U.chance(p)) gain = U.int(7, 12);
         }
@@ -2442,6 +2778,377 @@
     };
   }
   G.politicsCoup = politicsCoup;
+
+  /* ==========================================================
+     党内地区选举、地区细分、政策发布与执政党改选
+     ========================================================== */
+  function partyServeYears(s) {
+    var pi = s && s.partyInfo;
+    if (!pi || typeof pi.partyPos !== 'number' || pi.partyPos < 0) return 0;
+    if (pi.regionSince != null) return Math.max(0, s.date.y - pi.regionSince);
+    return pi.regionYears || 0;
+  }
+  G.partyServeYears = partyServeYears;
+
+  /* 地区细分：街道/乡镇 → 县区 → 地市 → 省 → 全国（基于 G.REGIONS 数据动态细分） */
+  G.partyRegionChoices = function (s, posIdx) {
+    var pos = G.PARTY_POSITIONS[posIdx];
+    if (!s || !pos) return [];
+    var lv = pos.regionLevel;
+    var cur = s.partyInfo.region || {};
+    var provName = cur.prov || (s.loc && s.loc.province) || (G.REGIONS[0] && G.REGIONS[0].name);
+    var cityName = cur.city || (s.loc && s.loc.city) || '';
+    var countyName = cur.county || (s.loc && s.loc.county) || '';
+    var prov = G.getProvince(provName) || G.REGIONS[0];
+    if (!prov) return [];
+    provName = prov.name;
+    var cities = prov.cities || [];
+    var cityObj = null;
+    for (var i = 0; i < cities.length; i++) if (cities[i].name === cityName) { cityObj = cities[i]; break; }
+    if (!cityObj) cityObj = cities[0] || { name: cityName || '市', counties: [] };
+    cityName = cityObj.name;
+    var counties = cityObj.counties || [];
+    if (counties.indexOf(countyName) < 0) countyName = counties[0] || countyName || '县';
+    function regPath(parts) {
+      var seen = {}, arr = [];
+      parts.forEach(function (p) { if (p && !seen[p]) { seen[p] = 1; arr.push(p); } });
+      return arr.join(' · ');
+    }
+    if (lv === 0) {
+      var towns = [countyName + '城关街道', countyName + '高新区街道', countyName + '中心乡镇'];
+      return towns.map(function (tn) {
+        return { level: 0, regionLevel: 0, levelName: pos.n, name: tn, path: regPath([provName, cityName, countyName, tn]), prov: provName, city: cityName, county: countyName, town: tn };
+      });
+    }
+    if (lv === 1) {
+      var cl = [countyName];
+      for (var ci = 0; ci < counties.length && cl.length < 3; ci++) if (cl.indexOf(counties[ci]) < 0) cl.push(counties[ci]);
+      return cl.map(function (cn) {
+        return { level: 1, regionLevel: 1, levelName: pos.n, name: cn, path: regPath([provName, cityName, cn]), prov: provName, city: cityName, county: cn, town: '' };
+      });
+    }
+    if (lv === 2) {
+      var cty = [cityName];
+      for (var cj = 0; cj < cities.length && cty.length < 3; cj++) if (cty.indexOf(cities[cj].name) < 0) cty.push(cities[cj].name);
+      return cty.map(function (cnm) {
+        return { level: 2, regionLevel: 2, levelName: pos.n, name: cnm, path: regPath([provName, cnm]), prov: provName, city: cnm, county: '', town: '' };
+      });
+    }
+    if (lv === 3) {
+      var pl = [provName];
+      for (var pi2 = 0; pi2 < G.REGIONS.length && pl.length < 3; pi2++) if (G.REGIONS[pi2].name !== provName) pl.push(G.REGIONS[pi2].name);
+      return pl.map(function (pn) {
+        return { level: 3, regionLevel: 3, levelName: pos.n, name: pn, path: pn, prov: pn, city: '', county: '', town: '' };
+      });
+    }
+    return [{ level: 4, regionLevel: 4, levelName: pos.n, name: '全国', path: '全国', prov: '', city: '', county: '', town: '' }];
+  };
+
+  G.partyElectionCheck = function (s) {
+    s = s || G.state;
+    if (!s) return { ok: false, reason: '无游戏状态' };
+    if (!isPartyMember(s)) return { ok: false, reason: '只有正式党派成员才能参加党内地区选举；请先加入党派（青年团成员年满18后可申请）。' };
+    var pi = s.partyInfo;
+    var nextIdx = (typeof pi.partyPos === 'number' ? pi.partyPos : -1) + 1;
+    if (nextIdx >= G.PARTY_POSITIONS.length) {
+      return { ok: false, done: true, reason: '你已担任' + G.PARTY_POSITIONS[G.PARTY_POSITIONS.length - 1].title + '，到达党内职务最高峰。' };
+    }
+    var pos = G.PARTY_POSITIONS[nextIdx];
+    var unmet = [];
+    if (s.age < pos.ageMin) unmet.push('年龄需满' + pos.ageMin + '岁（当前' + s.age + '岁）');
+    if (partySupportOf(s) < pos.needSupport) unmet.push('所属党派支持需≥' + pos.needSupport + '（当前' + Math.round(partySupportOf(s)) + '）');
+    if ((s.st.rep || 0) < pos.needRep) unmet.push('声誉需≥' + pos.needRep + '（当前' + Math.round(s.st.rep || 0) + '）');
+    if (nextIdx > 0 && pi.partyPos !== nextIdx - 1) unmet.push('需先当选上一级地区负责人');
+    if (nextIdx > 0) {
+      var serve = partyServeYears(s);
+      if (serve < pos.serveYears) unmet.push('上一职务需任满' + pos.serveYears + '年（已任 ' + serve + ' 年）');
+    }
+    return { ok: !unmet.length, nextIdx: nextIdx, pos: pos, unmet: unmet };
+  };
+
+  function partyElectionChance(s, pos) {
+    var p = pos.baseWin + Math.max(0, s.st.rep || 0) / 320 + (s.attrs.eq || 0) / 420 + partySupportOf(s) / 420 +
+      (s.partyInfo.activities || 0) * 0.015 + (s.partyInfo.branchScore || 0) / 400 + (s.attrs.cha || 0) / 600;
+    return U.clamp(p, 0.05, 0.88);
+  }
+
+  G.runPartyElection = function (s) {
+    s = s || G.state;
+    if (!s) return;
+    var chk = G.partyElectionCheck(s);
+    if (!chk.ok) {
+      if (chk.done) { if (G.toast) G.toast(chk.reason); return; }
+      s.pending = {
+        kind: 'choice', eyebrow: '党 内 选 举', title: chk.pos ? ('暂不符合：' + chk.pos.n) : '暂不符合竞选条件',
+        desc: (chk.reason ? chk.reason : ('目标：' + chk.pos.title + '\n未满足条件：' + chk.unmet.join('；'))) +
+          '\n提升途径：参加支部活动、争取所属党派支持、积累声誉与支部贡献，并逐级竞选（街道/乡镇 → 县区 → 地市 → 省 → 全国代表/中央委员 → 党的发言代表）。',
+        options: [{ t: '知道了', d: '继续积累资历', back: true }]
+      };
+      return;
+    }
+    var choices = G.partyRegionChoices(s, chk.nextIdx);
+    var p = partyElectionChance(s, chk.pos);
+    var opts = choices.map(function (reg) {
+      return { t: reg.name, d: '竞选地区：' + reg.path + ' ｜ 预计胜率约 ' + Math.round(p * 100) + '%', note: chk.pos.n, reg: reg };
+    });
+    opts.push({ t: '← 暂不竞选', d: '继续积累支持度与资历', back: true });
+    var curOffice = s.partyInfo.partyPos >= 0 && s.partyInfo.partyPos < G.PARTY_POSITIONS.length ? G.PARTY_POSITIONS[s.partyInfo.partyPos].title : '无';
+    s.pending = {
+      kind: 'choice', eyebrow: '党 内 选 举', title: '竞选' + chk.pos.n + '（党内第 ' + (chk.nextIdx + 1) + ' 级）',
+      desc: '目标职务：' + chk.pos.title + '（管辖范围：' + chk.pos.scope + '）\n你的党派：' + partyNameOf(s) + ' ｜ 所属党派支持：' + Math.round(partySupportOf(s)) + '/100 ｜ 当前党内职务：' + curOffice + '。请选择你要竞选的地区（地区逐级细分，当选后可在管辖地区发布政策并参加政策投票）：',
+      options: opts,
+      onPick: function (i, opt) { if (opt.back) return; attemptPartyElection(s, chk.nextIdx, opt.reg); }
+    };
+  };
+
+  function attemptPartyElection(s, posIdx, reg) {
+    if (s.flags.partyElectionYear === s.date.y) { if (G.toast) G.toast('今年已经参加过党内选举了，明年再试。'); return; }
+    var chk = G.partyElectionCheck(s);
+    if (!chk.ok || chk.nextIdx !== posIdx) { if (G.toast) G.toast(chk.reason || ('暂不符合条件：' + chk.unmet.join('、')), 'bad'); return; }
+    s.flags.partyElectionYear = s.date.y;
+    var pos = G.PARTY_POSITIONS[posIdx];
+    var p = partyElectionChance(s, pos);
+    var pi = s.partyInfo, pp = G.partyByKey(pi.party);
+    if (U.chance(p)) {
+      pi.partyPos = posIdx; pi.region = reg; pi.regionYears = 0; pi.regionSince = s.date.y; pi.delegate = true; pi.regionTitle = pos.title;
+      pi.regionHistory = pi.regionHistory || [];
+      pi.regionHistory.push({ year: s.date.y, pos: posIdx, title: pos.title, region: reg.path });
+      var gain = 4 + pos.regionLevel * 3;
+      pi.support = U.clamp(partySupportOf(s) + gain, 0, 100);
+      s.st.rep = U.clamp((s.st.rep || 0) + 4 + pos.regionLevel * 2, -50, 100);
+      s.honors.push({ name: (pp ? pp.short : '') + reg.name + pos.title, year: s.date.y, age: s.age });
+      if (pos.isLeader) {
+        s.politics.leaders[pi.party] = s.name;
+        addLog(s, 'edu', '在' + reg.path + '党内大会上，你当选为本党「党的发言代表」（党内领导人），成为' + (pp ? pp.n : '本党') + '的核心发声代表，可在全国范围发布政策。', true);
+        if (G.toast) G.toast('当选党的发言代表（党内领导人）！', 'good');
+      } else {
+        addLog(s, 'edu', '在' + reg.path + '党内选举中，你当选为' + pos.title + '（管辖范围：' + pos.scope + '），可在辖区内发布政策并参加政策投票。', true);
+        if (G.toast) G.toast('当选' + pos.n + '！', 'good');
+      }
+      s.politics.history.push({ year: s.date.y, party: pi.party, change: gain, text: s.name + '当选' + reg.path + pos.title + '，所属党派支持度上升 ' + gain + ' 点' });
+    } else {
+      pi.support = U.clamp(partySupportOf(s) + 1, 0, 100);
+      addLog(s, 'edu', '你参加了' + reg.path + '的' + pos.n + '竞选，但票数不敌对手，未能当选。');
+      if (G.toast) G.toast('竞选未成功，继续积累支持', 'bad');
+    }
+  }
+
+  /* ---------- 政策效果与年度自动发布 ---------- */
+  function estimatePolicyQuality(s, ag, pos) {
+    var q = ag.base + Math.round((s.attrs.int - 40) / 4 + (s.attrs.eq - 40) / 5 + (s.attrs.mor - 40) / 8 + (partySupportOf(s) - 30) / 12 + (pos ? (pos.isLeader ? 8 : pos.regionLevel * 1.5) : 0));
+    return U.clamp(Math.round(q), 0, 100);
+  }
+
+  function applyPolicyRecord(s, partyKey, ag, opt) {
+    opt = opt || {};
+    var pol = s.politics, p = G.partyByKey(partyKey);
+    var q = typeof opt.quality === 'number' ? U.clamp(Math.round(opt.quality), 0, 100) :
+      Math.round(U.clamp(ag.base + U.rand(-ag.risk, ag.risk) + ((pol.cred[partyKey] || 60) - 55) * 0.08 + (pol.approval[partyKey] || 5) * 0.04, 0, 100));
+    var good = q >= G.POLITICS.policyGood, bad = q <= G.POLITICS.policyBad;
+    var dsat = 0, dcred = 0, dapp = 0, dpow = 0;
+    if (q >= 68) { dsat = U.int(1, 3); dcred = U.int(1, 3); dapp = U.int(1, 3); dpow = 1; }
+    else if (good) { dsat = U.int(0, 1); dcred = U.int(0, 1); dapp = U.int(0, 2); }
+    else if (bad) { dsat = -U.int(2, 5); dcred = -U.int(3, 6); dapp = -U.int(2, 4); dpow = -U.int(0, 2); }
+    pol.satisfaction = U.clamp(pol.satisfaction + dsat, 0, 100);
+    pol.cred[partyKey] = U.clamp((pol.cred[partyKey] || 60) + dcred, 0, 100);
+    pol.approval[partyKey] = U.clamp((pol.approval[partyKey] || 4) + dapp, 0, 100);
+    pol.powers[partyKey] = U.clamp((pol.powers[partyKey] || 4) + dpow, 0, 100);
+    var rec = {
+      id: pol.nextPolicyId++, year: opt.year || s.date.y, party: partyKey, policyKey: ag.k,
+      title: ag.n, area: ag.area, quality: q, good: good, bad: bad,
+      region: opt.region || '全国', byPlayer: !!opt.byPlayer,
+      effect: { sat: dsat, cred: dcred, approval: dapp, power: dpow }
+    };
+    pol.policies.push(rec);
+    if (pol.policies.length > 100) pol.policies.shift();
+    pol.lastPolicyYear[partyKey] = rec.year;
+    var short = p ? p.short : '党派';
+    var tail = good ? '群众反响良好，满意度与公信力上升。' : bad ? '政策落实不佳，群众不满，满意度与公信力下降。' : '社会反响较为平淡。';
+    if (rec.byPlayer || partyKey === pol.ruling || bad) {
+      addLog(s, 'event', (rec.byPlayer ? '你代表' + short : short) + '在' + rec.region + '发布政策「' + ag.n + '」（质量 ' + q + ' 分）：' + tail, !!rec.byPlayer);
+    }
+    return rec;
+  }
+
+  function yearlyAutoPolicies(s) {
+    var pol = s.politics;
+    G.PARTIES.forEach(function (p) {
+      if (pol.lastPolicyYear[p.k] === s.date.y) return;
+      var ag = U.pick(G.POLICY_AGENDA);
+      var q = ag.base + U.rand(-ag.risk, ag.risk) + ((pol.cred[p.k] || 60) - 55) * 0.08 + (pol.approval[p.k] || 5) * 0.04;
+      if (pol.leaders[p.k] === s.name) q += 4;
+      applyPolicyRecord(s, p.k, ag, { year: s.date.y, region: '全国', quality: U.clamp(q, 0, 100), byPlayer: false });
+    });
+  }
+
+  G.yearlyAutoPolicies = yearlyAutoPolicies;
+
+  G.publishPolicy = function (s) {
+    s = s || G.state;
+    if (!s) return;
+    if (!isPartyMember(s)) { if (G.toast) G.toast('只有正式党派成员才能发布政策。', 'bad'); return; }
+    if (s.age < 18) { if (G.toast) G.toast('年满18岁后才能发布政策。', 'bad'); return; }
+    var pi = s.partyInfo, pol = s.politics;
+    if ((typeof pi.partyPos !== 'number' ? -1 : pi.partyPos) < 0) {
+      if (G.toast) G.toast('你尚未当选地区负责人/代表，暂不能以本党名义发布政策。请先竞选地区负责人。', 'bad');
+      return;
+    }
+    if (pol.lastPolicyYear[pi.party] === s.date.y) { if (G.toast) G.toast('本党今年已经发布过政策了，明年再发布。'); return; }
+    var pos = G.PARTY_POSITIONS[pi.partyPos];
+    var scope = pos.regionLevel >= 4 ? '全国' : (pi.region ? pi.region.path : '全国');
+    var opts = G.POLICY_AGENDA.map(function (ag) {
+      var est = estimatePolicyQuality(s, ag, pos);
+      return {
+        t: ag.n + '（' + ag.area + '）',
+        d: ag.desc + ' ｜ 预计质量约 ' + est + ' 分 · 执行偏差±' + ag.risk + (ag.base < 45 ? ' ｜ 低质量政策易引发群众不满' : ''),
+        note: ag.base >= 58 ? '民生务实' : (ag.base <= 42 ? '高风险' : '一般'),
+        policyKey: ag.k
+      };
+    });
+    opts.push({ t: '← 暂不发布', d: '交由本党按惯例在年内自动发布', back: true });
+    s.pending = {
+      kind: 'choice', eyebrow: '发 布 政 策', title: '以' + G.partyByKey(pi.party).short + '名义在「' + scope + '」发布政策',
+      desc: '你当前职务：' + pos.title + '（管辖范围：' + scope + '）。政策质量取决于你的智力、情商、品德、所属党派支持和职务层级；好政策会提升群众满意度与党派公信力，差政策会让群众不满、拖累公信力。本党每年必须持续发布政策，你亲自发布后本党当年不再自动发布。',
+      options: opts,
+      onPick: function (i, opt) {
+        if (opt.back) return;
+        var ag = G.policyByKey(opt.policyKey);
+        if (!ag) return;
+        if (s.politics.lastPolicyYear[pi.party] === s.date.y) { if (G.toast) G.toast('本党今年已经发布过政策了。'); return; }
+        var q = estimatePolicyQuality(s, ag, pos) + Math.round(U.rand(-ag.risk, ag.risk));
+        q = U.clamp(q, 0, 100);
+        var rec = applyPolicyRecord(s, pi.party, ag, { year: s.date.y, region: scope, quality: q, byPlayer: true });
+        if (rec.good) s.st.rep = U.clamp((s.st.rep || 0) + 1, -50, 100);
+        else if (rec.bad) s.st.rep = U.clamp((s.st.rep || 0) - 1, -50, 100);
+        if (G.toast) G.toast('政策已发布：质量 ' + q + ' 分' + (rec.bad ? '，群众不满！' : rec.good ? '，广受好评' : ''), rec.bad ? 'bad' : 'good');
+        checkRulingElection(s, '政策效果影响公信力');
+      }
+    };
+  };
+
+  /* ---------- 地区代表政策投票 ---------- */
+  G.partyVote = function (s) {
+    s = s || G.state;
+    if (!s) return;
+    var pi = s.partyInfo;
+    if (!isPartyMember(s)) { if (G.toast) G.toast('只有正式党派成员才能参加政策投票。', 'bad'); return; }
+    if (!pi.delegate) { if (G.toast) G.toast('需先当选地区负责人/地区代表后才能参加政策投票，请到「党内职务」竞选。', 'bad'); return; }
+    var pol = s.politics;
+    if (pol.lastVoteYear === s.date.y) { if (G.toast) G.toast('今年已经参加过政策投票了。'); return; }
+    var others = G.PARTIES.filter(function (p) { return p.k !== pi.party; });
+    var sponsor = U.pick(others);
+    var ag = U.pick(G.POLICY_AGENDA);
+    var q = Math.round(U.clamp(ag.base + U.rand(-ag.risk, ag.risk) + ((pol.cred[sponsor.k] || 60) - 55) * 0.08 + (pol.approval[sponsor.k] || 4) * 0.04, 0, 100));
+    var pos = pi.partyPos >= 0 ? G.PARTY_POSITIONS[pi.partyPos] : null;
+    var judge = q >= G.POLITICS.policyGood ? '较受群众欢迎' : (q <= G.POLITICS.policyBad ? '质量堪忧，可能引发群众不满' : '效果一般');
+    s.pending = {
+      kind: 'choice', eyebrow: '政 策 投 票', title: sponsor.short + '提出「' + ag.n + '」',
+      desc: '提案党：' + sponsor.n + ' ｜ 覆盖地区：全国 ｜ 预估质量：' + q + ' 分（' + judge + '）。你作为' + (pos ? pos.title : '地区代表') + '可参加政策投票，请选择立场：',
+      options: [
+        { t: '赞成', d: '支持该政策落地', vote: 'yes' },
+        { t: '反对', d: '阻止或修正该政策', vote: 'no' },
+        { t: '弃权', d: '不表态', vote: 'abstain' }
+      ],
+      onPick: function (i, opt) { if (opt.vote) executePartyVote(s, pi, sponsor, ag, q, opt.vote); }
+    };
+  };
+
+  function executePartyVote(s, pi, sponsor, ag, q, vote) {
+    var pol = s.politics;
+    pol.lastVoteYear = s.date.y;
+    var ownKey = pi.party, ownP = G.partyByKey(ownKey);
+    var good = q >= G.POLITICS.policyGood, bad = q <= G.POLITICS.policyBad;
+    var influence = U.clamp(0.25 + (s.st.rep || 0) / 160 + partySupportOf(s) / 220 + ((pi.partyPos || 0) * 0.04) + (pol.powers[ownKey] || 0) / 300 + s.attrs.eq / 600, 0.15, 0.92);
+    var text = '';
+    if (vote === 'yes') {
+      var passYes = U.chance(U.clamp(0.4 + influence, 0.2, 0.95));
+      if (passYes) {
+        if (good) { pol.satisfaction = U.clamp(pol.satisfaction + 2, 0, 100); pol.cred[sponsor.k] = U.clamp((pol.cred[sponsor.k] || 60) + 1, 0, 100); pol.approval[sponsor.k] = U.clamp((pol.approval[sponsor.k] || 4) + 2, 0, 100); pol.approval[ownKey] = U.clamp((pol.approval[ownKey] || 4) + 1, 0, 100); s.st.rep = U.clamp((s.st.rep || 0) + 1, -50, 100);
+          text = '你投赞成票，惠民政策顺利通过，群众满意度上升，你的履职获得认可。'; }
+        else if (bad) { pol.satisfaction = U.clamp(pol.satisfaction - 2, 0, 100); pol.cred[sponsor.k] = U.clamp((pol.cred[sponsor.k] || 60) - 2, 0, 100); pol.approval[sponsor.k] = U.clamp((pol.approval[sponsor.k] || 4) - 2, 0, 100); pol.approval[ownKey] = U.clamp((pol.approval[ownKey] || 4) - 1, 0, 100); s.st.rep = U.clamp((s.st.rep || 0) - 1, -50, 100);
+          text = '你投赞成票，争议政策强行通过，群众十分不满，也连累你所在党派的民意。'; }
+        else { text = '你投赞成票，政策获得通过，社会反响一般。'; }
+      } else { text = '你投赞成票，但票数不足，政策未获通过。'; }
+    } else if (vote === 'no') {
+      if (bad) {
+        var stopBad = influence >= 0.38 && U.chance(U.clamp(influence + 0.15, 0.2, 0.9));
+        if (stopBad) { pol.satisfaction = U.clamp(pol.satisfaction + 2, 0, 100); pol.cred[sponsor.k] = U.clamp((pol.cred[sponsor.k] || 60) - 1, 0, 100); pol.approval[ownKey] = U.clamp((pol.approval[ownKey] || 4) + 2, 0, 100); s.st.rep = U.clamp((s.st.rep || 0) + 2, -50, 100);
+          text = '你投反对票并联合其他代表否决了争议政策，群众点赞，你所在党派支持度上升。'; }
+        else { pol.satisfaction = U.clamp(pol.satisfaction - 1, 0, 100); pol.cred[sponsor.k] = U.clamp((pol.cred[sponsor.k] || 60) - 2, 0, 100); pol.approval[sponsor.k] = U.clamp((pol.approval[sponsor.k] || 4) - 1, 0, 100); pol.approval[ownKey] = U.clamp((pol.approval[ownKey] || 4) + 1, 0, 100); s.st.rep = U.clamp((s.st.rep || 0) + 1, -50, 100);
+          text = '你投反对票但未能阻止争议政策通过，群众不满，不过你的反对立场得到部分选民认可。'; }
+      } else if (good) {
+        var passGood = U.chance(U.clamp(0.55 + influence, 0.3, 0.95));
+        if (passGood) { pol.satisfaction = U.clamp(pol.satisfaction + 1, 0, 100); pol.approval[ownKey] = U.clamp((pol.approval[ownKey] || 4) - 1, 0, 100); s.st.rep = U.clamp((s.st.rep || 0) - 1, -50, 100);
+          text = '你投反对票，但惠民政策仍获通过，选民对你的立场感到失望。'; }
+        else { pol.cred[sponsor.k] = U.clamp((pol.cred[sponsor.k] || 60) - 1, 0, 100); text = '你投反对票，惠民政策意外搁浅，部分群众表示遗憾。'; }
+      } else { text = '你投反对票，政策最终通过，社会反响平淡。'; }
+    } else { text = '你投弃权票，未对结果产生明显影响。'; }
+    pol.votes = pol.votes || [];
+    pol.votes.push({ year: s.date.y, sponsor: sponsor.k, policy: ag.n, quality: q, vote: vote, result: text });
+    pol.history.push({ year: s.date.y, party: ownKey, change: 0, text: s.name + '作为地区代表，对' + sponsor.short + '「' + ag.n + '」投' + (vote === 'yes' ? '赞成' : vote === 'no' ? '反对' : '弃权') + '票：' + text });
+    addLog(s, 'edu', '【政策投票】' + sponsor.short + '提出「' + ag.n + '」（质量 ' + q + ' 分），你投' + (vote === 'yes' ? '赞成' : vote === 'no' ? '反对' : '弃权') + '票。' + text, true);
+    if (G.toast) G.toast('已投票：' + (vote === 'yes' ? '赞成' : vote === 'no' ? '反对' : '弃权'), 'good');
+    checkRulingElection(s, '政策投票与民意变化');
+  }
+
+  /* ---------- 执政党选举：公信力过低时群众投票改选 ---------- */
+  function partyElectionScore(s, k, pol) {
+    var cred = pol.cred[k] != null ? pol.cred[k] : 60;
+    var app = pol.approval[k] != null ? pol.approval[k] : 4;
+    var pw = pol.powers[k] || 0;
+    var score = cred * 0.52 + app * 0.48 + pw * 0.18;
+    if (isPartyMember(s) && s.partyInfo.party === k) score += partySupportOf(s) * 0.06 + ((s.partyInfo.partyPos || -1) >= 0 ? 3 : 0);
+    if (pol.leaders && pol.leaders[k] === s.name) score += 5;
+    /* 执政党公信力跌破门槛时，选民信任崩塌，连任支持大幅缩水，给其他党派改选机会 */
+    if (k === (pol.ruling || 'ccp') && cred < G.POLITICS.credElectionThreshold) {
+      score *= 0.55 + (cred / G.POLITICS.credElectionThreshold) * 0.2;
+    }
+    return score;
+  }
+
+  function holdNationalElection(s, reason) {
+    var pol = s.politics;
+    var prev = pol.ruling || 'ccp';
+    var ranked = G.PARTIES.map(function (p) {
+      return { k: p.k, n: p.n, short: p.short, score: Math.round(partyElectionScore(s, p.k, pol) * 10) / 10 };
+    }).sort(function (a, b) { return b.score - a.score; });
+    var winner = ranked[0];
+    pol.ruling = winner.k;
+    pol.lastElectionYear = s.date.y;
+    pol.elections.push({
+      year: s.date.y, reason: reason || '定期大选', before: prev, after: winner.k,
+      winnerName: winner.n, scores: ranked.slice(0, 4)
+    });
+    if (pol.elections.length > 20) pol.elections.shift();
+    var prevP = G.partyByKey(prev), winP = G.partyByKey(winner.k);
+    var text = '【执政党选举】' + (reason || '定期大选') + '，群众投票结果：' + winner.short + '以 ' + winner.score + ' 分领先' +
+      (winner.k !== prev ? '，取代' + (prevP ? prevP.short : prev) + '成为新的执政党！' : '，' + (prevP ? prevP.short : prev) + '保住执政地位。');
+    if (winner.k !== prev) pol.cred[winner.k] = U.clamp((pol.cred[winner.k] || 60) + 3, 0, 100);
+    pol.history.push({ year: s.date.y, party: winner.k, change: 0, text: text });
+    addLog(s, 'event', text, true);
+    if (pol.leaders && pol.leaders[winner.k] === s.name) addLog(s, 'event', '你作为' + winP.short + '的党的发言代表（党内领导人），带领本党赢得执政地位，政治声望大增。', true);
+    if (G.toast) G.toast(winner.short + (winner.k !== prev ? '成为新的执政党' : '继续执政'), winner.k !== prev ? 'good' : '');
+    return winner;
+  }
+  G.holdNationalElection = holdNationalElection;
+
+  function checkRulingElection(s, reason) {
+    if (!s || !s.politics) return false;
+    var pol = s.politics, y = s.date ? s.date.y : 0;
+    var ruling = pol.ruling || 'ccp';
+    var cred = pol.cred[ruling] != null ? pol.cred[ruling] : 60;
+    var last = pol.lastElectionYear != null ? pol.lastElectionYear : y;
+    if (cred < G.POLITICS.credElectionThreshold && (y - last) >= 2) {
+      holdNationalElection(s, reason || ('执政党公信力跌至 ' + Math.round(cred) + '（低于改选门槛 ' + G.POLITICS.credElectionThreshold + '），群众要求提前改选'));
+      return true;
+    }
+    if (y - last >= G.POLITICS.regularElectionYears) {
+      holdNationalElection(s, '五年一度全国大选');
+      return true;
+    }
+    return false;
+  }
+  G.checkRulingElection = checkRulingElection;
 
   /* ==========================================================
      婚外情 / 出轨与净身出户
@@ -3244,9 +3951,15 @@
       var ev = pickEvent(s, false);
       if (ev) openEventPending(s, ev, '人 生 事 件');
     }
-    /* 党派成员每年获得少量党派认同积累 */
-    if (s.partyInfo && s.partyInfo.party && s.partyInfo.party !== '群众') {
-      s.partyInfo.support = U.clamp(partySupportOf(s) + 1 + (s.partyInfo.role === '党支部书记' ? 2 : 0), 0, 100);
+    /* 党派成员每年获得少量党派认同积累；地区职务累积任职年限 */
+    if (isPartyMember(s)) {
+      s.partyInfo.support = U.clamp(partySupportOf(s) + 1 + (s.partyInfo.role === '党支部书记' ? 2 : 0) + ((s.partyInfo.partyPos || -1) >= 0 ? 1 : 0), 0, 100);
+      if (s.partyInfo.regionSince != null) s.partyInfo.regionYears = Math.max(0, s.date.y - s.partyInfo.regionSince);
+    }
+    /* 各党派每年持续发布政策，并检查公信力/执政党改选 */
+    if (s.age >= 18 && !s.dead) {
+      yearlyAutoPolicies(s);
+      checkRulingElection(s, '年度政治评估');
     }
     /* 子女成长大事：征求父母意见 */
     if (!s.pending && s.children && s.children.length) checkChildMilestones(s);
@@ -3598,14 +4311,22 @@
     if (s.children.length) list.push({ k: 'child_train', n: '培养子女', d: '发掘天赋 · 提升亲子关系 · 子女大事征求意见' });
     if (s.marriage && !s.affair) list.push({ k: 'affair', n: '婚外情', d: '危险：一旦被发现将净身出户' });
     if (s.affair) list.push({ k: 'end_affair', n: '结束婚外情', d: '及时止损，有 12% 概率被对方闹大' });
-    if (s.partyInfo.party === '群众' && s.age >= 13 && s.age <= 15 && (s.phase === 'junior' || G.isStudent(s))) list.push({ k: 'join_league', n: '申请加入共青团', d: '初中阶段可申请入团' });
-    if (s.partyInfo.party !== 'ccp' && (s.phase === 'college' || s.phase === 'grad')) list.push({ k: 'apply_party', n: s.partyInfo.party === '群众' || s.partyInfo.party === '共青团' ? '申请入党 / 民主党派' : '申请加入中国共产党', d: '大学期间可申请；竞选市长及以上须获得所属党派支持' });
-    if (s.partyInfo.party === 'ccp' && s.partyInfo.branch) {
-      if (s.partyInfo.lastActivityYear !== s.date.y) list.push({ k: 'branch_act', n: '参加党支部活动', d: '积累支部贡献与所属党派支持度' });
-      if (s.partyInfo.role !== '党支部书记') list.push({ k: 'branch_election', n: '竞选党支部书记', d: '需要声誉、情商与支部贡献' });
+    if (s.partyInfo.party === '群众' && s.age >= 13 && s.age <= 15 && (s.phase === 'junior' || G.isStudent(s)) && s.flags.youthTriedYear !== s.date.y) {
+      list.push({ k: 'join_league', n: '申请青年团组织', d: '共青团及各党派青年团共 ' + G.YOUTH_LEAGUES.length + ' 个 · 条件各不相同' });
     }
-    if (s.partyInfo.party !== '群众' && s.age >= 18 && s.partyInfo.lastLobbyYear !== s.date.y) {
-      list.push({ k: 'party_lobby', n: '争取所属党派支持', d: '竞选市长至国家主席须获得所属党派支持' });
+    if (s.age >= 18 && !G.isPartyMember(s)) list.push({ k: 'apply_party', n: s.partyInfo.party === 'youth' ? '申请加入党派（青年团成员）' : '申请加入党派', d: '所有党派均可申请 · 学历/能力/品德/声誉条件各异' });
+    if (G.isPartyMember(s)) {
+      if (s.age >= 18 && s.flags.partySwitchYear !== s.date.y) list.push({ k: 'switch_party', n: '转到其他党派', d: '需表达忠心并出卖原党派丑事 · 旧党公信力下降' });
+      if (s.age >= 18 && s.flags.partyElectionYear !== s.date.y) {
+        var pe = G.partyElectionCheck(s);
+        if (!pe.done) list.push({ k: 'party_election', n: pe.ok ? ('竞选' + pe.pos.n) : ('竞选党内职务（' + (pe.pos ? pe.pos.n : '查看条件') + '）'), d: pe.ok ? '逐级竞选地区负责人，当选可发布政策并参加政策投票' : '条件未满足：' + (pe.unmet || []).join('、') });
+      }
+      if (s.age >= 18 && (s.partyInfo.partyPos || -1) >= 0 && s.politics.lastPolicyYear[s.partyInfo.party] !== s.date.y) list.push({ k: 'party_policy', n: '发布政策', d: '在自己管辖的地区发布政策，争取民众支持（本党每年需持续发布政策）' });
+      if (s.age >= 18 && s.partyInfo.delegate && s.politics.lastVoteYear !== s.date.y) list.push({ k: 'party_vote', n: '参加政策投票', d: '作为地区代表对政策提案投票' });
+      if (s.partyInfo.lastActivityYear !== s.date.y) list.push({ k: 'branch_act', n: '参加支部活动', d: '积累支部贡献与所属党派支持度' });
+      if (s.partyInfo.party === 'ccp' && s.partyInfo.branch && s.partyInfo.role !== '党支部书记') list.push({ k: 'branch_election', n: '竞选党支部书记', d: '需要声誉、情商与支部贡献' });
+      if (s.age >= 18 && s.partyInfo.lastLobbyYear !== s.date.y) list.push({ k: 'party_lobby', n: '争取所属党派支持', d: '竞选市长至国家主席及党内职务须获得所属党派支持' });
+      list.push({ k: 'leave_party', n: s.partyInfo.party === 'youth' ? '退出青年团组织' : '退党', d: '退出后将失去党内职务、辖区与支持度' });
     }
     if (s.job && s.job.cat === 'military') {
       list.push({ k: 'mil_track', n: '选择军旅发展路径', d: '指挥 / 技术 / 政工 / 后勤 / 纪检' });
@@ -3674,11 +4395,16 @@
     if (k === 'child_train') return G.openChildTrain();
     if (k === 'affair') return G.openAffair(s);
     if (k === 'end_affair') return G.endAffair(s);
-    if (k === 'join_league') return G.joinLeague(s);
+    if (k === 'join_league') return G.openYouthLeagues(s);
     if (k === 'apply_party') return G.applyParty(s);
+    if (k === 'switch_party') return G.openSwitchParty(s);
+    if (k === 'leave_party') return G.leaveParty(s);
     if (k === 'branch_act') return G.branchActivity(s);
     if (k === 'branch_election') return G.runBranchElection(s);
     if (k === 'party_lobby') return G.lobbyParty(s);
+    if (k === 'party_election') return G.runPartyElection(s);
+    if (k === 'party_policy') return G.publishPolicy(s);
+    if (k === 'party_vote') return G.partyVote(s);
     if (k === 'transfer_civil') return transferCivil(s);
     if (k === 'resign') {
       if (!s.job) return;
