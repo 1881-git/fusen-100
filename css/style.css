@@ -703,3 +703,22 @@ button { font-family: inherit; cursor: pointer; }
   .market-grid { grid-template-columns: 1fr; }
   .st-head, .st-row { grid-template-columns: 1.6fr .8fr .8fr 1fr 1.4fr; font-size: 12px; }
 }
+
+/* ================= 公司模块：组织架构 / 简历 / 工资条 ================= */
+.org-ceo { border: 1px solid #e6d8bf; background: linear-gradient(135deg, #fffdf8, #faf3e4); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; }
+.org-ceo-name { font-weight: 700; color: #4a3a24; margin-bottom: 4px; }
+.org-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.org-dept { border: 1px solid #eadfce; border-radius: 10px; padding: 10px; background: #fffdf9; }
+.org-dept-head { display: flex; justify-content: space-between; align-items: center; font-weight: 700; color: #4a3a24; margin-bottom: 2px; }
+.emp-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px dashed #eee3d1; font-size: 13px; }
+.emp-row:first-of-type { border-top: none; }
+.recruit-card .m-top { align-items: flex-start; }
+.resume-box { margin-top: 8px; border: 1px dashed #d9c9ac; background: #fffbf2; border-radius: 8px; padding: 8px 10px; font-size: 13px; line-height: 1.7; }
+.resume-box > div { display: flex; gap: 8px; }
+.resume-box span { flex: 0 0 62px; color: #8a7658; }
+.pay-slip { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 14px; margin-top: 8px; font-size: 13px; }
+.pay-slip > div { display: flex; justify-content: space-between; gap: 10px; border-bottom: 1px dashed #eee3d1; padding: 4px 0; }
+.pay-slip > div span { color: #7a6a52; }
+.pay-slip .pay-net { grid-column: 1 / -1; border-bottom: 1px solid #d9c9ac; background: #fffbf0; padding: 7px 8px; border-radius: 6px; }
+.pay-slip .pay-net b { color: #b0451c; font-size: 15px; }
+.modal-foot { flex-wrap: wrap; }

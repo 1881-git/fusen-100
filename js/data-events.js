@@ -487,25 +487,25 @@
 
   /* ---------------- 每日小事（高频、轻量） ---------------- */
   G.DAILY_EVENTS = [
-    { cat: 'social', title: '地铁上的座位', text: '早高峰地铁上，你抢到一个座位，旁边站着一位抱孩子的母亲。', opts: [
+    { cat: 'social', minAge: 12, maxAge: 78, title: '地铁上的座位', text: '早高峰地铁上，你抢到一个座位，旁边站着一位抱孩子的母亲。', opts: [
       { t: '让座', fx: { mor: 1, rep: 1 }, res: '对方连声道谢，你站了二十分钟，心情却不错。' },
       { t: '装作没看见', fx: { mor: -0.5 }, res: '你戴上耳机，假装睡着了。' }] },
-    { cat: 'social', title: '同事请客', text: '同事说发了奖金，中午请大家吃饭。', opts: [
+    { cat: 'social', minAge: 20, maxAge: 62, title: '同事请客', text: '同事说发了奖金，中午请大家吃饭。', opts: [
       { t: '一起去', fx: { money: -100, eq: 1 }, res: '饭桌上你听到了不少单位里的消息。' },
       { t: '自己吃外卖', fx: { money: 30, stress: -1 }, res: '你一个人吃了碗面，清净。' }] },
-    { cat: 'health', title: '楼下的健身房', text: '楼下的健身房在搞活动，年卡打五折。', opts: [
+    { cat: 'health', minAge: 16, maxAge: 70, title: '楼下的健身房', text: '楼下的健身房在搞活动，年卡打五折。', opts: [
       { t: '办卡', fx: { money: -1800, con: 0.6, hp: 2 }, res: '你办了卡，第一次跑步机上坚持了二十分钟。' },
       { t: '算了', fx: {}, res: '你看了看自己的肚子，还是回家了。' }] },
-    { cat: 'social', title: '老同学的消息', text: '多年没联系的老同学突然发来消息：“最近怎么样？”', opts: [
+    { cat: 'social', minAge: 16, maxAge: 85, title: '老同学的消息', text: '多年没联系的老同学突然发来消息：“最近怎么样？”', opts: [
       { t: '热情回复', fx: { eq: 1, flag: { oldFriend: true } }, res: '你们聊了很久，约好下次聚一聚。' },
       { t: '回个“还行”', fx: {}, res: '对话很快结束了。' }] },
-    { cat: 'work', title: '临时的活', text: '领导临时安排了一个急活，本来不是你的。', opts: [
+    { cat: 'work', minAge: 20, maxAge: 62, title: '临时的活', text: '领导临时安排了一个急活，本来不是你的。', opts: [
       { t: '接下来，做好', fx: { rep: 2, stress: 5, hp: -1 }, res: '你加班做完，领导记住了你。' },
       { t: '推给同事', fx: { rep: -1, eq: 0.5 }, res: '同事接了，脸色不太好看。' }] },
-    { cat: 'social', title: '路边的小摊', text: '下班路上，一个卖烤红薯的老人缩在寒风里。', opts: [
+    { cat: 'social', minAge: 10, maxAge: 85, title: '路边的小摊', text: '下班路上，一个卖烤红薯的老人缩在寒风里。', opts: [
       { t: '买两个', fx: { money: -12, mor: 0.5, hp: 1 }, res: '红薯很甜，老人的手很凉。' },
       { t: '直接走过', fx: {}, res: '你裹紧了外套，快步回家。' }] },
-    { cat: 'family', title: '家里的电话', text: '母亲打来电话，问你最近吃饭规律不规律。', opts: [
+    { cat: 'family', minAge: 12, maxAge: 65, title: '家里的电话', text: '母亲打来电话，问你最近吃饭规律不规律。', cond: function (s) { return !!(s.fam && s.fam.mother && s.fam.mother.alive); }, opts: [
       { t: '耐心聊半小时', fx: { mor: 1, stress: -3 }, res: '你听她絮絮叨叨讲了半小时家常。' },
       { t: '说“忙，回头聊”', fx: { mor: -0.5 }, res: '电话那头沉默了一下，说“那你忙”。' }] }
   ];

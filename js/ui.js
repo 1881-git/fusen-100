@@ -355,39 +355,95 @@
     var b = s.biz;
     if (!b) return '<div class="empty">公司已关闭。</div>';
     var t = G.bizByKey(b.typeKey);
-    var stageNames = ['初创期', '成长期', '扩张期', '成熟期', '上市集团'];
+    var stageNames = G.BIZ_STAGE_NAMES || ['初创期', '成长期', '扩张期', '成熟期', '上市集团'];
     var thresholds = [1200000, 6000000, 30000000, 120000000, 1e12];
     var ar = Math.round(b.rev * 12);
-    var nextTh = thresholds[b.stage];
-    var pct = U.clamp(ar / nextTh * 100, 0, 100);
+    var emps = b.employees || [];
+    var maxEmp = G.bizMaxEmp ? G.bizMaxEmp(b) : 3;
+    var hr = G.bizHasHR && G.bizHasHR(b);
     var h = '<div class="kv-grid">' +
       kv('公司', esc(j.company || '—')) +
       kv('创业方向', esc(b.typeName)) +
-      kv('发展阶段', '<b>' + stageNames[b.stage] + '</b>') +
+      kv('发展阶段', '<b>' + (b.listed ? '上市集团（' + esc(b.board) + '）' : stageNames[b.stage]) + '</b>') +
       kv('月营收', '¥' + U.money(b.rev)) +
       kv('年化营收', '¥' + U.money(ar)) +
       kv('账上现金', '¥' + U.money(b.cash)) +
       kv('公司估值', '¥' + U.money(b.val)) +
       kv('你的持股', b.equity + '%') +
       kv('累计利润', '¥' + U.money(b.totalProfit)) +
+      kv('员工人数', emps.length + ' / ' + maxEmp + ' 人') +
+      kv('月度人力成本', '工资 ¥' + U.money(b.payrollMonth || 0) + ' + 五险一金 ¥' + U.money(b.socialMonth || 0)) +
+      kv('品牌 / 技术', Math.round(b.brand || 0) + ' / ' + Math.round(b.tech || 0)) +
       kv('创业基金', b.govFund ? '¥' + U.money(b.govFund) : '无（自有资金）') +
+      (b.listed ? kv('上市信息', b.listYear + ' 年 · ' + esc(b.board) + ' · IPO 募资 ¥' + U.money(b.ipoRaise || 0)) : '') +
       '</div>' +
-      '<div class="note" style="margin-top:8px">' + esc(t.desc) + ' · 毛利率约 ' + Math.round(t.margin * 100) + '% · 关键属性：' + ({ con: '体质/吃苦', cha: '魅力', int: '智力', eq: '情商' }[t.attr] || '') + '</div>';
-    if (b.stage < 4) {
-      h += '<div class="hr"></div><div class="section-title">下一阶段：' + stageNames[b.stage + 1] + '（年营收达到 ¥' + U.money(nextTh) + '）</div>' +
-        '<div class="meter"><i style="width:' + pct + '%"></i></div>';
+      '<div class="note" style="margin-top:8px">' + esc(t.desc) + ' · 基础毛利率约 ' + Math.round(t.margin * 100) + '% · 关键属性：' + ({ con: '体质/吃苦', cha: '魅力', int: '智力', eq: '情商' }[t.attr] || '') + '</div>';
+
+    /* 业务经营快捷入口 */
+    h += '<div class="fin-actions" style="margin-top:10px">' +
+      '<button class="btn btn-sm btn-primary" data-act="do-action" data-k="biz_ops">经营公司业务</button>' +
+      '<button class="btn btn-sm btn-ghost" data-act="do-action" data-k="biz_recruit">招聘员工</button>' +
+      (b.stage >= 1 && b.equity > 30 ? '<button class="btn btn-sm btn-ghost" data-act="do-action" data-k="biz_finance">公司融资</button>' : '') +
+      (!b.listed && b.stage >= 2 ? '<button class="btn btn-sm btn-primary" data-act="do-action" data-k="biz_ipo">申请上市 IPO</button>' : '') +
+      '</div>';
+
+    /* 上市 / IPO 进度 */
+    if (!b.listed) {
+      var readyArr = ar >= G.BIZ_IPO.minArr;
+      var readyMonths = b.months >= G.BIZ_IPO.minMonths;
+      var readyEmp = emps.length >= G.BIZ_IPO.minEmp;
+      var readyProfit = b.totalProfit > 0;
+      h += '<div class="hr"></div><div class="section-title">上市进度（IPO）</div>' +
+        '<div class="note">在' + (ar >= 200000000 ? '主板' : ar >= 80000000 ? '科创板' : ar >= 50000000 ? '创业板' : '北交所') + '上市条件：年营收 ≥ ¥' + U.money(G.BIZ_IPO.minArr) + '（' + (readyArr ? '已达标' : '未达标') + '）、成立 ≥ ' + G.BIZ_IPO.minMonths + ' 个月（' + (readyMonths ? '已达标' : '当前 ' + b.months + ' 个月') + '）、员工 ≥ ' + G.BIZ_IPO.minEmp + ' 人（' + (readyEmp ? '已达标' : '当前 ' + emps.length + ' 人') + '）、累计盈利为正（' + (readyProfit ? '已达标' : '未达标') + '）。</div>' +
+        '<div class="meter"><i style="width:' + U.clamp(ar / G.BIZ_IPO.minArr * 100, 0, 100) + '%"></i></div>';
+      if (b.stage < 4) {
+        var nextTh = thresholds[Math.min(3, b.stage + 1)] || thresholds[3];
+        h += '<div class="note" style="margin-top:8px">当前阶段：' + stageNames[b.stage] + ' → ' + (b.stage < 3 ? stageNames[b.stage + 1] + '（年营收 ¥' + U.money(nextTh) + '）' : '成熟期（可申请上市）') + '</div>';
+      }
+    } else {
+      h += '<div class="hr"></div><div class="note">公司在<b>' + esc(b.board) + '</b>上市，市值约 ¥' + U.money(b.val) + '，你持股 ' + b.equity + '%。</div>';
     }
-    h += '<div class="note" style="margin-top:8px">公司每月按经营情况结算盈亏：净利润的 45% 作为你的个人收入，55% 留作公司发展资金。可在「主动行动」中融资或关闭公司。</div>';
+
+    /* 组织架构 */
+    h += '<div class="hr"></div><div class="section-title">公司组织架构</div>' +
+      '<div class="org-ceo"><div class="org-ceo-name">' + esc(s.name) + ' <span class="tag gold">创始人 / ' + (b.listed ? '董事长' : 'CEO') + '</span></div>' +
+      '<div class="row-sub">' + esc(b.typeName) + ' · 员工 ' + emps.length + ' 人 · 月度工资 ¥' + U.money(b.payrollMonth || 0) + '，公司缴五险一金 ¥' + U.money(b.socialMonth || 0) + '</div></div>' +
+      '<div class="org-grid">';
+    (G.BIZ_DEPTS || []).forEach(function (d) {
+      var list = emps.filter(function (e) { return e.dept === d.k; });
+      h += '<div class="org-dept"><div class="org-dept-head"><span>' + esc(d.n) + '</span><span class="tag">' + list.length + ' 人</span></div>' +
+        '<div class="row-sub" style="margin-bottom:6px">' + esc(d.desc) + '</div>';
+      if (!list.length) {
+        h += '<div class="note">暂无员工' + (d.k === 'hr' ? '（招聘 HR 后可自动招聘）' : '') + '</div>';
+      } else {
+        list.forEach(function (e) {
+          h += '<div class="emp-row"><div><b>' + esc(e.name) + '</b> <span class="tag">' + esc(e.position) + '</span>' +
+            '<div class="row-sub">' + e.age + '岁 · ' + esc(e.edu) + ' · 能力 ' + e.skill + ' · 月薪 ¥' + U.money(e.salary) + ' · 司龄 ' + Math.floor((e.months || 0) / 12) + '年' + ((e.months || 0) % 12) + '月</div></div>' +
+            '<button class="btn btn-sm btn-ghost" data-act="biz-fire" data-id="' + esc(e.id) + '">辞退</button></div>';
+        });
+      }
+      h += '</div>';
+    });
+    h += '</div>';
+    if (!b.listed) {
+      h += '<div class="note" style="margin-top:8px">阶段编制上限：初创 3 人 → 成长 8 人 → 扩张 20 人 → 成熟 60 人 → 上市 500 人。' +
+        (hr ? '公司已设人力资源部，可在招聘中使用「HR 自动招聘」。' : '招聘一名人力资源部员工（HR）后，可使用「HR 自动招聘」自动筛选简历录用。') + '</div>';
+    }
+    h += '<div class="note" style="margin-top:6px">公司每月结算：营收 × 毛利率 − 员工工资 − 单位承担的 33.7% 五险一金 = 净利润；净利润 45% 归你个人（按 20% 缴纳经营所得税），55% 留存公司账户。</div>';
     return h;
   }
 
   function renderGenericJob(s, j) {
     var ladder = j.ladder;
+    var pay = G.payroll ? G.payroll(j.salary || 0) : { employee: { total: 0 }, employer: { total: 0 }, tax: 0, net: j.salary || 0 };
+    var insured = j.insured !== false && j.special !== 'biz';
     var h = '<div class="kv-grid">' +
       kv('单位', esc(j.org || j.company || '—')) +
       kv('岗位方向', esc(j.track || '—')) +
       kv('职级/岗位', esc(j.rankName)) +
-      kv('月薪', '¥' + U.money(j.salary)) +
+      kv('月薪（应发）', '¥' + U.money(j.salary)) +
+      kv('五险一金', insured ? '<span class="tag green">单位缴纳</span> 个人扣 ¥' + U.money(pay.employee.total) + ' · 单位缴 ¥' + U.money(pay.employer.total) : '<span class="tag">未缴纳</span>') +
+      kv('个税 / 实发', '¥' + U.money(pay.tax) + ' / <b>¥' + U.money(pay.net) + '</b>') +
       kv('任职时间', Math.floor(j.months / 12) + ' 年 ' + (j.months % 12) + ' 个月') +
       (j.concurrent && j.concurrent.length ? kv('兼任', esc(j.concurrent.join('、'))) : '') +
       '</div>';
@@ -543,6 +599,39 @@
       '<div class="fin-card"><span>贷款余额</span><b' + (loanBal ? ' class="neg"' : '') + '>¥' + U.money(loanBal) + '</b><small>月供 ¥' + U.money(f.loans.reduce(function (a, x) { return a + x.monthly; }, 0)) + '</small></div>' +
       '<div class="fin-card gold"><span>家庭净资产</span><b>¥' + U.money(nw) + '</b><small>信用评分 ' + Math.round(G.creditScore(s)) + '</small></div>' +
       '</div>';
+
+    /* 五险一金与个税 */
+    var soc = s.social || { pension: 0, medical: 0, unemployment: 0, fund: 0, months: 0, totalTax: 0, lastPay: null };
+    var lp = soc.lastPay;
+    h += '<div class="card"><div class="card-head"><h3>五险一金 · 工资个税</h3><div class="card-tools"><span class="tag">累计缴纳 ' + (soc.months || 0) + ' 个月</span></div></div>';
+    h += '<div class="fin-cards">' +
+      '<div class="fin-card"><span>养老保险账户</span><b>¥' + U.money(soc.pension || 0) + '</b><small>个人 8% + 单位 16%</small></div>' +
+      '<div class="fin-card"><span>医疗保险账户</span><b>¥' + U.money(soc.medical || 0) + '</b><small>个人 2% + 单位 9%</small></div>' +
+      '<div class="fin-card"><span>失业保险账户</span><b>¥' + U.money(soc.unemployment || 0) + '</b><small>个人 0.5% + 单位 0.5%</small></div>' +
+      '<div class="fin-card gold"><span>住房公积金</span><b>¥' + U.money(soc.fund || 0) + '</b><small>个人 7% + 单位 7% · 计入净资产</small></div>' +
+      '</div>';
+    if (lp) {
+      h += '<div class="section-title" style="margin-top:10px">' + lp.year + '年' + lp.month + '月工资条</div>';
+      if (lp.insured) {
+        var e = lp.employee, er = lp.employer;
+        h += '<div class="pay-slip">' +
+          '<div><span>应发工资</span><b>¥' + U.money(lp.gross) + '</b></div>' +
+          '<div><span>养老（个人8%）</span><b>-¥' + U.money(e.pension) + '</b></div>' +
+          '<div><span>医疗（个人2%）</span><b>-¥' + U.money(e.medical) + '</b></div>' +
+          '<div><span>失业（个人0.5%）</span><b>-¥' + U.money(e.unemp) + '</b></div>' +
+          '<div><span>公积金（个人7%）</span><b>-¥' + U.money(e.fund) + '</b></div>' +
+          '<div><span>个人所得税（起征点5000）</span><b>-¥' + U.money(lp.tax) + '</b></div>' +
+          '<div class="pay-net"><span>实发到手</span><b>¥' + U.money(lp.net) + '</b></div>' +
+          '<div><span>单位另缴五险一金（33.7%）</span><b>+¥' + U.money(er.total) + '</b></div>' +
+          '</div>' +
+          '<div class="note">个税按 3%—45% 七级超额累进计算；个人与单位缴纳的养老、医疗、失业、公积金均计入你的社保公积金账户（可在净资产中体现）。</div>';
+      } else {
+        h += '<div class="note">当前职业未由单位缴纳五险一金，收入按 6% 综合费率扣减。' + (lp.gross ? '上月应发 ¥' + U.money(lp.gross) + '，实发 ¥' + U.money(lp.net) + '。' : '') + '</div>';
+      }
+    } else {
+      h += '<div class="note" style="margin-top:8px">入职企业/机关事业单位后，单位会为你缴纳五险一金：个人部分从工资代扣（养老8% + 医疗2% + 失业0.5% + 公积金7%），单位另外承担约 33.7%；工资超过 5000 元的部分按 3%—45% 七级超额累进缴纳个税。自主创业/自由职业期间不缴纳。' + (s.job && s.job.special === 'biz' ? ' 你目前经营公司，可在公司模块为员工缴纳五险一金。' : '') + '</div>';
+    }
+    h += '</div>';
 
     /* 银行与贷款 */
     h += '<div class="card"><div class="card-head"><h3>银行 · 贷款</h3><div class="card-tools"><span class="tag">信用评分 ' + Math.round(G.creditScore(s)) + '</span></div></div>';
@@ -786,12 +875,16 @@
           '<div class="m-top"><div class="m-avatar"><img src="' + G.avatar(c.name) + '" alt="" /></div>' +
           '<div><div class="m-name">' + esc(c.name) + '<span class="tag ' + (c.gender === '女' ? 'pink' : 'blue') + '">' + c.gender + '</span></div>' +
           '<div class="m-sub">' + c.age + ' 岁 · ' + esc(c.edu) + ' · ' + esc(c.job) + '</div>' +
-          '<div class="m-sub">' + esc(c.province) + esc(c.city) + ' · ' + esc(c.family) + '</div></div></div>' +
+          '<div class="m-sub">' + esc(c.province) + esc(c.city) + ' · ' + esc(c.family) + '</div>' +
+          '<div class="m-sub">车房：' + esc(c.houseDesc || '暂无房') + ' · ' + esc(c.carDesc || '暂无车') + '</div>' +
+          '<div class="m-sub">家庭情况：' + esc(c.famDetail || c.family || '—') + '</div></div></div>' +
           '<div class="m-stats">' +
           '<span>月收入 <b>¥' + U.money(c.income) + '</b></span>' +
           '<span>颜值 <b>' + c.cha + '</b></span><span>情商 <b>' + c.eq + '</b></span><span>品德 <b>' + c.mor + '</b></span>' +
           '</div>' +
-          '<div class="m-bride">彩礼参考：<b>¥' + U.money(c.bridePrice * 10000) + '</b>（' + esc(c.province) + '习俗' + (s.gender === '女' ? '，男方给付' : '') + '）' +
+          '<div class="m-bride">' + (s.gender === '女'
+            ? '男方需给付你彩礼：<b>¥' + U.money(c.bridePrice * 10000) + '</b>（' + esc(c.province) + '习俗）'
+            : '彩礼参考：<b>¥' + U.money(c.bridePrice * 10000) + '</b>（' + esc(c.province) + '习俗）') +
           '<div class="m-note">' + esc(c.brideNote || '') + '</div></div>' +
           '<div class="m-chance">提亲成功率约 <b>' + pct + '%</b>' + (c.looked ? ' <span class="tag green">已约见</span>' : '') + '</div>' +
           '<div class="m-ops">' +
@@ -803,6 +896,40 @@
       if (!p.cands.length) body += '<div class="empty">这一批对象都已经没有缘分了，换一批看看吧。</div>';
       foot = '<button class="btn btn-ghost" data-act="market-refresh">换一批（¥200）</button>' +
         '<button class="btn btn-ghost" data-act="market-close">离 开</button>';
+    } else if (p.kind === 'recruit') {
+      var hb = s.biz;
+      var hasHR = G.bizHasHR && G.bizHasHR(hb);
+      body = '<div class="note" style="margin-bottom:12px">' + esc(p.desc) + '</div><div class="market-grid">';
+      p.cands.forEach(function (c, i) {
+        var rs = c.resume || {};
+        body += '<div class="m-card recruit-card">' +
+          '<div class="m-top"><div class="m-avatar"><img src="' + G.avatar(c.name) + '" alt="" /></div>' +
+          '<div><div class="m-name">' + esc(c.name) + '<span class="tag ' + (c.gender === '女' ? 'pink' : 'blue') + '">' + c.gender + '</span>' +
+          '<span class="tag">' + esc(c.deptName) + '</span></div>' +
+          '<div class="m-sub">' + c.age + ' 岁 · ' + esc(c.edu) + ' · ' + esc(c.major) + '</div>' +
+          '<div class="m-sub">应聘岗位：<b>' + esc(c.position) + '</b> · ' + c.yrs + ' 年经验</div></div></div>' +
+          '<div class="m-stats"><span>能力 <b>' + c.skill + '</b></span><span>学历 <b>' + esc(c.edu) + '</b></span><span>期望月薪 <b>¥' + U.money(c.salary) + '</b></span></div>' +
+          (c.open ? '<div class="resume-box">' +
+            '<div><span>求职意向</span>' + esc(rs.intent || c.position) + '</div>' +
+            '<div><span>教育背景</span>' + esc(rs.eduDesc || '') + '</div>' +
+            '<div><span>工作经历</span>' + esc(rs.expDesc || '') + '</div>' +
+            '<div><span>核心业绩</span>' + esc(rs.highlight || '') + '</div>' +
+            '<div><span>个人优势</span>' + esc(rs.strength || '') + '</div>' +
+            '<div><span>待改进处</span>' + esc(rs.weakness || '') + '</div>' +
+            '<div><span>薪资期望</span>' + esc(rs.expectation || '') + '</div>' +
+            '</div>' : '') +
+          '<div class="m-ops">' +
+          '<button class="btn btn-sm btn-ghost" data-act="recruit-view" data-i="' + i + '">' + (c.open ? '收起简历' : '查看简历') + '</button>' +
+          '<button class="btn btn-sm btn-primary" data-act="recruit-hire" data-i="' + i + '">录用</button>' +
+          '</div></div>';
+      });
+      body += '</div>';
+      if (!p.cands.length) body += '<div class="empty">这一批候选人都已处理，换一批或使用 HR 自动招聘吧。</div>';
+      foot = (hasHR
+        ? '<button class="btn btn-primary" data-act="recruit-auto">HR 自动招聘（择优录用）</button>'
+        : '<span class="tag">尚无 HR · 招一名人力资源部员工后可自动招聘</span>') +
+        '<button class="btn btn-ghost" data-act="recruit-refresh">换一批（¥300）</button>' +
+        '<button class="btn btn-ghost" data-act="recruit-close">离 开</button>';
     }
 
     layer.innerHTML = '<div class="modal"><div class="modal-head">' +
@@ -1092,6 +1219,13 @@
       if (act === 'market-propose') { G.marketPropose(parseInt(el.getAttribute('data-i'), 10)); renderAll(); return; }
       if (act === 'market-refresh') { G.marketRefresh(); renderAll(); return; }
       if (act === 'market-close') { G.marketClose(); renderAll(); return; }
+      /* 公司招聘 */
+      if (act === 'recruit-view') { G.bizRecruitView(parseInt(el.getAttribute('data-i'), 10)); renderAll(); return; }
+      if (act === 'recruit-hire') { G.bizRecruitHire(parseInt(el.getAttribute('data-i'), 10)); renderAll(); return; }
+      if (act === 'recruit-auto') { G.bizAutoRecruit(); renderAll(); return; }
+      if (act === 'recruit-refresh') { G.bizRecruitRefresh(); renderAll(); return; }
+      if (act === 'recruit-close') { if (s) s.pending = null; renderAll(); return; }
+      if (act === 'biz-fire') { G.bizFire(el.getAttribute('data-id')); renderAll(); return; }
       /* 财务操作 */
       if (act === 'fin') {
         if (!s || s.dead) return;

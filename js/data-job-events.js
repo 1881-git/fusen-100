@@ -758,31 +758,31 @@
 
   /* ---------------- 扩充日常随机事件（不绑定职业） ---------------- */
   G.DAILY_EVENTS = (G.DAILY_EVENTS || []).concat([
-    { cat: 'social', title: '便利店排队', text: '深夜便利店，前面的人差两块钱，翻遍了口袋。', opts: [
+    { cat: 'social', minAge: 14, maxAge: 85, title: '便利店排队', text: '深夜便利店，前面的人差两块钱，翻遍了口袋。', opts: [
       { t: '帮他垫上', fx: { money: -2, mor: 1, rep: 0.5 }, res: '对方连声道谢，你摆摆手说没事。' },
       { t: '装作赶时间', fx: {}, res: '你放下东西，转身走了。' }] },
-    { cat: 'social', title: '旧书摊', text: '周末逛旧书摊，你看到一本泛黄的老书，扉页还写着前主人的批注。', opts: [
+    { cat: 'social', minAge: 12, maxAge: 85, title: '旧书摊', text: '周末逛旧书摊，你看到一本泛黄的老书，扉页还写着前主人的批注。', opts: [
       { t: '买下来细细读', fx: { money: -30, int: 0.6, stress: -2 }, res: '你坐在路边翻了一下午，阳光很好。' },
       { t: '翻翻就走', fx: {}, res: '你把书放回原处，继续往前走。' }] },
-    { cat: 'health', title: '早起的公园', text: '清晨六点，你被楼下的鸟叫吵醒，索性起床去公园转转。', opts: [
+    { cat: 'health', minAge: 12, maxAge: 88, title: '早起的公园', text: '清晨六点，你被楼下的鸟叫吵醒，索性起床去公园转转。', opts: [
       { t: '跟着大爷大妈打太极', fx: { con: 0.6, hp: 2, stress: -4 }, res: '一招一式下来，浑身舒坦。' },
       { t: '回家补个回笼觉', fx: { hp: 1, stress: -2 }, res: '你睡到八点自然醒。' }] },
-    { cat: 'family', title: '超市打折', text: '超市周末大促，你推着购物车在人群里穿梭。', opts: [
+    { cat: 'family', minAge: 16, maxAge: 85, title: '超市打折', text: '超市周末大促，你推着购物车在人群里穿梭。', opts: [
       { t: '理性购物，只买需要的', fx: { money: -150, mor: 0.5 }, res: '你列了清单，花得不多也不浪费。' },
       { t: '看到打折就买', fx: { money: -600, stress: 2 }, res: '回到家发现一半东西可能用不上。' }] },
-    { cat: 'event', title: '街头艺人', text: '天桥上有个年轻人在弹吉他唱歌，唱得挺好，脚边的琴盒里零钱不多。', opts: [
+    { cat: 'event', minAge: 10, maxAge: 85, title: '街头艺人', text: '天桥上有个年轻人在弹吉他唱歌，唱得挺好，脚边的琴盒里零钱不多。', opts: [
       { t: '扫码打赏二十元', fx: { money: -20, mor: 1, stress: -2 }, res: '他冲你点头笑了一下，你心情也变好了。' },
       { t: '站着听完一首歌', fx: { stress: -3 }, res: '一首歌唱完，掌声响了起来。' }] },
-    { cat: 'work', title: '临时加班通知', text: '快下班时，群里发了条消息，说明天要交一份临时的汇总表。', opts: [
+    { cat: 'work', minAge: 20, maxAge: 62, title: '临时加班通知', text: '快下班时，群里发了条消息，说明天要交一份临时的汇总表。', opts: [
       { t: '今晚加班做完', fx: { rep: 1.5, stress: 5, hp: -1 }, res: '你加了两个小时班，第二天一早准时交了上去。' },
       { t: '明天早点来做', fx: { stress: 2 }, res: '第二天你提前一小时到单位，手忙脚乱地赶上了。' }] },
-    { cat: 'social', title: '共享单车', text: '下雨天，你在路边看到一辆共享单车没锁好，车筐里还放着一把别人的伞。', opts: [
+    { cat: 'social', minAge: 14, maxAge: 80, title: '共享单车', text: '下雨天，你在路边看到一辆共享单车没锁好，车筐里还放着一把别人的伞。', opts: [
       { t: '把车锁好，伞送到物业', fx: { mor: 1, rep: 1 }, res: '物业在群里发了条失物招领，失主找回了伞。' },
       { t: '借伞跑回家', fx: { money: 0, mor: -1 }, res: '你撑着伞回了家，心里总觉得有点别扭。' }] },
-    { cat: 'health', title: '熬夜刷剧', text: '你追的剧更新了，一看时间已经深夜十二点，还有三集没看。', opts: [
+    { cat: 'health', minAge: 10, maxAge: 70, title: '熬夜刷剧', text: '你追的剧更新了，一看时间已经深夜十二点，还有三集没看。', opts: [
       { t: '忍痛关掉，明天再看', fx: { hp: 2, stress: -1 }, res: '你放下手机，很快睡着了。' },
       { t: '一口气看完', fx: { hp: -3, stress: -3 }, res: '看完已是凌晨三点，第二天上班昏昏沉沉。' }] },
-    { cat: 'family', title: '老友来电', text: '许久未联系的老友突然打来电话，说他下个月要结婚了。', opts: [
+    { cat: 'family', minAge: 18, maxAge: 85, title: '老友来电', text: '许久未联系的老友突然打来电话，说他下个月要结婚了。', opts: [
       { t: '送上祝福，答应去参加', fx: { money: -600, eq: 1, stress: -2 }, res: '婚礼上你们聊起当年的傻事，笑出了眼泪。' },
       { t: '人不到场，发个红包', fx: { money: -200, eq: 0.5 }, res: '红包发过去，你回了一句“新婚快乐”。' }] }
   ]);

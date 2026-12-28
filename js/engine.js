@@ -93,6 +93,10 @@
     return f;
   }
 
+  function newSocial() {
+    return { pension: 0, medical: 0, unemployment: 0, fund: 0, months: 0, totalTax: 0, lastPay: null };
+  }
+
   /* ---------------- 新建人生 ---------------- */
   G.BIRTH_YEARS = [1996, 1997, 1998, 1999, 2000, 2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010];
 
@@ -149,7 +153,7 @@
       loc: { prov: org.province, city: org.city, county: org.county, tier: tier },
       fam: {
         clsKey: cls.key, clsName: cls.name, structKey: struct.key, structName: struct.name,
-        wealth: wealth, income: income,
+        wealth: wealth, income: income, estateLeft: wealth,
         father: { name: G.randomName('男', surname), job: G.pickParentJob(cls, 'father'), alive: true, hp: U.int(70, 95) },
         mother: { name: G.randomName('女', U.pick(G.SURNAMES)), job: G.pickParentJob(cls, 'mother'), alive: true, hp: U.int(70, 95) },
         siblings: []
@@ -167,6 +171,7 @@
       jobHistory: [],
       assets: { house: 0, car: 0, saving: 0 },
       finance: newFinance(),
+      social: newSocial(),
       biz: null,
       partner: null,
       marriage: null,
@@ -190,7 +195,7 @@
     if (struct.key === 'orphan') {
       s.fam.father = null; s.fam.mother = null;
       s.fam.institution = org.county + '社会福利院';
-      s.fam.wealth = 0; s.fam.income = 0;
+      s.fam.wealth = 0; s.fam.income = 0; s.fam.estateLeft = 0;
     }
     if (struct.key === 'both' && U.chance(0.35)) {
       var n = U.chance(0.7) ? 1 : 2;
@@ -217,6 +222,21 @@
     if (!s.eventSeen) s.eventSeen = {};
     if (!s.partner) s.partner = null;
     if (!s.biz) s.biz = null;
+    if (!s.social) s.social = newSocial();
+    ['pension', 'medical', 'unemployment', 'fund', 'months', 'totalTax'].forEach(function (k) { if (typeof s.social[k] !== 'number') s.social[k] = 0; });
+    if (typeof s.social.lastPay === 'undefined') s.social.lastPay = null;
+    if (s.fam && typeof s.fam.estateLeft !== 'number') s.fam.estateLeft = Math.max(0, s.fam.wealth || 0);
+    if (s.biz) {
+      if (!s.biz.employees) s.biz.employees = [];
+      if (!s.biz.seq) s.biz.seq = 1;
+      if (typeof s.biz.listed === 'undefined') s.biz.listed = false;
+      if (!s.biz.board) s.biz.board = '';
+      if (!s.biz.lastOps) s.biz.lastOps = {};
+      if (typeof s.biz.brand !== 'number') s.biz.brand = 0;
+      if (typeof s.biz.tech !== 'number') s.biz.tech = 0;
+      if (typeof s.biz.marginBonus !== 'number') s.biz.marginBonus = 0;
+      if (typeof s.biz.growthBoost !== 'number') s.biz.growthBoost = 0;
+    }
     if (!s.honors) s.honors = [];
     if (!s.jobHistory) s.jobHistory = [];
     if (!s.stat) s.stat = { days: 0, yearsWorked: 0, jobsChanged: 0, promotions: 0, exams: 0, examPass: 0 };
@@ -260,6 +280,10 @@
     if (s.job && typeof s.job.track === 'undefined') {
       var def = G.CAREERS[s.job.id];
       s.job.track = def && def.tracks ? U.pick(def.tracks) : (G.CAREER_TRACKS && G.CAREER_TRACKS[s.job.id] ? U.pick(G.CAREER_TRACKS[s.job.id]) : '');
+    }
+    if (s.job && typeof s.job.insured === 'undefined') {
+      var jdef = G.CAREERS[s.job.id];
+      s.job.insured = s.job.special === 'biz' ? false : !!(jdef && jdef.cat !== 'free');
     }
     if (s.job && s.job.special === 'officer' && s.job.ladder && !s.job.ladder[0].post) s.job.ladder = G.MILITARY.officer;
     if (typeof s.marriage === 'object' && s.marriage && !s.marriage.province) { s.marriage.province = s.loc.prov; s.marriage.bridePrice = s.marriage.bridePrice || 0; }
@@ -804,6 +828,7 @@
       org: '', company: '', months: 0, totalMonths: 0, posMonths: 0,
       leader: isLeaderTitle(step.n),
       concurrent: [], special: def.special || '', track: track, perf: 60, examPending: false,
+      insured: !(def.special === 'biz' || def.cat === 'free'),
       startYear: s.date.y
     };
   }
@@ -1263,7 +1288,9 @@
     var rev = Math.round(t.rev * attrFactor * (1 + t.need / 500000 * 0.15));
     s.biz = {
       typeKey: t.k, typeName: t.n, stage: 0, cash: initial, govFund: useFund ? 500000 : 0, ownFund: own,
-      rev: rev, totalProfit: 0, equity: 100, foundedYear: s.date.y, months: 0, val: initial, bankrupt: false
+      rev: rev, totalProfit: 0, equity: 100, foundedYear: s.date.y, months: 0, val: initial, bankrupt: false,
+      employees: [], seq: 1, listed: false, board: '', listYear: 0, ipoRaise: 0,
+      brand: 0, tech: 0, marginBonus: 0, growthBoost: 0, lastOps: {}, payrollMonth: 0, socialMonth: 0
     };
     var j = makeJob(s, 'founder', 0);
     j.company = s.name + ' · ' + t.n;
@@ -1291,11 +1318,260 @@
   function bizClose(s) {
     if (!s.biz) return;
     var name = s.biz.typeName;
+    var staff = (s.biz.employees || []).length;
     s.st.money += Math.max(0, s.biz.cash);
-    addLog(s, 'work', '你关闭了' + name + '，结清账款，剩余资金 ' + U.money(Math.max(0, s.biz.cash)) + ' 元已转为个人存款。', true);
+    addLog(s, 'work', '你关闭了' + name + '，结清账款' + (staff ? '并遣散了 ' + staff + ' 名员工' : '') + '，剩余资金 ' + U.money(Math.max(0, s.biz.cash)) + ' 元已转为个人存款。', true);
     s.biz = null;
     if (s.job && s.job.special === 'biz') s.job = null;
   }
+
+  /* ---------------- 公司模块：组织架构 / 招聘 / 经营 / 上市 ---------------- */
+  function bizHasHR(b) {
+    return !!(b && b.employees && b.employees.some(function (e) { return e.dept === 'hr'; }));
+  }
+  G.bizHasHR = bizHasHR;
+
+  function bizMaxEmp(b) {
+    return G.BIZ_STAGE_MAX_EMP[Math.min(4, b.stage || 0)] || 3;
+  }
+  G.bizMaxEmp = bizMaxEmp;
+
+  function genRecruitCandidates(s, n) {
+    var b = s.biz;
+    var list = [];
+    var eduPool = ['大专', '本科', '本科', '本科', '硕士'];
+    for (var i = 0; i < n; i++) {
+      var dept = U.pick(G.BIZ_DEPTS);
+      var maxRank = b.stage >= 3 ? 3 : b.stage >= 2 ? 2 : b.stage >= 1 ? 1 : 1;
+      var rank = 0;
+      var r = Math.random();
+      if (maxRank >= 3 && r > 0.88) rank = 3;
+      else if (maxRank >= 2 && r > 0.62) rank = 2;
+      else if (maxRank >= 1 && r > 0.28) rank = 1;
+      var position = dept.positions[rank];
+      var skill = U.clamp(Math.round(38 + rank * 12 + U.rand(-12, 22) + (dept.k === 'tech' ? 4 : 0)), 25, 98);
+      var salary = Math.round(dept.bases[rank] * (0.72 + skill / 180) * G.wageFactor(s.loc.tier) * U.rand(0.9, 1.15) / 100) * 100;
+      var gender = U.chance(0.5) ? '男' : '女';
+      var age = U.clamp(23 + rank * 4 + U.int(0, 8), 21, 46);
+      var edu = rank >= 3 ? U.pick(['本科', '硕士', '硕士']) : U.pick(eduPool);
+      var major = U.pick(dept.majors);
+      var yrs = rank === 0 ? U.int(0, 3) : rank === 1 ? U.int(3, 8) : rank === 2 ? U.int(6, 12) : U.int(10, 18);
+      var prevs = ['某互联网公司', '本地知名企业', '同行业头部公司', '初创团队', '国有企业', '应届毕业生'];
+      var prev = yrs <= 1 ? '应届毕业生' : U.pick(prevs.slice(0, 5));
+      var strengths = {
+        tech: ['代码规范，能独立负责模块', '学习能力强，愿意钻研新技术', '有从 0 到 1 的产品开发经验'],
+        market: ['沟通能力强，擅长维护大客户', '抗压能力好，拿结果意识强', '熟悉线上投放与私域运营'],
+        ops: ['做事细致，执行力强', '善于协调跨部门流程', '服务意识好，客户满意度高'],
+        finance: ['熟悉税务与报表体系', '成本控制意识强，做事严谨', '有融资对接与审计经验'],
+        hr: ['熟悉招聘全流程与劳动法', '善于团队沟通与文化建设', '有批量招聘与校招经验']
+      }[dept.k] || ['踏实肯干'];
+      var weaks = ['有时过于追求完美', '公开表达还需锻炼', '习惯单打独斗，协作需磨合', '对薪资有较高预期', '经验尚浅需要培养'];
+      var highlights = {
+        tech: '主导过 ' + (rank + 1) + ' 个上线项目，接口平均响应时间优化 ' + U.int(20, 60) + '%',
+        market: '曾连续 ' + U.int(2, 4) + ' 个季度超额完成业绩，年签单额约 ' + U.rand(80, 500).toFixed(0) + ' 万元',
+        ops: '负责的业务线客户留存提升 ' + U.int(5, 25) + ' 个百分点',
+        finance: '处理过年营收 ' + U.rand(1, 8).toFixed(0) + ' 千万元级别的账务与税务申报',
+        hr: '累计招聘 ' + U.int(20, 120) + ' 人，主导过校园招聘与绩效体系搭建'
+      }[dept.k] || '项目经验丰富';
+      var c = {
+        name: G.randomName(gender), gender: gender, age: age, edu: edu, major: major,
+        dept: dept.k, deptName: dept.n, position: position, rank: rank,
+        salary: salary, skill: skill, yrs: yrs,
+        open: false,
+        resume: {
+          intent: position + '（' + dept.n + '）',
+          eduDesc: edu + ' · ' + major + '（' + (s.date.y - age + 22) + ' 年毕业）',
+          expDesc: prev === '应届毕业生' ? '应届毕业生，有相关实习经历' : prev + ' · ' + position + ' · ' + yrs + ' 年经验',
+          highlight: highlights,
+          strength: U.pick(strengths),
+          weakness: U.pick(weaks),
+          expectation: '期望月薪 ¥' + U.money(salary) + '，希望有成长空间与规范的五险一金'
+        }
+      };
+      list.push(c);
+    }
+    return list;
+  }
+
+  G.bizRecruitOpen = function () {
+    var s = G.state;
+    if (!s || !s.biz) return;
+    if ((s.biz.employees || []).length >= bizMaxEmp(s.biz)) {
+      s.pending = null;
+      G.toast('公司当前规模最多容纳 ' + bizMaxEmp(s.biz) + ' 名员工，扩大规模或上市后可增加编制。', 'bad');
+      return;
+    }
+    s.pending = {
+      kind: 'recruit', eyebrow: '公 司 招 聘', title: '招聘员工',
+      desc: '公司现有 ' + (s.biz.employees || []).length + ' / ' + bizMaxEmp(s.biz) + ' 名员工。可查看候选人简历后决定是否录用；录用后按月发工资，公司还需为其缴纳五险一金（单位部分约工资的 33.7%）。' +
+        (bizHasHR(s.biz) ? '公司已设人力资源部，可使用「HR 自动招聘」由 HR 筛选最优人选。' : '公司尚无 HR：招聘一名人力资源部员工后可使用「HR 自动招聘」。'),
+      round: 1, cands: genRecruitCandidates(s, 4)
+    };
+  };
+
+  G.bizRecruitRefresh = function () {
+    var s = G.state, p = s.pending;
+    if (!p || p.kind !== 'recruit' || !s.biz) return;
+    if (s.biz.cash < 300) { G.toast('公司账面资金不足 300 元，无法更换招聘渠道。', 'bad'); return; }
+    s.biz.cash -= 300;
+    p.round = (p.round || 1) + 1;
+    p.cands = genRecruitCandidates(s, 4);
+  };
+
+  G.bizRecruitView = function (i) {
+    var s = G.state, p = s.pending;
+    if (!p || p.kind !== 'recruit') return;
+    var c = p.cands[i];
+    if (c) c.open = !c.open;
+  };
+
+  G.bizRecruitHire = function (i) {
+    var s = G.state, p = s.pending, b = s.biz;
+    if (!p || p.kind !== 'recruit' || !b) return;
+    var c = p.cands[i];
+    if (!c) return;
+    if (b.employees.length >= bizMaxEmp(b)) { G.toast('编制已满，最多 ' + bizMaxEmp(b) + ' 人。', 'bad'); return; }
+    var e = {
+      id: 'E' + (b.seq++), name: c.name, gender: c.gender, age: c.age, edu: c.edu, major: c.major,
+      dept: c.dept, deptName: c.deptName, position: c.position, rank: c.rank,
+      salary: c.salary, skill: c.skill, yrs: c.yrs, hiredYear: s.date.y, months: 0
+    };
+    b.employees.push(e);
+    p.cands.splice(i, 1);
+    addLog(s, 'work', '公司录用了' + e.name + '，任' + e.deptName + e.position + '，月薪 ' + U.money(e.salary) + ' 元（公司另缴五险一金约 ' + U.money(Math.round(e.salary * G.SOCIAL_EMPLOYER_RATE)) + ' 元/月）。', true);
+    G.toast('已录用 ' + e.name + '（' + e.deptName + ' · ' + e.position + '）', 'good');
+    if (!p.cands.length) s.pending = null;
+  };
+
+  /* HR 自动招聘：需公司设有人力资源部员工，自动挑选性价比最高/能力最强的候选人 */
+  G.bizAutoRecruit = function () {
+    var s = G.state, p = s.pending, b = s.biz;
+    if (!b) return;
+    if (!bizHasHR(b)) { G.toast('公司还没有 HR，请先在人力资源部招聘一名员工（如 HR 专员/招聘主管）。', 'bad'); return; }
+    if (!p || p.kind !== 'recruit') { G.bizRecruitOpen(); p = s.pending; if (!p) return; }
+    if (b.employees.length >= bizMaxEmp(b)) { G.toast('编制已满。', 'bad'); return; }
+    var bestI = -1, bestScore = -1e9;
+    p.cands.forEach(function (c, i) {
+      var sc = c.skill * 1.6 + c.rank * 8 - c.salary / 600 + (c.dept === 'market' ? 4 : 0) + (c.dept === 'tech' ? 3 : 0) + U.rand(-4, 4);
+      if (sc > bestScore) { bestScore = sc; bestI = i; }
+    });
+    if (bestI < 0) { G.toast('没有合适的候选人。', 'bad'); return; }
+    var c = p.cands[bestI];
+    var hr = b.employees.filter(function (e) { return e.dept === 'hr'; })[0];
+    addLog(s, 'work', 'HR ' + (hr ? hr.name : '') + ' 筛选简历并完成初试，为公司推荐并录用了' + c.name + '。');
+    G.bizRecruitHire(bestI);
+  };
+
+  G.bizFire = function (eid) {
+    var s = G.state, b = s.biz;
+    if (!b) return;
+    for (var i = 0; i < b.employees.length; i++) {
+      if (b.employees[i].id === eid) {
+        var e = b.employees.splice(i, 1)[0];
+        var comp = Math.round(e.salary * 0.5);
+        b.cash -= comp;
+        addLog(s, 'work', '公司辞退了' + e.name + '（' + e.deptName + e.position + '），支付补偿金 ' + U.money(comp) + ' 元。');
+        G.toast('已辞退 ' + e.name);
+        return;
+      }
+    }
+  };
+
+  G.bizOpsOpen = function () {
+    var s = G.state, b = s.biz;
+    if (!b) return;
+    var opts = G.BIZ_OPS.map(function (op) {
+      var cool = b.lastOps[op.k] != null ? (op.cd - (b.months - b.lastOps[op.k])) : 0;
+      var cost = op.cost;
+      if (op.k === 'sales') cost = Math.max(op.cost, Math.round(b.rev * 0.06));
+      if (op.k === 'rd') cost = Math.max(op.cost, Math.round(b.rev * 0.35));
+      if (op.k === 'marketing') cost = Math.max(op.cost, Math.round(b.rev * 0.12));
+      return {
+        t: op.n + (cool > 0 ? '（冷却中 ' + cool + ' 个月）' : ''),
+        d: op.d + ' · 费用约 ' + U.money(cost) + (op.cd > 1 ? ' · 每 ' + op.cd + ' 个月可执行一次' : ''),
+        bizOp: op.k, res: ''
+      };
+    });
+    s.pending = {
+      kind: 'choice', eyebrow: '公 司 经 营', title: '今天如何经营公司',
+      desc: '公司当前月营收 ¥' + U.money(b.rev) + '，账上现金 ¥' + U.money(b.cash) + '，品牌值 ' + Math.round(b.brand) + '，技术值 ' + Math.round(b.tech) + '。',
+      options: opts,
+      onPick: function (i, opt) { bizOpEffect(s, opt.bizOp); }
+    };
+  };
+
+  function bizOpEffect(s, k) {
+    var b = s.biz;
+    if (!b) return;
+    var op = G.bizOp(k);
+    if (!op) return;
+    if (b.lastOps[k] != null && b.months - b.lastOps[k] < op.cd) {
+      G.toast(op.n + '还在冷却中，' + (op.cd - (b.months - b.lastOps[k])) + ' 个月后才能再做。', 'bad');
+      return;
+    }
+    var cost = op.cost;
+    if (k === 'sales') cost = Math.max(op.cost, Math.round(b.rev * 0.06));
+    if (k === 'rd') cost = Math.max(op.cost, Math.round(b.rev * 0.35));
+    if (k === 'marketing') cost = Math.max(op.cost, Math.round(b.rev * 0.12));
+    if (b.cash < cost) { G.toast('公司账上现金不足（需 ' + U.money(cost) + ' 元）。', 'bad'); return; }
+    b.cash -= cost;
+    b.lastOps[k] = b.months;
+    if (k === 'sales') {
+      var boost = U.rand(0.06, 0.14) + s.attrs.eq / 1200 + Math.min(0.05, (b.brand || 0) / 2000);
+      b.rev = Math.round(b.rev * (1 + boost));
+      b.brand = Math.min(100, (b.brand || 0) + 2);
+      s.st.stress = U.clamp(s.st.stress + 4, 0, 100);
+      addLog(s, 'work', '你亲自带队跑业务，签下几笔新订单，公司月营收提升约 ' + Math.round(boost * 100) + '%，达到 ' + U.money(b.rev) + ' 元。', true);
+      G.toast('营收提升 ' + Math.round(boost * 100) + '%', 'good');
+    } else if (k === 'rd') {
+      var bonus = U.rand(0.006, 0.016); b.marginBonus = Math.min(0.25, (b.marginBonus || 0) + bonus);
+      b.tech = Math.min(100, (b.tech || 0) + U.int(6, 14));
+      b.growthBoost = Math.min(0.15, (b.growthBoost || 0) + U.rand(0.01, 0.025));
+      addLog(s, 'work', '公司加大研发投入 ' + U.money(cost) + ' 元，产品竞争力提升：毛利率上限 +' + (bonus * 100).toFixed(1) + '%，技术值升至 ' + Math.round(b.tech) + '。', true);
+      G.toast('产品升级完成', 'good');
+    } else if (k === 'marketing') {
+      var mboost = U.rand(0.04, 0.10);
+      b.rev = Math.round(b.rev * (1 + mboost));
+      b.brand = Math.min(100, (b.brand || 0) + U.int(4, 10));
+      addLog(s, 'work', '公司投入 ' + U.money(cost) + ' 元做市场投放，品牌值升至 ' + Math.round(b.brand) + '，月营收增长 ' + Math.round(mboost * 100) + '%。', true);
+      G.toast('市场投放带来营收增长', 'good');
+    } else if (k === 'subsidy') {
+      var succ = U.chance(U.clamp(0.35 + s.st.rep / 200 + s.attrs.eq / 350 + b.stage * 0.06, 0.15, 0.9));
+      if (succ) {
+        var gain = Math.round(U.rand(20000, 80000) * (1 + b.stage * 0.8));
+        b.cash += gain;
+        addLog(s, 'work', '公司成功申请到创业扶持补贴 ' + U.money(gain) + ' 元，已打入公司账户。', true);
+        G.toast('获得补贴 ' + U.money(gain) + ' 元', 'good');
+      } else {
+        addLog(s, 'work', '公司申报了政策补贴，但材料未通过审核，今年只能作罢。');
+        G.toast('补贴申请未通过', 'bad');
+      }
+    }
+  }
+  G.bizOpEffect = bizOpEffect;
+
+  G.bizIPO = function (s) {
+    s = s || G.state;
+    var b = s && s.biz;
+    if (!b) return { ok: false, msg: '没有公司' };
+    if (b.listed) return { ok: false, msg: '公司已经上市' };
+    var ar = Math.round(b.rev * 12);
+    var emp = (b.employees || []).length;
+    if (b.months < G.BIZ_IPO.minMonths) return { ok: false, msg: '公司需成立满 ' + G.BIZ_IPO.minMonths + ' 个月（已成立 ' + b.months + ' 个月）' };
+    if (ar < G.BIZ_IPO.minArr) return { ok: false, msg: '年营收需达到 ' + U.money(G.BIZ_IPO.minArr) + ' 元（当前 ' + U.money(ar) + ' 元）' };
+    if (emp < G.BIZ_IPO.minEmp) return { ok: false, msg: '公司团队至少需要 ' + G.BIZ_IPO.minEmp + ' 名员工（当前 ' + emp + ' 人）' };
+    if (b.totalProfit <= 0) return { ok: false, msg: '公司需实现累计盈利，才满足上市条件' };
+    var board = ar >= 200000000 ? '主板' : ar >= 80000000 ? '科创板' : ar >= 50000000 ? '创业板' : '北交所';
+    var raise = Math.round(b.val * G.BIZ_IPO.dilute);
+    b.cash += raise;
+    b.equity = Math.round(b.equity * (1 - G.BIZ_IPO.dilute));
+    b.val = Math.round(b.val * 1.6);
+    b.listed = true; b.board = board; b.listYear = s.date.y; b.ipoRaise = raise; b.stage = 4;
+    if (s.honors) s.honors.push({ name: '公司' + board + '上市', year: s.date.y, age: s.age });
+    addLog(s, 'work', '你的公司成功在' + board + '上市！IPO 募集资金 ' + U.money(raise) + ' 元，你的持股稀释至 ' + b.equity + '%，公司市值约 ' + U.money(b.val) + ' 元。', true);
+    if (s.jobHistory) s.jobHistory.push({ year: s.date.y, text: '公司' + board + '上市' });
+    return { ok: true, board: board, raise: raise };
+  };
 
   /* ---------------- 婚恋：相亲市场与彩礼 ---------------- */
   G.marryAge = function (s) { return s.gender === '女' ? 20 : 22; };
@@ -1329,9 +1605,20 @@
     var bpDef = G.bridePriceOf(prov.name);
     var bp = Math.round(U.rand(bpDef.min, bpDef.max) * 10 * (fam === '经商家庭' || fam === '干部家庭' ? 1.15 : 1)) / 10;
     var name = G.randomName(gender);
+    /* 车房与家庭情况 */
+    var richFam = fam === '经商家庭' || fam === '干部家庭';
+    var hasHouse = U.chance(richFam ? 0.82 : fam === '农村家庭' ? 0.4 : 0.6);
+    var houseDesc = hasHouse
+      ? (U.chance(0.45) ? '有房（全款 · ' + cityObj.name + '）' : '有房（按揭 · ' + cityObj.name + '）')
+      : (fam === '农村家庭' && U.chance(0.5) ? '有房（老家自建房）' : '暂无房');
+    var hasCar = U.chance(richFam ? 0.75 : 0.48);
+    var carDesc = hasCar ? '有车（' + U.pick(['五菱宏光MINI EV', '比亚迪秦PLUS', '大众朗逸', '丰田凯美瑞', '本田CR-V', '特斯拉Model 3', '宝马3系', '奔驰E级']) + '）' : '暂无车';
+    var famDetail = fam + ' · 父母' + U.pick(['体制内工作', '经商', '务工', '务农', '是教师', '是医生', '已退休']) + ' · ' + (U.chance(0.55) ? '独生子女' : '有兄弟姐妹');
     var c = {
       name: name, gender: gender, age: age, edu: edu, job: job.n, income: income,
-      cha: cha, eq: eq, mor: mor, family: fam, province: prov.name, city: cityObj.name, tier: tier,
+      cha: cha, eq: eq, mor: mor, family: fam, famDetail: famDetail,
+      hasHouse: hasHouse || /有房/.test(houseDesc), houseDesc: houseDesc, hasCar: hasCar, carDesc: carDesc,
+      province: prov.name, city: cityObj.name, tier: tier,
       bridePrice: bp, brideNote: bpDef.note, looked: false, quality: 0
     };
     c.quality = (cha + eq + mor) / 3 + (edu === '博士' ? 18 : edu === '硕士' ? 12 : edu === '本科' ? 6 : 0) + income / 1500 - Math.max(0, age - 30) * 0.8;
@@ -1369,7 +1656,7 @@
     s.pending = {
       kind: 'market', eyebrow: '相 亲 市 场', title: '相亲市场',
       desc: '根据你的条件（年龄、所在地、学历、收入、资产、魅力、情商）为你推荐了 4 位对象。可先「约见」加深了解，再「提亲」；也可以花费 200 元「换一批」。注意：' +
-        (s.gender === '男' ? '结婚需向女方支付彩礼（按女方所在省份习俗）。' : '男方将按习俗给付彩礼，其中约 30% 会作为陪嫁回到你们的小家庭。'),
+        (s.gender === '男' ? '你作为男方，结婚需向女方支付彩礼（按女方所在省份习俗）。' : '你作为女方，相亲对象均为男性；结婚时男方需按习俗向你给付彩礼。'),
       round: 1, source: s.loc.prov, cands: genCandidates(s, 4)
     };
   };
@@ -1436,24 +1723,24 @@
       }
       s.st.money -= bp;
     } else {
-      /* 男方给彩礼：约 30% 作为陪嫁回到小家庭 */
-      var back = Math.round(bp * 0.3);
-      s.st.money += back;
-      addLog(s, 'family', c.name + '家按习俗送来彩礼 ' + U.money(bp) + ' 元，你父母将其中 ' + U.money(back) + ' 元作为陪嫁交到你们手里。');
+      /* 玩家为女性：男方按习俗向玩家给付彩礼 */
+      s.st.money += bp;
+      addLog(s, 'family', c.name + '（男方）按' + c.province + '习俗向你给付彩礼 ' + U.money(bp) + ' 元，彩礼已存入你的个人账户。', true);
     }
     var wedding = Math.round(50000 * (s.loc.tier <= 2 ? 1.5 : 1));
-    s.st.money -= wedding;
+    if (s.gender === '男') s.st.money -= wedding; /* 女方玩家：婚礼由男方承担，彩礼全额归玩家 */
     s.marriage = {
       name: c.name, age: c.age, gender: c.gender, job: c.job, edu: c.edu, income: c.income,
-      cha: c.cha, eq: c.eq, mor: c.mor, family: c.family, rel: 72,
+      cha: c.cha, eq: c.eq, mor: c.mor, family: c.family, famDetail: c.famDetail || '',
+      houseDesc: c.houseDesc || '', carDesc: c.carDesc || '', rel: 72,
       marryYear: s.date.y, province: c.province, city: c.city,
       bridePrice: bp, brideCustom: c.brideNote, wealth: 0, source: '相亲市场'
     };
     s.partner = null;
     s.pending = null;
-    addLog(s, 'family', '你和' + c.name + '（' + c.age + '岁 · ' + c.job + ' · ' + c.edu + '）结婚了。' +
-      (s.gender === '男' ? '按' + c.province + '习俗支付彩礼 ' + U.money(bp) + ' 元，' + (loaned ? '其中部分来自银行贷款，' : '') : '按' + c.province + '习俗收彩礼 ' + U.money(bp) + ' 元，') +
-      '婚礼花费 ' + U.money(wedding) + ' 元。', true);
+    addLog(s, 'family', '你和' + c.name + '（' + c.age + '岁 · ' + c.job + ' · ' + c.edu + (c.houseDesc ? ' · ' + c.houseDesc : '') + '）结婚了。' +
+      (s.gender === '男' ? '按' + c.province + '习俗支付彩礼 ' + U.money(bp) + ' 元，' + (loaned ? '其中部分来自银行贷款，' : '') : '男方按' + c.province + '习俗给付你彩礼 ' + U.money(bp) + ' 元，') +
+      '婚礼花费 ' + U.money(wedding) + ' 元' + (s.gender === '女' ? '（由男方承担）' : '') + '。', true);
     s.jobHistory.push({ year: s.date.y, text: '与' + c.name + '结婚（彩礼' + U.money(bp) + '）' });
     return { ok: true, bridePrice: bp };
   };
@@ -1480,6 +1767,37 @@
     s.st.stress += 15;
     addLog(s, 'family', '你和' + name + '离婚了，财产对半分，你少了一半现金资产。', true);
   };
+
+  /* ==========================================================
+     遗产继承与继承税
+     ========================================================== */
+  G.inheritanceTax = function (estate) {
+    estate = Math.max(0, Math.round(estate || 0));
+    var tax = 0;
+    var t1 = Math.min(estate, 1000000);
+    tax += t1 * 0.10;
+    if (estate > 1000000) tax += (Math.min(estate, 5000000) - 1000000) * 0.20;
+    if (estate > 5000000) tax += (estate - 5000000) * 0.30;
+    return Math.round(tax);
+  };
+
+  function inheritFromParent(s, who) {
+    var p = s.fam && s.fam[who];
+    if (!p || p.inherited) return;
+    p.inherited = true;
+    var other = who === 'father' ? s.fam.mother : s.fam.father;
+    var otherAlive = !!(other && other.alive);
+    if (typeof s.fam.estateLeft !== 'number') s.fam.estateLeft = Math.max(0, s.fam.wealth || 0);
+    var estate = Math.round(s.fam.estateLeft * (otherAlive ? 0.5 : 1));
+    if (estate <= 0) return;
+    s.fam.estateLeft = Math.max(0, s.fam.estateLeft - estate);
+    var tax = G.inheritanceTax(estate);
+    var net = estate - tax;
+    p.estate = estate; p.inheritTax = tax;
+    s.st.money += net;
+    addLog(s, 'family', (who === 'father' ? '父亲' : '母亲') + '去世，留下遗产约 ' + U.money(estate) + ' 元。你依法缴纳继承税 ' + U.money(tax) + ' 元（10%—30% 超额累进），实际继承 ' + U.money(net) + ' 元，已存入个人账户。', true);
+  }
+  G.inheritFromParent = inheritFromParent;
 
   /* ==========================================================
      金融系统：银行/贷款/股票/房产/车辆/消费
@@ -1751,6 +2069,7 @@
     f.houses.forEach(function (h) { v += h.value; });
     f.cars.forEach(function (c) { v += c.value; });
     f.loans.forEach(function (l) { v -= l.balance; });
+    if (s.social) v += (s.social.pension || 0) + (s.social.fund || 0) + (s.social.medical || 0);
     return Math.round(v);
   };
 
@@ -1816,15 +2135,39 @@
      ========================================================== */
   function monthlySettle(s) {
     var cost = G.livingCost(s.loc.tier);
+    if (!s.social) s.social = newSocial();
     var income = s.pension || 0;
     if (s.job) {
-      if (s.job.special !== 'biz') income += s.job.salary;
+      if (s.job.special !== 'biz') {
+        var gross = s.job.salary || 0;
+        if (gross > 0) {
+          var insured = s.job.insured !== false && s.job.special !== 'biz';
+          var pay = G.payroll(gross);
+          if (insured) {
+            income += pay.net;
+            s.social.pension += pay.employee.pension + pay.employer.pension;
+            s.social.medical += pay.employee.medical + pay.employer.medical;
+            s.social.unemployment += pay.employee.unemp + pay.employer.unemp;
+            s.social.fund += pay.employee.fund + pay.employer.fund;
+            s.social.months++;
+            s.social.totalTax += pay.tax;
+            s.social.lastPay = {
+              year: s.date.y, month: s.date.m, insured: true,
+              gross: pay.gross, employee: pay.employee, employer: pay.employer,
+              taxable: pay.taxable, tax: pay.tax, net: pay.net
+            };
+          } else {
+            var net2 = Math.round(gross * 0.94);
+            income += net2;
+            s.social.lastPay = { year: s.date.y, month: s.date.m, insured: false, gross: gross, employee: null, employer: null, taxable: 0, tax: 0, net: net2 };
+          }
+        }
+      }
       s.job.months++;
       s.job.totalMonths++;
       if (s.job.special === 'civil' || (s.job.org && s.job.leader)) s.job.posMonths++;
       s.stat.yearsWorked += 1 / 12;
     }
-    income = Math.round(income * 0.92); /* 五险一金与个税 */
     var interest = Math.round(Math.max(0, s.st.money) * G.FIN.depositRate / 12);
     s.st.money += income + interest;
 
@@ -1922,39 +2265,67 @@
 
   function settleBiz(s) {
     var b = s.biz, t = G.bizByKey(b.typeKey);
+    if (!b.employees) b.employees = [];
+    if (!b.lastOps) b.lastOps = {};
     b.months++;
     var attr = (s.attrs[t.attr] - 40) / 120;
     var eqb = (s.attrs.eq - 40) / 240;
-    var growthM = (t.growth + attr * 0.12 + eqb * 0.08) / 12;
+
+    /* 员工与部门贡献 */
+    var staffGrowth = 0, staffMargin = 0, payroll = 0, corpSocial = 0;
+    b.employees.forEach(function (e) {
+      e.months = (e.months || 0) + 1;
+      var sk = (e.skill || 60) / 100;
+      if (e.dept === 'tech') { staffGrowth += 0.035 * sk; staffMargin += 0.008 * sk; }
+      else if (e.dept === 'market') { staffGrowth += 0.075 * sk; }
+      else if (e.dept === 'ops') { staffMargin += 0.020 * sk; }
+      else if (e.dept === 'finance') { staffMargin += 0.014 * sk; }
+      else if (e.dept === 'hr') { staffGrowth += 0.012; }
+      payroll += e.salary;
+      corpSocial += Math.round(e.salary * G.SOCIAL_EMPLOYER_RATE);
+    });
+    b.payrollMonth = payroll;
+    b.socialMonth = corpSocial;
+
+    var growthM = (t.growth + (b.growthBoost || 0) + staffGrowth + attr * 0.12 + eqb * 0.08) / 12;
     var shock = U.rand(-t.risk, t.risk) * 0.35;
     b.rev = Math.max(3000, b.rev * (1 + growthM + shock));
-    var profit = Math.round(b.rev * (t.margin + U.rand(-0.10, 0.10)));
+    var marginNow = Math.max(0.05, t.margin + (b.marginBonus || 0) + staffMargin + U.rand(-0.10, 0.10));
+    var profit = Math.round(b.rev * marginNow - payroll - corpSocial);
     b.totalProfit += profit;
     if (profit >= 0) {
-      b.cash += Math.round(profit * 0.55);
-      s.st.money += Math.round(profit * 0.45);
+      var personal = Math.round(profit * 0.45);
+      var bizTax = Math.round(personal * 0.20); /* 创始人分红/经营所得按 20% 计税 */
+      b.cash += profit - personal;
+      s.st.money += personal - bizTax;
+      b.ownerIncomeMonth = personal - bizTax;
+      b.ownerTaxMonth = bizTax;
     } else {
       b.cash += profit;
+      b.ownerIncomeMonth = 0;
+      b.ownerTaxMonth = 0;
     }
     var ar = b.rev * 12;
-    var newStage = ar < 1200000 ? 0 : ar < 6000000 ? 1 : ar < 30000000 ? 2 : ar < 120000000 ? 3 : 4;
+    var newStage = b.listed ? 4 : (ar < 1200000 ? 0 : ar < 6000000 ? 1 : ar < 30000000 ? 2 : 3);
     if (newStage > b.stage) {
       b.stage = newStage;
-      var stageNames = ['初创期', '成长期', '扩张期', '成熟期', '上市集团'];
-      addLog(s, 'work', '你的公司进入' + stageNames[newStage] + '，年营收约 ' + U.money(ar) + ' 元，估值约 ' + U.money(b.val) + ' 元。', true);
-      if (newStage === 4) {
-        s.honors.push({ name: '公司成功上市', year: s.date.y, age: s.age });
-        s.st.money += Math.round(b.val * b.equity / 100 * 0.15);
-        addLog(s, 'work', '公司在证券交易所成功上市！你持股 ' + b.equity + '%，身家暴涨。', true);
+      addLog(s, 'work', '你的公司进入' + G.BIZ_STAGE_NAMES[newStage] + '，年营收约 ' + U.money(ar) + ' 元，估值约 ' + U.money(b.val) + ' 元。', true);
+      if (newStage === 3 && !b.ipoHinted) {
+        b.ipoHinted = true;
+        addLog(s, 'work', '公司年营收已达到上市门槛（' + U.money(G.BIZ_IPO.minArr) + ' 元），可在「公司模块」中申请上市。', true);
       }
     }
-    b.val = Math.max(Math.round(b.cash), Math.round(b.rev * 12 * Math.max(0.08, t.margin) * (1 + b.stage * 0.4)));
+    b.val = Math.max(Math.round(Math.max(0, b.cash)), Math.round(b.rev * 12 * Math.max(0.08, t.margin + (b.marginBonus || 0)) * (1 + b.stage * 0.4) * (1 + (b.brand || 0) * 0.004 + (b.tech || 0) * 0.004)));
     if (s.job && s.job.special === 'biz') {
-      s.job.rankName = ['创业起步', '小店老板', '公司创始人', '集团董事长', '上市公司董事长'][Math.min(4, b.stage)];
-      s.job.salary = Math.max(0, profit);
+      s.job.rankName = b.listed ? '上市公司董事长' : ['创业起步', '小店老板', '公司创始人', '集团董事长', '上市公司董事长'][Math.min(4, b.stage)];
+      s.job.salary = 0;
+    }
+    if (b.cash < 0 && b.employees.length && U.chance(0.3)) {
+      var quitter = b.employees.pop();
+      addLog(s, 'work', '公司账上现金为负，' + quitter.name + '（' + quitter.deptName + '）选择了离职。', true);
     }
     if (b.cash < -200000) {
-      addLog(s, 'work', '资金链彻底断裂，' + b.typeName + '破产清算，你背上了债务。', true);
+      addLog(s, 'work', '资金链彻底断裂，' + b.typeName + '破产清算，' + (b.employees.length ? '员工全部遣散，' : '') + '你背上了债务。', true);
       s.st.money -= Math.min(300000, -b.cash);
       s.st.stress = U.clamp(s.st.stress + 25, 0, 100);
       s.flags.bizFail = true;
@@ -1970,10 +2341,12 @@
     if (s.fam.father && s.fam.father.alive && U.chance(s.age > 30 ? 0.03 : 0.006)) {
       s.fam.father.alive = false;
       addLog(s, 'family', '父亲去世了。', true);
+      inheritFromParent(s, 'father');
     }
     if (s.fam.mother && s.fam.mother.alive && U.chance(s.age > 30 ? 0.03 : 0.006)) {
       s.fam.mother.alive = false;
       addLog(s, 'family', '母亲去世了。', true);
+      inheritFromParent(s, 'mother');
     }
 
     (s.children || []).forEach(function (c) { c.age = s.date.y - c.birthYear; });
@@ -2038,9 +2411,15 @@
   }
 
   function pickEvent(s, forDaily) {
+    var AGE_DEFAULT = {
+      school: [16, 26], work: [18, 75], gov: [22, 65], family: [22, 90],
+      health: [16, 95], social: [14, 88], corruption: [24, 65]
+    };
     var pool = G.EVENTS.filter(function (e) {
-      if (e.minAge && s.age < e.minAge) return false;
-      if (e.maxAge && s.age > e.maxAge) return false;
+      var lim = AGE_DEFAULT[e.cat] || [16, 85];
+      var min = e.minAge != null ? e.minAge : lim[0];
+      var max = e.maxAge != null ? e.maxAge : lim[1];
+      if (s.age < min || s.age > max) return false;
       if (e.id && seenRecently(s, e.id)) return false;
       if (e.cond && !e.cond(s)) return false;
       return true;
@@ -2295,8 +2674,15 @@
       openEventPending(s, ev, '今 日 事 件');
       return;
     }
-    /* 通用日常事件 */
-    var d = U.pick(G.DAILY_EVENTS);
+    /* 通用日常事件：按年龄与条件过滤，避免不合年龄的事件 */
+    var dpool = G.DAILY_EVENTS.filter(function (x) {
+      if (x.minAge != null && s.age < x.minAge) return false;
+      if (x.maxAge != null && s.age > x.maxAge) return false;
+      if (x.cond && !x.cond(s)) return false;
+      return true;
+    });
+    if (!dpool.length) return; /* 没有符合当前年龄与条件的事件就跳过 */
+    var d = U.pick(dpool);
     s.pending = {
       kind: 'daily', eyebrow: '今 日 事 件', title: d.title || '今天遇到的事',
       events: [d], idx: 0
@@ -2310,7 +2696,7 @@
     if (!s || s.dead) return list;
     if (s.pending) return list;
 
-    if (s.age >= G.marryAge(s) && !s.marriage) list.push({ k: 'date', n: '相亲市场', d: '查看对象 · 提亲结婚（彩礼按女方省份）' });
+    if (s.age >= G.marryAge(s) && !s.marriage) list.push({ k: 'date', n: '相亲市场', d: s.gender === '女' ? '查看男性对象 · 车房家庭 · 男方按习俗给彩礼' : '查看女性对象 · 车房家庭 · 按女方省份习俗付彩礼' });
     if (s.marriage && s.children.length < 3) list.push({ k: 'child', n: '生育子女', d: '家庭支出会增加' });
     if (!s.job && G.canCivilExam(s)) list.push({ k: 'civil', n: '报考公务员', d: '国考/省考 · 限毕业后 · 大专以上' });
     if (!s.job && s.age >= 18 && s.age <= 24) list.push({ k: 'enlist', n: '应征入伍', d: '18—24岁 · 体质≥40 · 可直招军官' });
@@ -2325,6 +2711,11 @@
       if (s.job.id === 'soldier' && s.age <= 23 && G.eduRank(s) >= 3) list.push({ k: 'mil_exam', n: '报考军校（提干）', d: '需23岁以下 · 高中以上' });
       var canTransfer = s.job.id === 'officer' ? s.job.rankI >= 2 : s.job.rankI >= 4;
       if (canTransfer) list.push({ k: 'transfer_civil', n: '转业安置', d: s.job.id === 'officer' ? '按军地对应安置到地方机关' : '安置到国有企业' });
+    }
+    if (s.biz) {
+      list.push({ k: 'biz_ops', n: '经营公司业务', d: '跑业务 / 研发 / 市场投放 / 申请补贴' });
+      list.push({ k: 'biz_recruit', n: '招聘员工', d: '查看简历 · HR 自动招聘 · 为员工缴五险一金' });
+      if (!s.biz.listed && s.biz.stage >= 2) list.push({ k: 'biz_ipo', n: '申请公司上市（IPO）', d: '年营收≥3000万 · 成立≥24个月 · 团队≥3人 · 累计盈利' });
     }
     if (s.biz && s.biz.stage >= 1 && s.biz.equity > 30) list.push({ k: 'biz_finance', n: '公司融资', d: '出让 12% 股权，获取投资' });
     if (s.biz) list.push({ k: 'biz_close', n: '关闭公司', d: '结清账款，回归个人' });
@@ -2353,6 +2744,14 @@
     if (k === 'startbiz') {
       var canGrad = G.eduRank(s) >= 4 && s.edu.thesis && !s.flags.gradBizUsed;
       return startBusiness(s, canGrad);
+    }
+    if (k === 'biz_ops') return G.bizOpsOpen();
+    if (k === 'biz_recruit') return G.bizRecruitOpen();
+    if (k === 'biz_ipo') {
+      var res = G.bizIPO(s);
+      if (!res.ok) G.toast(res.msg, 'bad');
+      else G.toast('公司在' + res.board + '成功上市，募资 ' + U.money(res.raise) + ' 元！', 'good');
+      return;
     }
     if (k === 'biz_finance') return bizFinancing(s);
     if (k === 'biz_close') return bizClose(s);

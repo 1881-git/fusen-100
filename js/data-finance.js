@@ -161,4 +161,92 @@
     var pow = Math.pow(1 + r, months);
     return principal * r * pow / (pow - 1);
   };
+
+  /* ==========================================================
+     五险一金与个人所得税
+     ========================================================== */
+  G.SOCIAL_INS = {
+    pensionEmp: 0.08, pensionCorp: 0.16,
+    medicalEmp: 0.02, medicalCorp: 0.09,
+    unempEmp: 0.005, unempCorp: 0.005,
+    injuryCorp: 0.004, maternityCorp: 0.008,
+    fundEmp: 0.07, fundCorp: 0.07,
+    baseMax: 30000, threshold: 5000
+  };
+  G.SOCIAL_EMPLOYER_RATE = 0.337; /* 单位承担：养老16%+医疗9%+失业0.5%+工伤0.4%+生育0.8%+公积金7% */
+  G.TAX_BRACKETS = [
+    { max: 3000, rate: 0.03, quick: 0 },
+    { max: 12000, rate: 0.10, quick: 210 },
+    { max: 25000, rate: 0.20, quick: 1410 },
+    { max: 35000, rate: 0.25, quick: 2660 },
+    { max: 55000, rate: 0.30, quick: 4410 },
+    { max: 80000, rate: 0.35, quick: 7160 },
+    { max: Infinity, rate: 0.45, quick: 15160 }
+  ];
+  G.incomeTax = function (taxable) {
+    if (taxable <= 0) return 0;
+    for (var i = 0; i < G.TAX_BRACKETS.length; i++) {
+      var b = G.TAX_BRACKETS[i];
+      if (taxable <= b.max) return Math.round(taxable * b.rate - b.quick);
+    }
+    return 0;
+  };
+  /* 工资条：应发工资 → 扣个人五险一金 → 扣个税 → 实发；并给出单位缴纳部分 */
+  G.payroll = function (gross) {
+    var S = G.SOCIAL_INS;
+    gross = Math.max(0, Math.round(gross || 0));
+    var base = Math.min(S.baseMax, gross);
+    var emp = {
+      pension: Math.round(base * S.pensionEmp),
+      medical: Math.round(base * S.medicalEmp),
+      unemp: Math.round(base * S.unempEmp),
+      fund: Math.round(base * S.fundEmp)
+    };
+    emp.total = emp.pension + emp.medical + emp.unemp + emp.fund;
+    var corp = {
+      pension: Math.round(base * S.pensionCorp),
+      medical: Math.round(base * S.medicalCorp),
+      unemp: Math.round(base * S.unempCorp),
+      injury: Math.round(base * S.injuryCorp),
+      maternity: Math.round(base * S.maternityCorp),
+      fund: Math.round(base * S.fundCorp)
+    };
+    corp.total = corp.pension + corp.medical + corp.unemp + corp.injury + corp.maternity + corp.fund;
+    var taxable = Math.max(0, gross - emp.total - S.threshold);
+    var tax = G.incomeTax(taxable);
+    var net = Math.max(0, gross - emp.total - tax);
+    return { gross: gross, base: base, employee: emp, employer: corp, taxable: taxable, tax: tax, net: net };
+  };
+
+  /* ==========================================================
+     公司经营模块：组织架构 / 招聘 / 业务经营 / 上市
+     ========================================================== */
+  G.BIZ_STAGE_NAMES = ['初创期', '成长期', '扩张期', '成熟期', '上市集团'];
+  G.BIZ_STAGE_AR = [1200000, 6000000, 30000000, 120000000, 1e12];
+  G.BIZ_STAGE_MAX_EMP = [3, 8, 20, 60, 500];
+  G.BIZ_IPO = { minArr: 30000000, minMonths: 24, minEmp: 3, dilute: 0.25 };
+
+  G.BIZ_DEPTS = [
+    { k: 'tech', n: '技术部', desc: '研发与产品迭代', positions: ['初级工程师', '工程师', '高级工程师', '技术总监'], bases: [9000, 13000, 19000, 28000], majors: ['计算机科学与技术', '软件工程', '人工智能', '电子信息工程'] },
+    { k: 'market', n: '市场部', desc: '销售、渠道与品牌增长', positions: ['销售专员', '销售经理', '市场总监'], bases: [7000, 11000, 18000], majors: ['市场营销', '工商管理', '经济学', '新闻传播学'] },
+    { k: 'ops', n: '运营部', desc: '交付、客服与日常运营', positions: ['运营专员', '运营主管', '运营总监'], bases: [6500, 10000, 16000], majors: ['工商管理', '电子商务', '物流管理', '汉语言文学'] },
+    { k: 'finance', n: '财务部', desc: '财务核算、税务与风控', positions: ['会计', '财务主管', '财务总监'], bases: [7000, 11000, 17000], majors: ['会计学', '财务管理', '审计学', '金融学'] },
+    { k: 'hr', n: '人力资源部', desc: '招聘、培训与团队管理', positions: ['HR专员', '招聘主管', 'HR经理'], bases: [6500, 9500, 15000], majors: ['人力资源管理', '心理学', '工商管理'] }
+  ];
+  G.bizDept = function (k) {
+    for (var i = 0; i < G.BIZ_DEPTS.length; i++) if (G.BIZ_DEPTS[i].k === k) return G.BIZ_DEPTS[i];
+    return G.BIZ_DEPTS[0];
+  };
+
+  /* 公司日常经营动作（有冷却月数，完成后计入 b.lastOps[k]） */
+  G.BIZ_OPS = [
+    { k: 'sales', n: '亲自跑业务', d: '带队拜访大客户、争取新订单，提升营收与品牌', cost: 3000, cd: 2 },
+    { k: 'rd', n: '研发投入', d: '升级产品/服务，提高毛利率与长期增长', cost: 20000, cd: 3 },
+    { k: 'marketing', n: '市场投放', d: '投放广告与品牌营销，带来营收增量', cost: 8000, cd: 2 },
+    { k: 'subsidy', n: '申请政策补贴', d: '申报创业补贴与产业扶持，靠声誉与情商', cost: 0, cd: 12 }
+  ];
+  G.bizOp = function (k) {
+    for (var i = 0; i < G.BIZ_OPS.length; i++) if (G.BIZ_OPS[i].k === k) return G.BIZ_OPS[i];
+    return null;
+  };
 })();
