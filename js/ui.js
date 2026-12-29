@@ -143,10 +143,10 @@
       '</div>';
 
     /* 时间推进按钮 */
-    var btns = '<button class="time-btn primary" data-act="adv" data-k="day"><b>下一天</b><small>随机触发今日事件</small></button>' +
-      '<button class="time-btn" data-act="adv" data-k="month"><b>一个月</b><small>结算收入与开支</small></button>' +
-      '<button class="time-btn" data-act="adv" data-k="half"><b>半年</b><small>学期 / 半年考核</small></button>' +
-      '<button class="time-btn" data-act="adv" data-k="year"><b>一年</b><small>年度考核与晋升</small></button>';
+    var btns = '<button class="time-btn primary" data-act="adv" data-k="day"><b>1天</b><small>一天 · 随机触发今日事件</small></button>' +
+      '<button class="time-btn" data-act="adv" data-k="ten"><b>10天</b><small>十天 · 可能触发随机事件</small></button>' +
+      '<button class="time-btn" data-act="adv" data-k="month"><b>一个月</b><small>30天 · 月度结算</small></button>' +
+      '<button class="time-btn" data-act="adv" data-k="quarter"><b>一个季度</b><small>90天 · 三次月度结算</small></button>';
     var acts = G.actions();
     if (acts.length) {
       btns += '<button class="time-btn" data-act="open-actions"><b>主动行动</b><small>' + acts.length + ' 项可选</small></button>';
@@ -499,6 +499,27 @@
   function renderWork() {
     var s = G.state;
     var html = '';
+    /* 失业补助卡片 */
+    if (s.unemployment) {
+      var u = s.unemployment;
+      var uc = G.canClaimUnemployment ? G.canClaimUnemployment(s) : { ok: false, msg: '' };
+      html += '<div class="card"><div class="card-head"><h3>失业补助</h3><div class="card-tools"><span class="tag ' + (u.applied && !u.stopped ? 'green' : '') + '">' + (u.stopped ? '已停止' : (u.applied ? '已申领' : '待申领')) + '</span></div></div>';
+      html += '<div class="kv-grid">' +
+        kv('毕业年份', u.gradYear + ' 年') +
+        kv('补助标准', '50 万元 / 年') +
+        kv('可领年限', '最多 3 年（已领 ' + (u.paidYears || 0) + ' 年 · 剩余 ' + (u.yearsLeft || 0) + ' 年）') +
+        kv('累计领取', '¥' + U.money(u.total || 0)) +
+        kv('当前状态', u.stopped ? '找到工作，补助已停止' : (u.applied ? '按年发放，找到工作即停' : '毕业后 1 年内可申领')) +
+        '</div>';
+      if (uc.ok) html += '<div class="fin-actions" style="margin-top:10px"><button class="btn btn-sm btn-primary" data-act="do-action" data-k="claim_unemployment">' + (u.applied ? '领取本年度失业补助（50万）' : '申领失业补助（50万/年）') + '</button></div>';
+      html += '<div class="note" style="margin-top:6px">' + esc(uc.ok ? '毕业后 1 年内可申领：50 万元/年，最多持续 3 年；找到工作后不可再领取，在校就读期间停发。' : uc.msg) + '</div></div>';
+    }
+    /* 大专专升本入口 */
+    if ((s.edu.degree === '大专' || s.edu.degree === '专科') && !G.isStudent(s) && !s.flags.retired) {
+      html += '<div class="card"><div class="card-head"><h3>学历提升</h3><div class="card-tools"><span class="tag gold">大专</span></div></div>' +
+        '<div class="note">你目前是大专学历，可报考统招专升本（全日制 2 年，4 个学期），毕业获得本科学历：校招薪资系数由大专 0.90 提升为本科 1.00，并可报考要求本科学历的岗位与考研。</div>' +
+        '<div class="fin-actions" style="margin-top:10px"><button class="btn btn-sm btn-primary" data-act="do-action" data-k="upgrade_degree">专升本（全日制2年）</button></div></div>';
+    }
     if (!s.job) {
       html += '<div class="card"><div class="card-head"><h3>事业</h3></div>' +
         '<div class="empty">' + (s.flags.retired ? '你已退休，颐养天年。' : G.isStudent(s) ? '你目前在校就读，毕业后可以在校招中选择工作、考公、参军或自主创业。' : '目前待业。可以在「人生」页使用「主动行动」找工作、考公、参军或自主创业。') + '</div></div>';
