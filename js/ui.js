@@ -333,7 +333,10 @@
     h += '<div class="kv-grid">' +
       kv('所属系统', esc(j.orgTypeName || G.civilSystemName(j.orgType) || '政府系统')) +
       kv('政治面貌', esc(G.partyNameOf ? G.partyNameOf(s) : '群众')) +
-      kv('所属党派支持', (G.partySupportOf ? Math.round(G.partySupportOf(s)) : 0) + ' / 100') +
+      kv('所属党派支持', (G.isPartyMember && G.isPartyMember(s)) ? Math.round(G.partySupportOf(s)) + ' / 100' : '—（无党派）') +
+      kv('组织评价', (j.orgLuck || 1) >= 1.2 ? '高（职数较宽裕）' : (j.orgLuck || 1) <= 0.75 ? '低（职数紧张）' : '中') +
+      kv('专业匹配', j.majorMatch === null || j.majorMatch === undefined ? '专业不限' : j.majorMatch ? '专业对口' : '专业不对口（晋升打折）') +
+      kv('考核绩效分', Math.round(j.perf || 60) + ' 分') +
       kv('跨系统经历', (j.crossSystems || 0) + ' 次') +
       kv('单位', esc(j.org || '—')) +
       kv('单位层级', esc(G.CIVIL_ORG_LEVEL_NAME[j.orgLevel] || '—')) +
@@ -341,11 +344,21 @@
       kv('职级', esc(j.rankTitle || '')) +
       kv('级别', '<b>' + lvName + '</b>') +
       kv('月薪', '¥' + U.money(j.salary)) +
-      kv('职级年限', Math.floor(j.months / 12) + ' 年 ' + (j.months % 12) + ' 个月') +
-      kv('任现职级/职务年限', Math.floor(j.posMonths / 12) + ' 年 ' + (j.posMonths % 12) + ' 个月') +
+      kv('现职级年限', Math.floor(j.months / 12) + ' 年 ' + (j.months % 12) + ' 个月') +
+      kv('任现职务年限', j.posI >= 0 ? Math.floor(j.posMonths / 12) + ' 年 ' + (j.posMonths % 12) + ' 个月' : '—（未任领导职务）') +
       kv('兼任', j.concurrent && j.concurrent.length ? esc(j.concurrent.join('、')) : '—') +
       kv('廉政风险', Math.round(s.st.corr) + ' / 100') +
+      kv('身份状态', j.civilProbation > 0 ? '试用期（还剩 ' + j.civilProbation + ' 个月）' : '正式公务员') +
+      kv('录用通道', j.xuandiao ? '选调生' + (j.grassrootsMonths > 0 ? '（基层锻炼还剩 ' + j.grassrootsMonths + ' 个月）' : '') : '公开招考') +
+      kv('上年度考核', j.lastGrade ? esc(j.lastGrade) + '（' + j.lastGradeYear + '年）' : '—（入职首年）') +
+      kv('交流锻炼', (j.secondments || 0) + ' 次') +
+      (j.lastDiscipline ? kv('处分记录', esc(j.lastDiscipline) + '（' + j.lastDisciplineYear + '年）') : '') +
       '</div>';
+    /* v15 月薪构成 */
+    if (G.civilPayBreakdown) {
+      var pb = G.civilPayBreakdown(j);
+      h += '<div class="note" style="margin-top:6px">月薪构成（约占）：级别工资 ¥' + U.money(pb.levelPay) + ' + 职务（职级）工资 ¥' + U.money(pb.postPay) + ' + 津贴补贴 ¥' + U.money(pb.allowance) + ' = ¥' + U.money(pb.total) + '。晋升职务/职级、级别提升都会涨薪，且不降薪。</div>';
+    }
 
     if (j.posI >= 0) {
       var band = G.CIVIL_GRADE_BANDS[9 - j.posI];
@@ -384,7 +397,7 @@
       var targetPos = j.posI < 0 ? range.min : j.posI + 1;
       var td = G.CIVIL_POSITIONS[targetPos];
       var waitY = j.posI < 0 ? (j.orgLevel >= 4 ? 4 : 3) : G.CIVIL_POSITIONS[j.posI].y;
-      var title = ((G.CIVIL_POS_TITLES[j.orgLevel] || {})[targetPos] || td.n);
+      var title = (G.civilPostTitleFor ? G.civilPostTitleFor(j, targetPos) : td.n) + '（' + td.n + '）';
       var needSupport = targetPos >= 5 ? G.civilPartySupportNeed(targetPos) : 0;
       var mySupport = G.partySupportOf ? Math.round(G.partySupportOf(s)) : 0;
       var isMass = !(G.isPartyMember && G.isPartyMember(s));
@@ -399,12 +412,24 @@
           ' · 职级 ' + esc(G.CIVIL_RANKS[j.rankI].n) + (j.rankI >= td.rankNeed ? '（已达标）' : '（需' + G.CIVIL_RANKS[td.rankNeed].n + '，还差 ' + (td.rankNeed - j.rankI) + ' 级）') +
           ' · 退休年龄 ' + G.retireAgeOf(s) + ' 岁' +
           (targetPos >= 6 ? ' · 破格提拔：' + (j.breakUsed ? '已使用' : '未使用（考核≥85、声誉≥90、党派支持≥90、党内高位时可跳年限档）') : '') + '</div>' +
+        (targetPos >= 3 ? '<div class="note">任职资格：处级以上领导职务原则上须中共党员（民主党派走政协/政府副职通道，上限厅局级副职），当前政治面貌 ' + esc(G.partyNameOf(s)) + '。</div>' : '') +
+        (j.civilProbation > 0 ? '<div class="note">试用期内不晋升，转正后进入晋升序列。</div>' : '') +
+        (j.lastDisciplineYear && s.date.y - j.lastDisciplineYear < 2 ? '<div class="note">处分影响期内（' + esc(j.lastDiscipline) + '，至 ' + (j.lastDisciplineYear + 2) + ' 年），暂不晋升。</div>' : '') +
+        (j.lastGrade === '不称职' && j.lastGradeYear === s.date.y ? '<div class="note">本年度考核不称职，当年不晋升。</div>' : '') +
         '</div></div>';
     } else if (j.orgLevel < 5) {
-      h += '<div class="hr"></div><div class="note">你已担任' + esc(G.CIVIL_ORG_LEVEL_NAME[j.orgLevel] || '') + '最高领导职务，表现突出时可调任上级机关。</div>';
+      h += '<div class="hr"></div><div class="note">你已担任' + esc(G.CIVIL_ORG_LEVEL_NAME[j.orgLevel] || '') + '最高领导职务。遴选通道：任现职满3年（或职级到本层级上限且任满5年）后，每年有机会遴选调任上级机关，声誉与考核越好机会越大。</div>';
     } else {
       h += '<div class="hr"></div><div class="note">你已到达公务员职务层次的最高峰。</div>';
     }
+
+    /* v15 公务员体系说明:入口→单位→职务/职级并行→考核奖惩→退休 */
+    h += '<div class="hr"></div><div class="section-title">公务员体系说明</div>' +
+      '<div class="note">入口：国考（中央部委）/省考省直/市直/县乡/选调生，18—35周岁（硕博40岁）、大专以上（国考省直本科以上），法院检察院须法学+法考，党委机关须党员/青年团员。落榜可全职/在职备考或调剂基层，备考积累保留。</div>' +
+      '<div class="note" style="margin-top:4px">单位五级：乡镇/街道→县级→市级→省级→中央部委；机关八类：党委、人大、政府、政协、法院、检察院、民主党派、工商联。单位层级决定职务与职级天花板，到顶后可遴选调任上级机关。</div>' +
+      '<div class="note" style="margin-top:4px">双通道晋升：领导职务（乡科副职→…→国家级正职）与职级（二级科员→…→一级巡视员）并行，级别1—27级随职务职级与年限变动。处级以上领导职务原则上须中共党员，民主党派走政协/政府副职通道（上限厅局级副职）；厅局级正职以上还须党派支持达标。</div>' +
+      '<div class="note" style="margin-top:4px">考核奖惩：年度考核分优秀/称职/基本称职/不称职，优秀记嘉奖、连续优秀记三等功；不称职当年不晋升，连续两年降职级。廉政风险过高触发纪检：警告→记过→降级→撤职→开除，处分影响期2年内不晋升。</div>' +
+      '<div class="note" style="margin-top:4px">交流与退休：可平级调任、跨系统交流、挂职/借调锻炼（不改变编制职务）。退休年龄：一般男60女55，处级以上女干部60，省部副63、省部正/国家副65、正国70；养老金与缴费年限和退休前工资挂钩，退休后可返聘。</div>';
 
     /* 职级并行序列 */
     h += '<div class="hr"></div><div class="section-title">职级并行序列（逐级晋升）</div><div class="list-rows">';
@@ -1219,7 +1244,7 @@
   /* ---------------- 主动行动列表（分组 + 新解锁标记） ---------------- */
   var ACTION_CATS = [
     { n: '学习提升', ks: ['upgrade_degree', 'self_study', 'cert', 'license', 'mil_exam'] },
-    { n: '工作事业', ks: ['claim_unemployment', 'civil', 'enlist', 'jobhunt', 'resign', 'transfer', 'transfer_civil', 'startbiz', 'biz_ops', 'biz_recruit', 'biz_ipo', 'biz_finance', 'biz_close', 'mil_track', 'mil_drill'] },
+    { n: '工作事业', ks: ['claim_unemployment', 'civil', 'enlist', 'jobhunt', 'resign', 'transfer', 'civil_second', 'integrity', 'transfer_civil', 'startbiz', 'biz_ops', 'biz_recruit', 'biz_ipo', 'biz_finance', 'biz_close', 'mil_track', 'mil_drill'] },
     { n: '家庭社交', ks: ['date', 'child', 'child_train', 'couple', 'affair', 'end_affair'] },
     { n: '晚年安排', ks: ['retire_life', 'will', 'biz_retire'] },
     { n: '党派组织', ks: ['join_league', 'apply_party', 'switch_party', 'leave_party', 'branch_act', 'branch_election', 'party_lobby', 'party_election', 'party_policy', 'party_vote'] }

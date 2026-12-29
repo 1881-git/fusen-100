@@ -644,6 +644,11 @@
       s.job.posTitle = '';
       refreshCivilJob(s.job, s.loc ? s.loc.tier : 3);
     }
+    /* v14 旧存档公务员职务/单位/级别/兼任自动校正（不清档、不改其他状态） */
+    if (s.job && s.job.special === 'civil' && typeof s.job.lv === 'number') {
+      if (typeof s.job.tier !== 'number') s.job.tier = s.loc ? s.loc.tier : 3;
+      refreshCivilJob(s.job);
+    }
     if (s.job && typeof s.job.track === 'undefined') {
       var def = G.CAREERS[s.job.id];
       s.job.track = def && def.tracks ? U.pick(def.tracks) : (G.CAREER_TRACKS && G.CAREER_TRACKS[s.job.id] ? U.pick(G.CAREER_TRACKS[s.job.id]) : '');
@@ -798,16 +803,7 @@
       if (!opt) return; /* v13 无效下标不结算、不关弹窗 */
       s.pending = null;
       if (opt && opt.fx) applyFx(s, opt.fx);
-      if (opt && opt.transfer && s.job) {
-        var orgs = G.CIVIL_ORGS[s.job.orgLevel || 2] || [];
-        var cand = orgs.filter(function (o) { return o !== s.job.org; });
-        if (cand.length) {
-          var newOrg = U.pick(cand);
-          addLog(s, 'work', '你从' + s.job.org + '平级调任至' + newOrg + '，职级不变。', true);
-          s.job.org = newOrg;
-          s.job.months = 0;
-        }
-      }
+      if (opt && opt.transfer && s.job && s.job.special === 'civil') G.civilLateralTransfer(s);
       var evBoost = '';
       if (p.logTag === 'event' && U.chance(0.72)) evBoost = randomEventAttrBoost(s);
       var fxNote = opt ? fxText(opt.fx) : '';
@@ -858,7 +854,8 @@
       if (posI >= 6) return 63;
     }
     if (s.gender === '女') {
-      if (s.job && s.job.special === 'civil' && (s.job.posI || -1) >= 3) return 60;
+      /* v15 处级以上女干部(含四级调研员以上职级)60岁退休,其余55岁 */
+      if (s.job && s.job.special === 'civil' && ((s.job.posI || -1) >= 3 || (s.job.rankI || 0) >= 6)) return 60;
       return 55;
     }
     return 60;
@@ -867,8 +864,10 @@
   G.snapshotJob = function (s) {
     if (!s || !s.job) return s && s.lastJob;
     s.lastJob = { name: s.job.name, org: s.job.org || s.job.company || '', rankName: s.job.rankName,
-      cat: s.job.cat, posI: s.job.posI || 0, rankI: s.job.rankI || 0, special: s.job.special || '',
-      orgType: s.job.orgType || '', concurrent: (s.job.concurrent || []).slice() };
+      cat: s.job.cat, posI: typeof s.job.posI === 'number' ? s.job.posI : -1, rankI: s.job.rankI || 0, special: s.job.special || '',
+      orgType: s.job.orgType || '', orgLevel: s.job.orgLevel || 0, posTitle: s.job.posTitle || '',
+      rankTitle: s.job.rankTitle || '', lv: s.job.lv || 0, salary: s.job.salary || 0,
+      concurrent: (s.job.concurrent || []).slice() };
     return s.lastJob;
   };
   G.finalJobOf = function (s) { return s.retireJob || s.lastJob || null; };
@@ -889,21 +888,42 @@
         if (s.st.corr >= 75) {
           var loss = Math.round(Math.max(0, s.st.money) * 0.6);
           s.st.money -= loss; s.st.rep = U.clamp(s.st.rep - 35, -50, 100);
-          addLog(s, 'corruption', '【纪检】巡视组发现严重违纪违法问题，你被开除党籍和公职，违法所得被追缴 ' + U.money(loss) + ' 元。', true);
+          addLog(s, 'corruption', '【纪检】巡视组发现严重违纪违法问题，你被开除党籍和公职，违法所得被追缴 ' + U.money(loss) + ' 元。五年内不得报考公务员。', true);
+          G.snapshotJob(s);
           s.job = null; s.phase = 'work'; s.flags.expelled = true;
-          if (s.partyInfo && s.partyInfo.party === 'ccp') { s.partyInfo.party = '群众'; s.partyInfo.branch = null; s.partyInfo.application = null; }
+          s.flags.civilBanUntilYear = s.date.y + 5;
+          if (s.partyInfo) { s.partyInfo.party = '群众'; s.partyInfo.branch = null; s.partyInfo.application = null; s.partyInfo.partyPos = -1; s.partyInfo.support = 0; s.partyInfo.role = ''; s.partyInfo.delegate = false; }
           s.st.corr = 20;
           return;
-        } else if (s.st.corr >= 55) {
-          if ((job.posI || 0) > 0) job.posI--;
-          if (job.rankI > 0) job.rankI--;
-          job.salaryFloor = 0; job.posMonths = 0; job.months = 0;
+        } else if (s.st.corr >= 65) {
+          /* v15 处分分档:撤职(职务降一层,职级保留) */
+          if ((job.posI || 0) > 0) job.posI--; else if (job.rankI > 0) job.rankI--;
+          job.lv = Math.min(27, (job.lv || 20) + 2);
+          job.concurrent = []; job.salaryFloor = 0; job.posMonths = 0;
+          job.lastDiscipline = '撤职'; job.lastDisciplineYear = s.date.y;
           refreshCivilJob(job);
           s.st.rep = U.clamp(s.st.rep - 18, -50, 100);
           s.st.corr = U.clamp(s.st.corr - 30, 0, 100);
-          addLog(s, 'corruption', '【纪检】你因违纪被降职处分，现任' + job.rankName + '，月薪 ' + U.money(job.salary) + ' 元，声誉大跌。', true);
+          addLog(s, 'corruption', '【纪检】你因严重违纪受到撤职处分，现任' + job.rankName + '，月薪 ' + U.money(job.salary) + ' 元，声誉大跌。处分影响期内不得晋升。', true);
+          return;
+        } else if (s.st.corr >= 55) {
+          /* v15 处分分档:降级(级别工资降两级,职级保留) */
+          job.lv = Math.min(27, (job.lv || 20) + 2);
+          job.concurrent = []; job.salaryFloor = 0;
+          job.lastDiscipline = '降级'; job.lastDisciplineYear = s.date.y;
+          refreshCivilJob(job);
+          s.st.rep = U.clamp(s.st.rep - 14, -50, 100);
+          s.st.corr = U.clamp(s.st.corr - 26, 0, 100);
+          addLog(s, 'corruption', '【纪检】你因违纪受到降级处分，级别降为' + G.civilLvName(job.lv) + '，月薪 ' + U.money(job.salary) + ' 元。处分影响期内不得晋升。', true);
+          return;
+        } else if (s.st.corr >= 45) {
+          job.lastDiscipline = '记过'; job.lastDisciplineYear = s.date.y;
+          s.st.rep = U.clamp(s.st.rep - 10, -50, 100);
+          s.st.corr = U.clamp(s.st.corr - 20, 0, 100);
+          addLog(s, 'corruption', '【纪检】你因违纪受到记过处分，年度考核不得评为优秀，处分影响期内不得晋升职务职级。廉政风险当前 ' + Math.round(s.st.corr) + '/100。', true);
           return;
         } else {
+          job.lastDiscipline = '警告'; job.lastDisciplineYear = s.date.y;
           s.st.rep = U.clamp(s.st.rep - 8, -50, 100);
           s.st.corr = U.clamp(s.st.corr - 16, 0, 100);
           addLog(s, 'corruption', '【纪检】巡视反馈指出你存在廉政风险隐患，组织对你进行诫勉谈话并给予警告。廉政风险当前 ' + Math.round(s.st.corr) + '/100。', true);
@@ -1883,10 +1903,379 @@ function growYear(s) {
   /* ==========================================================
      公务员体系：职级并行 + 领导职务 + 级别（1—27）
      ========================================================== */
+  /* ==========================================================
+     v14 职务 / 级别 / 单位对应逻辑
+     原则：职务由「机关类型 + 机关层级 + 职务层次 + 所在单位」共同决定；
+     晋升到领导机关职务（副县长/县长/副市长/市长/副省长/省长等）时单位同步
+     变更为对应领导机关，不再出现「人在县教育局当县长」；县长（县政府）与
+     县委书记（县委）是两个不同职务，分别按政府/党委系统生成，不再合并显示。
+     ========================================================== */
+  /* 各职务层次任职时的起始级别（1-27，数字越小越高）：落在对应级别区间内且
+     不取区间最低档，如县处级正职（12-18级）任县长起始16级，而非18级。 */
+  G.CIVIL_POS_ENTRY_LV = [22, 20, 18, 16, 14, 12, 10, 8, 4, 1];
+  /* 职务对应的最低职级（任职时职级自动跟进，不倒挂；不改变晋升资格门槛 rankNeed） */
+  var CIVIL_POS_MIN_RANK = [0, 0, 0, 0, 0, 0, 0, 11, 11, 11]; /* 任职后职级跟进下限:省部正以上跟进一级巡视员;晋升资格 rankNeed 国家级为二级巡视员 */
+
+  /* 单位简称：县教育局→教育局，市发展和改革委员会→发改委，县委组织部→组织部 */
+  function civilDeptShort(org) {
+    var o = String(org || '');
+    o = o.replace(/发展和改革委员会$/, '发改委').replace(/发展和改革局$/, '发改局')
+      .replace(/住房和城乡建设局$/, '住建局').replace(/住房和城乡建设厅$/, '住建厅').replace(/住房和城乡建设部$/, '住建部')
+      .replace(/人力资源和社会保障局$/, '人社局').replace(/人力资源和社会保障厅$/, '人社厅').replace(/人力资源和社会保障部$/, '人社部')
+      .replace(/卫生健康局$/, '卫健局').replace(/卫生健康委员会$/, '卫健委').replace(/国家卫生健康委员会$/, '国家卫健委')
+      .replace(/市场监督管理局$/, '市场监管局').replace(/市场监督管理厅$/, '市场监管厅').replace(/国家市场监督管理总局$/, '市场监管总局')
+      .replace(/农业农村局$/, '农业农村局').replace(/生态环境局$/, '生态环境局');
+    return o;
+  }
+  /* 部门正职/副职称谓后缀：局→局长、厅→厅长、部→部长、委员会→主任、办公室→主任、法院→院长… */
+  function civilHeadSuffix(org, deputy) {
+    var o = String(org || '');
+    var head = '主任';
+    if (/法院$/.test(o)) head = '院长';
+    else if (/检察院$/.test(o)) head = '检察长';
+    else if (/公安局$|公安厅$|公安部$/.test(o)) head = o.slice(-1) === '局' ? '局长' : o.slice(-1) === '厅' ? '厅长' : '部长';
+    else if (/局$/.test(o)) head = '局长';
+    else if (/厅$/.test(o)) head = '厅长';
+    else if (/部$/.test(o) && !/组织部$|宣传部$|统战部$|政法委$/.test(o)) head = '部长';
+    else if (/组织部$|宣传部$|统战部$/.test(o)) head = '部长';
+    else if (/纪委|监委/.test(o)) head = '书记';
+    else if (/工商联$/.test(o)) head = '主席';
+    else if (/委员会$|办公室$|办公厅$|研究室$|主席团/.test(o)) head = '主任';
+    return deputy ? '副' + head : head;
+  }
+  function civilDeptTitle(org, deputy) { return civilDeptShort(org) + civilHeadSuffix(org, deputy); }
+
+  /* 领导机关（非部门）职务表：orgType → orgLevel → posI → [单位, 职务]
+     未列出的 posI 表示在部门内任职（{org} 保留原单位，职务按部门称谓生成）。 */
+  var CIVIL_LEADING_POSTS = {
+    gov: {
+      1: { 0: ['乡镇人民政府', '副镇长'], 1: ['乡镇人民政府', '镇长'] },
+      2: { 2: ['县人民政府', '副县长'], 3: ['县人民政府', '县长'] },
+      3: { 4: ['市人民政府', '副市长'], 5: ['市人民政府', '市长'] },
+      4: { 6: ['省人民政府', '副省长'], 7: ['省人民政府', '省长'] },
+      5: { 8: ['国务院', '国务委员'], 9: ['国务院', '国务院总理'] }
+    },
+    party: {
+      1: { 0: ['乡镇党委', '乡镇党委副书记'], 1: ['乡镇党委', '乡镇党委书记'] },
+      2: { 2: ['中共县委', '县委副书记'], 3: ['中共县委', '县委书记'] },
+      3: { 4: ['中共市委', '市委副书记'], 5: ['中共市委', '市委书记'] },
+      4: { 6: ['中共省委', '省委副书记'], 7: ['中共省委', '省委书记'] },
+      5: { 8: ['中共中央', '中央政治局常委'], 9: ['中共中央', '中共中央总书记'] }
+    },
+    npc: {
+      1: { 0: ['乡镇人大主席团', '乡镇人大副主席'], 1: ['乡镇人大主席团', '乡镇人大主席'] },
+      2: { 2: ['县人大常委会', '县人大常委会副主任'], 3: ['县人大常委会', '县人大常委会主任'] },
+      3: { 4: ['市人大常委会', '市人大常委会副主任'], 5: ['市人大常委会', '市人大常委会主任'] },
+      4: { 6: ['省人大常委会', '省人大常委会副主任'], 7: ['省人大常委会', '省人大常委会主任'] },
+      5: { 8: ['全国人大常委会', '全国人大常委会副委员长'], 9: ['全国人大常委会', '全国人大常委会委员长'] }
+    },
+    cppcc: {
+      2: { 2: ['县政协', '县政协副主席'], 3: ['县政协', '县政协主席'] },
+      3: { 4: ['市政协', '市政协副主席'], 5: ['市政协', '市政协主席'] },
+      4: { 6: ['省政协', '省政协副主席'], 7: ['省政协', '省政协主席'] },
+      5: { 8: ['全国政协', '全国政协副主席'], 9: ['全国政协', '全国政协主席'] }
+    },
+    court: {
+      2: { 2: ['县人民法院', '县人民法院副院长'], 3: ['县人民法院', '县人民法院院长'] },
+      3: { 4: ['市中级人民法院', '市中级人民法院副院长'], 5: ['市中级人民法院', '市中级人民法院院长'] },
+      4: { 6: ['省高级人民法院', '省高级人民法院院长'], 7: ['中共省委政法委员会', '省委政法委书记'] },
+      5: { 8: ['最高人民法院', '最高人民法院常务副院长'], 9: ['最高人民法院', '最高人民法院院长'] }
+    },
+    proc: {
+      2: { 2: ['县人民检察院', '县人民检察院副检察长'], 3: ['县人民检察院', '县人民检察院检察长'] },
+      3: { 4: ['市人民检察院', '市人民检察院副检察长'], 5: ['市人民检察院', '市人民检察院检察长'] },
+      4: { 6: ['省人民检察院', '省人民检察院检察长'], 7: ['中共省委政法委员会', '省委政法委书记'] },
+      5: { 8: ['最高人民检察院', '最高人民检察院常务副检察长'], 9: ['最高人民检察院', '最高人民检察院检察长'] }
+    },
+    democratic: {
+      3: { 4: [null, '市委会副主委'], 5: [null, '市委会主委'] },
+      4: { 6: [null, '省委会副主委'], 7: [null, '省委会主委'] },
+      5: { 8: [null, '中央副主席'], 9: [null, '中央主席'] }
+    },
+    fed: {
+      3: { 4: ['市工商联', '市工商联副主席'], 5: ['市工商联', '市工商联主席'] },
+      4: { 6: ['省工商联', '省工商联副主席'], 7: ['省工商联', '省工商联主席'] },
+      5: { 8: ['全国工商联', '全国工商联副主席'], 9: ['全国工商联', '全国工商联主席'] }
+    }
+  };
+  /* 部门内职务：按机关层级确定内设机构层级称谓 */
+  function civilDeptPost(job, posI) {
+    var org = job.org || '';
+    var lv = job.orgLevel || 2;
+    var short = civilDeptShort(org);
+    if (job.orgType === 'court' || job.orgType === 'proc') {
+      var isCourt = job.orgType === 'court';
+      var chief = isCourt ? '庭长' : '检察部主任';
+      var viceChief = isCourt ? '副院长' : '副检察长';
+      var committee = isCourt ? '审判委员会专职委员' : '检察委员会专职委员';
+      if (lv <= 3) {
+        if (posI <= 0) return short + '副' + chief;
+        if (posI === 1) return short + chief;
+        if (posI === 2) return short + committee;
+        return short + viceChief;
+      }
+      if (lv === 4) {
+        if (posI <= 2) return short + '副处长';
+        if (posI === 3) return short + '处长';
+        if (posI === 4) return short + chief;
+        return short + viceChief;
+      }
+      if (posI <= 2) return short + '副处长';
+      if (posI === 3) return short + '处长';
+      if (posI === 4) return short + '副' + chief;
+      if (posI === 5) return short + chief;
+      if (posI === 6) return short + committee;
+      return short + viceChief;
+    }
+    if (job.orgType === 'democratic' || job.orgType === 'fed') {
+      if (lv <= 2) return civilDeptTitle(org, posI <= 0);
+      if (lv === 3) {
+        if (posI <= 0) return short + '副科长';
+        if (posI === 1) return short + '科长';
+        return short + (posI === 2 ? '副秘书长' : '秘书长');
+      }
+      if (lv === 4) {
+        if (posI <= 2) return short + '副处长';
+        if (posI === 3) return short + '处长';
+        return short + (posI === 4 ? '副秘书长' : '秘书长');
+      }
+      if (posI <= 3) return short + (posI <= 2 ? '副处长' : '处长');
+      if (posI <= 5) return short + (posI === 4 ? '副局长' : '局长');
+      return short + (posI === 6 ? '副秘书长' : '秘书长');
+    }
+    if (job.orgType === 'party' && lv >= 3) {
+      /* 党委工作部门：市委组织部部长为厅局级副职、省委组织部部长为省部级副职，
+         故部门正职前一档为常务副部长/副主任 */
+      if (lv === 3 && posI === 3) return short + '常务' + civilHeadSuffix(org, true);
+      if (lv === 4 && posI === 5) return short + '常务' + civilHeadSuffix(org, true);
+    }
+    if (job.orgType === 'gov' && lv === 5 && /国务院办公厅$/.test(org) && posI >= 6) {
+      return posI === 6 ? '国务院副秘书长' : '国务院秘书长';
+    }
+    if (lv <= 2) return civilDeptTitle(org, posI <= 0); /* 县局：副局长→局长 */
+    if (lv === 3) { /* 市局内设科室→局领导 */
+      if (posI <= 0) return short + '副科长';
+      if (posI === 1) return short + '科长';
+      return civilDeptTitle(org, posI === 2);
+    }
+    if (lv === 4) { /* 省厅内设处室→厅领导 */
+      if (posI <= 2) return short + '副处长';
+      if (posI === 3) return short + '处长';
+      return civilDeptTitle(org, posI === 4);
+    }
+    /* 中央部委内设处室→司局→部领导 */
+    if (posI <= 2) return short + '副处长';
+    if (posI === 3) return short + '处长';
+    if (posI === 4) return short + '副司长';
+    if (posI === 5) return short + '司长';
+    return civilDeptTitle(org, posI === 6);
+  }
+  /* 给定 job 与目标 posI，返回自洽的 {org, title}；org 为 null 表示保留原单位 */
+  G.civilPostFor = function (job, posI) {
+    if (!job || posI == null || posI < 0) return { org: job ? job.org : '', title: '' };
+    var type = job.orgType || 'gov';
+    var lv = job.orgLevel || 2;
+    /* 街道办事处特殊称谓 */
+    if (type === 'gov' && lv === 1 && /街道/.test(job.org || '')) {
+      return { org: '街道办事处', title: posI <= 0 ? '街道办事处副主任' : '街道办事处主任' };
+    }
+    var table = (CIVIL_LEADING_POSTS[type] || {})[lv] || {};
+    if (table[posI]) {
+      var org = table[posI][0];
+      var title = table[posI][1];
+      if (!org) { /* 民主党派：单位保留具体党派机关，职务带党派名 */
+        org = job.org || '';
+        var partyShort = String(org).replace(/(市委会|省委会|中央机关)$/, '');
+        title = partyShort + title;
+      }
+      return { org: org, title: title };
+    }
+    return { org: job.org || '', title: civilDeptPost(job, posI) };
+  };
+  G.civilPostTitleFor = function (job, posI) { return G.civilPostFor(job, posI).title; };
+
+  /* 兼任池：只与主职同层级（党委副职/党组书记/党组成员/人大常委会主任等），
+     不兼任下级部门负责人；数量克制（同时最多1个，见 civilPromotePos）。 */
+  G.civilConcurrentPool = function (job) {
+    if (!job || job.posI == null || job.posI < 0) return [];
+    var type = job.orgType || 'gov', lv = job.orgLevel || 2, posI = job.posI;
+    var org = job.org || '';
+    if (type === 'gov') {
+      if (lv === 1) return posI >= 1 ? ['乡镇党委副书记'] : [];
+      if (lv === 2 && posI === 3) return ['县委副书记', '县政府党组书记'];
+      if (lv === 2 && posI === 2) return ['县政府党组成员', '县公安局局长'];
+      if (lv === 3 && posI === 5) return ['市委副书记', '市政府党组书记'];
+      if (lv === 3 && posI === 4) return ['市政府党组成员', '市公安局局长'];
+      if (lv === 4 && posI === 7) return ['省委副书记', '省政府党组书记'];
+      if (lv === 4 && posI === 6) return ['省政府党组成员', '省公安厅厅长'];
+      if (lv === 5 && posI === 8) return ['国务院党组成员'];
+      if (posI >= 9) return [];
+    }
+    if (type === 'party') {
+      if (lv === 2 && posI === 3) return ['县人大常委会主任'];
+      if (lv === 2 && posI === 2) return ['县委党校校长'];
+      if (lv === 3 && posI === 5) return ['市人大常委会主任'];
+      if (lv === 3 && posI === 4) return ['市委党校校长'];
+      if (lv === 4 && posI === 7) return ['省人大常委会主任'];
+      if (lv === 4 && posI === 6) return ['省委党校校长'];
+      if (posI >= 8) return [];
+    }
+    /* 部门正职兼党组书记、副职兼党组成员（与主职同单位同层级） */
+    var range = G.CIVIL_ORG_POS_RANGE[lv] || { min: 0, max: 1 };
+    var leading = ((CIVIL_LEADING_POSTS[type] || {})[lv] || {})[posI];
+    if (!leading && org) {
+      var isHead = (lv <= 2 && posI >= 1) || (lv === 3 && posI >= 3) || (lv === 4 && posI >= 5) || (lv === 5 && posI >= 7);
+      var base = civilDeptShort(org);
+      if (isHead) return [base + '党组书记'];
+      if (posI >= range.min) return [base + '党组成员'];
+    }
+    return [];
+  };
+
+  /* 校正公务员 job 的单位/职务/职级/级别/兼任自洽性（旧存档读入、晋升、调任、降职后调用）。
+     只做对应关系校正，不改变晋升概率、年限门槛等机制。 */
+  G.normalizeCivilJob = function (job) {
+    if (!job || job.special !== 'civil') return job;
+    if (typeof job.orgLevel !== 'number' || !isFinite(job.orgLevel)) job.orgLevel = 2;
+    job.orgLevel = U.clamp(Math.round(job.orgLevel), 1, 5);
+    if (!job.orgType || !G.CIVIL_ORG_TYPES.some(function (t) { return t.k === job.orgType; })) job.orgType = 'gov';
+    ['months','posMonths','totalMonths'].forEach(function (k) { if (typeof job[k] !== 'number' || !isFinite(job[k]) || job[k] < 0) job[k] = 0; });
+    if (typeof job.perf !== 'number' || !isFinite(job.perf)) job.perf = 60;
+    if (typeof job.posI !== 'number') job.posI = -1;
+    /* v15 旧存档职务层次超出单位层级上限:提升机关层级至可承载该职务的最低层级,避免县局出厅局级职务 */
+    if (job.posI >= 0) {
+      var needLv = job.posI >= 8 ? 5 : job.posI >= 6 ? 4 : job.posI >= 4 ? 3 : job.posI >= 2 ? 2 : 1;
+      if (job.orgLevel < needLv) job.orgLevel = needLv;
+    }
+    if (typeof job.rankI !== 'number') job.rankI = 0;
+    if (!Array.isArray(job.concurrent)) job.concurrent = [];
+    if (typeof job.months !== 'number') job.months = 0;
+    if (typeof job.posMonths !== 'number') job.posMonths = 0;
+    /* 职级不倒挂:仅校正到职务晋升资格下限 rankNeed,不免费跳级(任职跟进在 civilPromotePos) */
+    if (job.posI >= 0) {
+      var need = (G.CIVIL_POSITIONS[job.posI] || {}).rankNeed || 0;
+      if (job.rankI < need) job.rankI = need;
+    }
+    job.rankI = U.clamp(job.rankI, 0, G.CIVIL_RANKS.length - 1);
+    /* 单位与职务同步：领导机关职务落到对应领导机关，部门职务保留原部门 */
+    if (job.posI >= 0) {
+      var post = G.civilPostFor(job, job.posI);
+      if (post.org) job.org = post.org;
+      job.posTitle = post.title;
+    } else job.posTitle = '';
+    /* 级别校正：任领导职务者不低于该职务起始级别；无职务者落在职级区间内 */
+    var rk = G.CIVIL_RANKS[job.rankI];
+    if (typeof job.lv !== 'number' || !isFinite(job.lv)) job.lv = rk ? rk.lvMin : 27;
+    if (job.posI >= 0) {
+      var band = G.CIVIL_POSITIONS[job.posI];
+      job.lv = U.clamp(Math.round(job.lv), band.lvMin, G.CIVIL_POS_ENTRY_LV[job.posI]); /* 级别落在职务区间内,不超档不低档 */
+    } else if (rk) job.lv = U.clamp(Math.round(job.lv), rk.lvMax, rk.lvMin);
+    job.lv = U.clamp(Math.round(job.lv), 1, 27);
+    /* 兼任过滤：只保留与现主职同层级的合理兼任，最多1个 */
+    var pool = G.civilConcurrentPool(job);
+    job.concurrent = job.concurrent.filter(function (t) { return pool.indexOf(t) >= 0; }).slice(0, 1);
+    return job;
+  };
+  /* 级别随年限增长：任现职每满3年级别提升1级（上限为职务区间上限与起始级别再升2级），
+     职级序列内每满3年提升1级（上限为职级区间上限）。只影响级别/薪资对应，不改晋升机制。 */
+  G.civilLevelTick = function (job) {
+    if (!job || job.special !== 'civil') return;
+    if (job.posI >= 0) {
+      if (job.posMonths > 0 && job.posMonths % 36 === 0) {
+        var band = G.CIVIL_POSITIONS[job.posI];
+        var floor = Math.max(band ? band.lvMin : 1, G.CIVIL_POS_ENTRY_LV[job.posI] - 2);
+        if (job.lv > floor) { job.lv--; refreshCivilJob(job); }
+      }
+    } else if (job.months > 0 && job.months % 36 === 0) {
+      var rk = G.CIVIL_RANKS[job.rankI];
+      if (rk && job.lv > rk.lvMax) { job.lv--; refreshCivilJob(job); }
+    }
+  };
+
+  G.civilMonthlyTick = function (s, job) {
+    G.civilLevelTick(job);
+    if (job.salaryFloorMonths > 0 && --job.salaryFloorMonths === 0) { job.salaryFloor = 0; refreshCivilJob(job); }
+    if (job.grassrootsMonths > 0) {
+      job.grassrootsMonths--;
+      if (job.grassrootsMonths === 0) addLog(s, 'work', '选调生基层锻炼期满，你回到' + job.org + '工作，基层经历成为晋升考察的加分项。', true);
+    }
+    if (job.civilProbation > 0) {
+      job.civilProbation--;
+      if (job.civilProbation === 0) {
+        if ((job.perf || 60) >= 45) {
+          job.months = 0; /* 职级年限自转正定级起算 */
+          addLog(s, 'work', '试用期满考核合格，你正式转正定级为' + job.rankTitle + '（' + G.civilLvName(job.lv) + '），月薪 ' + U.money(job.salary) + ' 元。', true);
+          s.jobHistory.push({ year: s.date.y, text: '试用期满转正定级：' + job.rankTitle });
+        } else if (!job.civilProbationExtended) {
+          job.civilProbationExtended = true; job.civilProbation = 6;
+          addLog(s, 'work', '试用期考核基本合格，组织决定延长试用期6个月，期满再考核。', true);
+        } else {
+          addLog(s, 'work', '延长试用期后考核仍不合格，你被取消录用，离开公务员队伍。', true);
+          G.snapshotJob(s); s.job = null; s.phase = 'work';
+        }
+      }
+    }
+  };
+  G.civilIsLeadingPost = function (job) {
+    if (!job || job.posI == null || job.posI < 0) return false;
+    return !!(((CIVIL_LEADING_POSTS[job.orgType || 'gov'] || {})[job.orgLevel || 2] || {})[job.posI]);
+  };
+  /* 平级调任：部门职务换同层级同系统单位，职务称谓随新单位生成；
+     领导机关职务（县长/市长等）交流由组织统一安排，不走自选平级调任，避免单位职务错位。
+     职级年限（months）累计不清零，任现职务年限（posMonths）重新计算，兼任随调任清除。 */
+  /* v15 挂职/借调交流:不改变编制单位与职务职级,锻炼经历计入晋升考察 */
+  G.civilSecondment = function (s) {
+    var job = s && s.job;
+    if (!job || job.special !== 'civil') return false;
+    if (job.secondYear === s.date.y) { if (G.toast) G.toast('今年已经参加过交流锻炼了'); return false; }
+    s.pending = { kind: 'choice', cancellable: true, cancelLabel: '暂不参加', eyebrow: '交 流 锻 炼', title: '挂职 / 借调交流',
+      desc: '交流锻炼不改变你的编制单位、职务与职级，期满回原单位。基层挂职补短板，上级借调开眼界，经历都会记入干部档案。',
+      options: [
+        { t: '基层挂职锻炼', d: '到乡镇/街道挂职一年，声誉与群众工作能力提升', mode: 'grass' },
+        { t: '上级机关借调', d: '到上级机关借调半年，结识上级同事，遴选考察加分', mode: 'up' }
+      ],
+      onPick: function (i, opt) {
+        job.secondYear = s.date.y;
+        job.secondments = (job.secondments || 0) + 1;
+        job.perf = U.clamp((job.perf || 60) + 4, 0, 100);
+        s.st.rep = U.clamp(s.st.rep + 3, -50, 100);
+        s.st.stress = U.clamp(s.st.stress + 5, 0, 100);
+        if (opt.mode === 'grass') addLog(s, 'work', '你到基层挂职锻炼一年，走村入户解决实际问题，群众口碑和组织评价都上了一个台阶。编制仍在' + job.org + '，职务职级不变。', true);
+        else addLog(s, 'work', '你借调到上级机关工作半年，参与重要文稿与专项工作，回来后视野明显开阔。编制仍在' + job.org + '，职务职级不变。', true);
+        s.jobHistory.push({ year: s.date.y, text: opt.mode === 'grass' ? '基层挂职锻炼' : '上级机关借调' });
+      } };
+    return true;
+  };
+  G.civilLateralTransfer = function (s) {
+    var job = s && s.job;
+    if (!job || job.special !== 'civil') return false;
+    if (job.transferYear === s.date.y) { addLog(s, 'work', '你今年已经调任过一次，干部交流每年至多一次。'); if (G.toast) G.toast('今年已调任过'); return false; }
+    if (G.civilIsLeadingPost(job)) {
+      addLog(s, 'work', '你现任' + (job.posTitle || '领导职务') + '，领导职务交流由组织统一安排，不能自选平级调任。', true);
+      if (G.toast) G.toast('领导职务交流由组织统一安排');
+      return false;
+    }
+    var ot = G.getOrgType(job.orgType || 'gov');
+    var list = (ot && ot.orgs && ot.orgs[job.orgLevel]) || G.CIVIL_ORGS[job.orgLevel] || [];
+    var cand = list.filter(function (o) { return o !== job.org; });
+    if (!cand.length) return false;
+    var oldOrg = job.org, oldTitle = job.posTitle || job.rankTitle;
+    job.transferYear = s.date.y;
+    job.org = U.pick(cand);
+    job.tier = s.loc ? s.loc.tier : job.tier;
+    job.majorMatch = G.civilMajorMatch ? G.civilMajorMatch(s, job.org) : job.majorMatch;
+    job.posMonths = 0;
+    job.concurrent = [];
+    refreshCivilJob(job);
+    addLog(s, 'work', '你从' + oldOrg + '平级调任至' + job.org + (job.posTitle ? '，任' + job.posTitle : '，职级不变（' + job.rankTitle + '）') + '。', true);
+    s.jobHistory.push({ year: s.date.y, text: '平级调任：' + job.org + (job.posTitle ? ' · ' + job.posTitle : '') });
+    return true;
+  };
+
   function refreshCivilJob(job, tier) {
+    G.normalizeCivilJob(job);
     var rk = G.CIVIL_RANKS[job.rankI] || G.CIVIL_RANKS[0];
     job.rankTitle = rk.n;
-    job.posTitle = job.posI >= 0 ? ((G.CIVIL_POS_TITLES[job.orgLevel] || {})[job.posI] || G.CIVIL_POSITIONS[job.posI].n) : '';
     job.rankName = job.posTitle ? (job.posTitle + ' · ' + job.rankTitle) : job.rankTitle;
     job.leader = job.posI >= 0;
     job.salary = G.civilPay(job);
@@ -1902,6 +2291,13 @@ function growYear(s) {
     return Math.round(base * f);
   };
   G.civilLvName = function (lv) { return G.CIVIL_LEVEL_CN[lv] || (lv + '级'); };
+  /* v15 月薪构成:级别工资+职务(职级)工资+津贴补贴=月薪总额(总额公式不变,仅拆分显示) */
+  G.civilPayBreakdown = function (job) {
+    var total = job.salary || G.civilPay(job);
+    var levelPay = Math.round(total * 0.55);
+    var postPay = Math.round(total * 0.25);
+    return { levelPay: levelPay, postPay: postPay, allowance: total - levelPay - postPay, total: total };
+  };
 
   G.civilBandOf = function (job) {
     for (var i = G.CIVIL_GRADE_BANDS.length - 1; i >= 0; i--) {
@@ -1915,6 +2311,9 @@ function growYear(s) {
   function civilPosRange(job) { return G.CIVIL_ORG_POS_RANGE[job.orgLevel] || { min: 0, max: 1 }; }
 
   function tryCivilPromote(s, job) {
+    if (job.civilProbation > 0 || job.examPending) return; /* v15 试用期/考核弹窗挂起时不晋升 */
+    if (job.lastGrade === '不称职' && job.lastGradeYear === s.date.y) return; /* v15 年度考核不称职当年不晋升 */
+    if (job.lastDisciplineYear && s.date.y - job.lastDisciplineYear < 2) return; /* v15 处分影响期2年内不晋升 */
     /* ---- 1. 职级晋升 ---- */
     var rk = G.CIVIL_RANKS[job.rankI];
     var maxRank = civilOrgMaxRank(job);
@@ -1929,7 +2328,7 @@ function growYear(s) {
           title: '职级晋升考核 · ' + nextRank.n, eyebrow: '组 织 考 核', cat: rk.exam || 'public', count: 3, pass: 0.66,
           cancellable: true, cancelLabel: '暂不参加考核',
           onCancel: function () { job.examPending = false; addLog(s, 'work', '你暂缓参加晋升' + nextRank.n + '的组织考核，明年再考。'); },
-          desc: '晋升' + nextRank.n + '需通过组织考核，答对 1/3 以上通过（难度已下调三分之一）。当前职级：' + rk.n + '（' + U.clamp(job.lv, rk.lvMin, rk.lvMax) + '级）。',
+          desc: '晋升' + nextRank.n + '需通过组织考核，答对 1/3 以上通过（难度已下调三分之一）。当前职级：' + rk.n + '（' + job.lv + '级，对应级别 ' + rk.lvMax + '—' + rk.lvMin + ' 级）。',
           onDone: function (r) {
             job.examPending = false;
             if (r.ok) civilPromoteRank(s, job, nextRank);
@@ -1979,6 +2378,8 @@ function growYear(s) {
           if (targetPos >= 4 && s.age > 55) pp *= 0.4;
         }
         if (job.majorMatch === false) pp *= 0.75;
+        if (job.xuandiao && !job.grassrootsMonths) pp *= 1.15; /* v15 选调生基层锻炼期满后晋升考察优势 */
+        if (job.secondments) pp *= 1 + Math.min(0.15, job.secondments * 0.05); /* v15 交流锻炼经历加分 */
         if (s.st.corr > 35) pp *= 0.45;
         if (job.orgLevel >= 4 && s.edu.degree === '大专') pp *= 0.6;
         /* A6 党派身份与职务挂钩：处级以上领导职务原则上须中共党员；
@@ -2050,6 +2451,7 @@ function growYear(s) {
           job.orgLevel = newLv;
           job.org = U.pick(t.orgs[newLv]);
           job.posMonths = 0;
+          job.concurrent = [];
           refreshCivilJob(job);
           addLog(s, 'work', '因工作实绩突出，你从' + oldOrg + '调任至' + job.org + '（' + G.CIVIL_ORG_LEVEL_NAME[newLv] + '），任' + job.posTitle + '，级别升至' + G.civilLvName(job.lv) + '。', true);
           s.jobHistory.push({ year: s.date.y, text: '调任' + job.org + ' · ' + job.posTitle });
@@ -2066,7 +2468,7 @@ function growYear(s) {
     /* A4 级别只升不降：新职级区间下限若低于现级别，保留现级别 */
     job.lv = Math.min(job.lv, nextRank.lvMin); /* 级别数字越小越高：只升不降，且不跳级 */
     s.stat.promotions++;
-    job.salaryFloor = oldSalary; /* 保底不降薪，级别提升本身带来涨薪，避免复利膨胀 */
+    job.salaryFloor = oldSalary; job.salaryFloorMonths = 24; /* 保底不降薪,24个月后失效 */
     refreshCivilJob(job);
     addLog(s, 'work', '你晋升职级为' + nextRank.n + '，级别调整为' + G.civilLvName(job.lv) + '，月薪 ' + U.money(job.salary) + ' 元。', true);
     s.jobHistory.push({ year: s.date.y, text: '职级晋升：' + nextRank.n + '（' + G.civilLvName(job.lv) + '）' });
@@ -2082,8 +2484,8 @@ function growYear(s) {
     var curName = G.civilSystemName(curK);
     var cand = G.CIVIL_SYSTEMS.filter(function (sys) {
       if (sys.k === curK) return false;
-      if (sys.cert && !G.hasCert(s, sys.cert)) return false;
       var t = G.getOrgType(sys.k);
+      if (!G.civilOrgEligible(s, t)) return false; /* v15 跨系统交流同样过准入闸 */
       return !!(t && t.minLv <= job.orgLevel && t.maxLv >= job.orgLevel && t.orgs && t.orgs[job.orgLevel]);
     }).sort(function () { return Math.random() - 0.5; }).slice(0, 2);
     if (!cand.length) return;
@@ -2108,11 +2510,13 @@ function growYear(s) {
         job.orgType = opt.sysK;
         job.orgTypeName = t.n;
         job.org = newOrg;
+        job.posMonths = 0;
+        job.concurrent = [];
         job.crossSystems = (job.crossSystems || 0) + 1;
         refreshCivilJob(job);
         s.st.rep = U.clamp(s.st.rep + 2, -50, 100);
-        addLog(s, 'work', '你从' + oldName + '交流调任至' + t.n + '·' + newOrg + '，保留原职级与职务层次，跨系统履历 +1。', true);
-        s.jobHistory.push({ year: s.date.y, text: '跨系统调任：' + t.n + '·' + newOrg });
+        addLog(s, 'work', '你从' + oldName + '交流调任至' + t.n + '·' + job.org + (job.posTitle ? '，任' + job.posTitle : '') + '，保留原职级与职务层次，跨系统履历 +1。', true);
+        s.jobHistory.push({ year: s.date.y, text: '跨系统调任：' + t.n + '·' + job.org + (job.posTitle ? ' · ' + job.posTitle : '') });
       }
     };
   }
@@ -2126,17 +2530,18 @@ function growYear(s) {
     if (job.rankI < def.rankNeed) { job.rankI = def.rankNeed; job.months = 0; } /* v8 职级随职务跟进 */
     job.lv = job.lv < def.lvMin ? job.lv : Math.min(job.lv, def.lvMax); /* 进入职务级别区间但不跳级、不降级 */
     s.stat.promotions++;
-    job.salaryFloor = Math.max(job.salaryFloor || 0, oldSalary);
+    job.salaryFloor = Math.max(job.salaryFloor || 0, oldSalary); job.salaryFloorMonths = 24;
     refreshCivilJob(job);
     addLog(s, 'work', '经组织考察与民主推荐，你任' + job.posTitle + '（' + def.n + '），级别' + G.civilLvName(job.lv) + '，月薪 ' + U.money(job.salary) + ' 元。', true);
     s.jobHistory.push({ year: s.date.y, text: '任' + job.posTitle });
-    /* 兼任职务 */
-    if (U.chance(0.4) && job.concurrent.length < 2) {
-      var pool = G.CONCURRENT_TITLES[job.orgLevel] || [];
-      var avail = pool.filter(function (t) { return job.concurrent.indexOf(t) < 0 && t !== job.org; });
-      if (avail.length) {
-        var ct = U.pick(avail);
-        job.concurrent.push(ct);
+    /* v14 兼任职务：随晋升清除旧兼任，只从与现主职同层级的池中取，最多1个 */
+    job.concurrent = [];
+    refreshCivilJob(job);
+    if (U.chance(0.4)) {
+      var pool = G.civilConcurrentPool(job);
+      if (pool.length) {
+        var ct = U.pick(pool);
+        job.concurrent = [ct];
         addLog(s, 'work', '你兼任' + ct + '。', true);
         refreshCivilJob(job);
       }
@@ -2161,6 +2566,7 @@ function growYear(s) {
     if (s.job && s.job.id === 'civil') return false;
     if (s.job && s.job.cat === 'military') return false;
     if (s.biz || (s.flags && s.flags.retired)) return false;
+    if (s.flags && s.flags.civilBanUntilYear && s.date.y < s.flags.civilBanUntilYear) return false;
     return true;
   };
   G.civilBlockReason = function (s) {
@@ -2173,6 +2579,7 @@ function growYear(s) {
     if (s.job && s.job.cat === 'military') return '现役军人不能报考公务员，请先转业/退伍';
     if (s.biz) return '你正在经营公司，请先关闭公司或交棒后再报考公务员';
     if (s.flags && s.flags.retired) return '你已退休，不能再报考公务员';
+    if (s.flags && s.flags.civilBanUntilYear && s.date.y < s.flags.civilBanUntilYear) return '你因违纪被开除公职，' + s.flags.civilBanUntilYear + '年前不得报考公务员';
     return '';
   };
 
@@ -2190,7 +2597,6 @@ function growYear(s) {
   };
   function civilFailChoice(s, track, why) {
     var v = ensureV4(s);
-    v.civilAttempts++;
     var maxAge = G.eduRank(s) >= 6 ? 40 : 35;
     var left = maxAge - s.age;
     s.pending = {
@@ -2199,7 +2605,7 @@ function growYear(s) {
       options: [
         { t: '全职备考一年', d: '脱产刷题报班，备考积累 +2，花费约 3 万元，压力上升', mode: 'full' },
         { t: '在职备考', d: '边工作边备考，备考积累 +1，不耽误收入', mode: 'part' },
-        { t: '调剂基层岗位', d: '转报县乡岗位，竞争小得多，基层也有遴选上升通道', mode: 'county' },
+        ...(s.flags.civilAdjustYear === s.date.y ? [] : [{ t: '调剂基层岗位', d: '转报县乡岗位，竞争小得多，基层也有遴选上升通道（每年仅调剂一次）', mode: 'county' }]),
         { t: '放弃考公', d: '转其他路线，人生不止一条路', mode: 'quit' }
       ],
       onPick: function (i, opt) {
@@ -2214,6 +2620,7 @@ function growYear(s) {
           addLog(s, 'work', '你选择在职备考，晚上和周末刷题，备考积累 +1（当前 ' + v.civilPrep + ' 点）。', true);
         } else if (opt.mode === 'county') {
           v.civilPrep = (v.civilPrep || 0) + 1;
+          s.flags.civilAdjustYear = s.date.y; /* v15 调剂每年至多一次,防同年无限刷 */
           s.flags.civilExamYear = 0; /* 调剂允许同年转报基层 */
           addLog(s, 'work', '你放下身段，调剂报考县乡基层岗位。', true);
           var county = G.CIVIL_EXAM_TRACKS.filter(function (x) { return x.k === 'county'; })[0];
@@ -2226,6 +2633,7 @@ function growYear(s) {
   }
   function civilQuiz(s, track) {
     s.flags.civilExamYear = s.date.y;
+    ensureV4(s).civilAttempts++; /* v15 报考次数在报名时统一计数(含成功/政审/放弃) */
     beginQuiz(s, {
       title: '公务员录用考试 · ' + track.n, eyebrow: '笔 试', cat: 'public', count: 5, pass: track.pass,
       cancellable: true, cancelLabel: '放弃本次考试（今年报考次数已用）',
@@ -2254,6 +2662,14 @@ function growYear(s) {
       }
     });
   }
+  G.civilXuandiaoEligible = function (s) {
+    if (G.eduRank(s) < 5) return { ok: false, why: '选调生需本科以上学历' };
+    if (s.age > 28) return { ok: false, why: '选调生面向应届毕业生，年龄须28周岁以下' };
+    if (s.edu.gradYear && s.date.y - s.edu.gradYear > 2) return { ok: false, why: '选调生面向应届毕业生（毕业2年内）' };
+    var political = isPartyMember(s) || isYouthMember(s) || (s.honors && s.honors.length > 0) || s.st.rep >= 60;
+    if (!political) return { ok: false, why: '选调生须为党员/青年团员或荣誉获得者' };
+    return { ok: true, why: '' };
+  };
   function startCivilExam(s) {
     var reason = G.civilBlockReason(s);
     if (reason) {
@@ -2267,11 +2683,12 @@ function growYear(s) {
       return;
     }
     var er = G.eduRank(s);
-    var tracks = G.CIVIL_EXAM_TRACKS.filter(function (t) { return er >= t.needEdu; });
+    var xdOk = G.civilXuandiaoEligible(s);
+    var tracks = G.CIVIL_EXAM_TRACKS.filter(function (t) { return er >= t.needEdu && (!t.xuandiao || xdOk.ok); });
     var v = ensureV4(s);
     s.pending = {
       kind: 'choice', cancellable: true, cancelLabel: '取消报考', eyebrow: '公 务 员 考 试', title: '选择报考层级',
-      desc: '层级越高平台越大、竞争越激烈：国考竞争比约85:1，县乡约12:1。笔试过线后按竞争与备考积累决定录取。已报考 ' + v.civilAttempts + ' 次，备考积累 ' + (v.civilPrep || 0) + ' 点。',
+      desc: '报考条件：18—35周岁（硕博40周岁）、大专以上、毕业后报考；国考/省直需本科以上。层级越高平台越大、竞争越激烈：国考竞争比约85:1，县乡约12:1。笔试过线后按竞争与备考积累决定录取。' + (xdOk.ok ? '你符合选调生条件（应届/28岁以下本科以上）。' : '选调生需28岁以下本科以上且为党员/青年团员或荣誉获得者，你暂不符合。') + '已报考 ' + v.civilAttempts + ' 次，备考积累 ' + (v.civilPrep || 0) + ' 点。',
       options: tracks.map(function (t) {
         return { t: t.n, d: t.note + ' · 竞争比' + t.ratio + ' · 预计录取率约 ' + Math.round(G.civilAdmissionChance(s, t, 0.8) * 100) + '%（答对4/5时）', res: '你报名了' + t.n + '。', trackOpt: t };
       }),
@@ -2301,18 +2718,21 @@ function growYear(s) {
     }
     return null;
   };
+  G.civilOrgEligible = function (s, ot) {
+    if (!ot) return false;
+    if (ot.cert && !G.hasCert(s, ot.cert)) return false;
+    if ((ot.k === 'court' || ot.k === 'proc') && !/法学|知识产权|监狱学/.test(s.edu.major || '')) return false;
+    if (ot.k === 'party' && !((s.partyInfo && s.partyInfo.party === 'ccp') || (s.partyInfo && s.partyInfo.party === 'youth' && s.partyInfo.youthParent === 'ccp'))) return false;
+    if (ot.k === 'democratic' && !(isPartyMember(s) && s.partyInfo.party !== 'ccp')) return false;
+    return true;
+  };
   function chooseOrgType(s, t) {
     var opts = [];
     G.CIVIL_ORG_TYPES.forEach(function (ot) {
       var lv = t.orgLevel;
       if (lv > ot.maxLv || lv < (ot.minLv || 1)) return;
       if (!ot.orgs || !ot.orgs[lv]) return;
-      if (ot.cert && !G.hasCert(s, ot.cert)) return;
-      /* A2 法院/检察院须法学专业+法律职业资格证 */
-      if ((ot.k === 'court' || ot.k === 'proc') && !/法学|知识产权|监狱学/.test(s.edu.major || '')) return;
-      /* A6 共产党机关须中共党员（青年团可先入职后入党） */
-      if (ot.k === 'party' && !(s.partyInfo && (s.partyInfo.party === 'ccp' || s.partyInfo.party === 'youth'))) return;
-      if (ot.k === 'democratic' && !(isPartyMember(s) && s.partyInfo.party !== 'ccp')) return;
+      if (!G.civilOrgEligible(s, ot)) return; /* v15 统一机关准入闸 */
       opts.push({
         t: ot.n, d: '公务员范围：' + ot.scope, note: ot.cert ? '需持' + ot.cert : '可选',
         orgType: ot, res: '你被分配到' + ot.n + '系统。'
@@ -2331,6 +2751,11 @@ function growYear(s) {
 
   function chooseOrgDept(s, t, ot) {
     var list = (ot.orgs[t.orgLevel] || []).slice();
+    if (ot.k === 'democratic' && s.partyInfo && s.partyInfo.party) {
+      var short = (G.partyByKey(s.partyInfo.party) || {}).short || '';
+      var own = list.filter(function (o) { return short && o.indexOf(short) === 0; });
+      if (own.length) list = own; /* 民主党派机关只进本党派机关 */
+    }
     var picks = [];
     var copy = list.slice();
     for (var i = 0; i < 5 && copy.length; i++) picks.push(copy.splice(U.int(0, copy.length - 1), 1)[0]);
@@ -2367,11 +2792,14 @@ function growYear(s) {
     j.rankI = rankI;
     j.lv = lvNum;
     j.majorMatch = G.civilMajorMatch(s, orgName);
+    j.civilProbation = 12; /* v15 新录用公务员试用期1年,期满考核合格转正定级 */
+    j.xuandiao = !!t.xuandiao;
+    j.grassrootsMonths = t.xuandiao ? 24 : 0; /* 选调生基层锻炼2年 */
     j.orgLuck = Math.round(U.clamp(0.55 + (Math.random() + Math.random()) / 2 * 0.95, 0.55, 1.5) * 100) / 100; /* v7 组织评价/职数运气,拉开终局分布 */
     refreshCivilJob(j);
     s.job = j;
     s.phase = 'work';
-    addLog(s, 'work', '你通过' + t.n + '，进入' + ot.n + '·' + orgName + '，职级定为' + j.rankTitle + '，级别' + G.civilLvName(j.lv) + '，月薪 ' + U.money(j.salary) + ' 元。', true);
+    addLog(s, 'work', '你通过' + t.n + '，进入' + ot.n + '·' + orgName + '，试用期1年，拟定职级' + j.rankTitle + '，级别' + G.civilLvName(j.lv) + '，月薪 ' + U.money(j.salary) + ' 元。' + (j.xuandiao ? '作为选调生，先到基层锻炼2年。' : ''), true);
     s.jobHistory.push({ year: s.date.y, text: '考入' + orgName + '（' + j.rankTitle + '）' });
   }
 
@@ -5089,6 +5517,7 @@ function growYear(s) {
       s.job.months++;
       s.job.totalMonths++;
       if (s.job.special === 'civil' || (s.job.org && s.job.leader)) s.job.posMonths++;
+      if (s.job.special === 'civil') G.civilMonthlyTick(s, s.job); /* v15 试用期/基层锻炼/级别年限 */
       s.stat.yearsWorked += 1 / 12;
       if (s.job.probation) updateProbation(s, s.job);
       if (s.job) stopUnemploymentOnJob(s);
@@ -5265,7 +5694,7 @@ function growYear(s) {
     }
 
     /* ---- 贪污值过高：纪委 ---- */
-    if (s.st.corr >= 70 && U.chance(0.06)) {
+    if (s.st.corr >= 70 && !(s.job && s.job.special === 'civil') && U.chance(0.06)) { /* v15 公务员统一走年度纪检,避免双套叠加 */
       var loss = Math.round(Math.max(0, s.st.money) * 0.7);
       s.st.money -= loss;
       s.st.corr = U.clamp(s.st.corr - 40, 0, 100);
@@ -5601,6 +6030,40 @@ function growYear(s) {
         addLog(s, 'work', '年度考核不合格，被通报批评。');
         s.st.rep = U.clamp(s.st.rep - 3, -50, 100);
       }
+      /* v15 公务员年度考核等次与奖惩 */
+      if (s.job.special === 'civil' && !s.flags.retired) {
+        var cj = s.job;
+        var grade = cj.perf >= 85 ? '优秀' : cj.perf >= 60 ? '称职' : cj.perf >= 45 ? '基本称职' : '不称职';
+        if (cj.lastDisciplineYear === s.date.y && grade === '优秀') grade = '称职'; /* 受处分当年不得评优 */
+        cj.lastGrade = grade; cj.lastGradeYear = s.date.y;
+        cj.gradeCounts = cj.gradeCounts || {};
+        cj.gradeCounts[grade] = (cj.gradeCounts[grade] || 0) + 1;
+        if (grade === '优秀') {
+          cj.excellentStreak = (cj.excellentStreak || 0) + 1;
+          var award = cj.excellentStreak >= 3 ? '记三等功' : '嘉奖';
+          if (cj.excellentStreak >= 3) cj.excellentStreak = 0;
+          s.honors.push({ name: award, year: s.date.y, age: s.age });
+          s.st.money += Math.round((cj.salary || 0) * 0.5); /* 优秀绩效奖金 */
+          s.st.rep = U.clamp(s.st.rep + 3, -50, 100);
+          addLog(s, 'work', '年度考核优秀，你获得' + award + '，记入干部档案，晋升考察优先。', true);
+        } else {
+          cj.excellentStreak = 0;
+          if (grade === '不称职') {
+            cj.badStreak = (cj.badStreak || 0) + 1;
+            addLog(s, 'work', '年度考核不称职：当年不晋升职务职级' + (cj.badStreak >= 2 ? '，连续两年不称职，组织将你降职级使用。' : '，组织对你诫勉谈话。'), true);
+            if (cj.badStreak >= 2) {
+              cj.badStreak = 0;
+              if (cj.rankI > 0) { cj.rankI--; cj.months = 0; cj.salaryFloor = 0; cj.lv = Math.min(27, (cj.lv || 20) + 1);
+                if (cj.posI >= 0 && cj.rankI < G.CIVIL_POSITIONS[cj.posI].rankNeed) { cj.posI--; cj.posMonths = 0; cj.concurrent = []; }
+                refreshCivilJob(cj); }
+              addLog(s, 'work', '连续两年考核不称职，你被降为' + cj.rankTitle + '，月薪 ' + U.money(cj.salary) + ' 元。', true);
+            }
+          } else if (grade === '基本称职') {
+            cj.badStreak = 0;
+            addLog(s, 'work', '年度考核基本称职，组织提醒你改进工作作风。');
+          } else cj.badStreak = 0;
+        }
+      }
       /* v10 裁员/停滞通道:基层与企业有真实失业风险,体制内基本稳定 */
       if (s.job.special !== 'civil' && s.job.special !== 'biz' && s.job.cat !== 'military' && !s.flags.retired && s.age < 60) {
         var layP = s.job.cat === 'skill' || s.job.cat === 'free' ? 0.028 : s.job.cat === 'enterprise' ? 0.012 : 0.002;
@@ -5673,16 +6136,16 @@ function growYear(s) {
       var payYears = (s.social && s.social.months || 0) / 12;
       var baseRate = s.job.cat === 'gov' ? 0.55 : s.job.cat === 'military' ? 0.65 : 0.45;
       var rate = (s.job.cat === 'gov' || s.job.cat === 'military')
-        ? baseRate * Math.min(1, 0.55 + payYears / 30 * 0.45)
+        ? Math.min(payYears < 10 ? 0.35 : 1, baseRate * Math.min(1, 0.55 + payYears / 30 * 0.45)) /* v15 缴费不足10年替代率封顶35% */
         : Math.min(baseRate, 0.25 + payYears * 0.007); /* v10 养老金与缴费年限挂钩,短缴/未参保明显更低 */
       var pension = payYears < 5 && s.job.cat !== 'gov' && s.job.cat !== 'military'
         ? Math.round(G.livingCost(s.loc.tier) * 0.55) /* 居民养老金 */
         : Math.round(s.job.salary * rate);
-      s.retireJob = { name: s.job.name, rankName: s.job.rankName, cat: s.job.cat, posI: s.job.posI || 0, rankI: s.job.rankI || 0, special: s.job.special || '', concurrent: (s.job.concurrent || []).slice() };
+      s.retireJob = { name: s.job.name, org: s.job.org || s.job.company || '', rankName: s.job.rankName, cat: s.job.cat, posI: typeof s.job.posI === 'number' ? s.job.posI : -1, rankI: s.job.rankI || 0, special: s.job.special || '', orgType: s.job.orgType || '', orgLevel: s.job.orgLevel || 0, posTitle: s.job.posTitle || '', rankTitle: s.job.rankTitle || '', lv: s.job.lv || 0, salary: s.job.salary || 0, pension: pension, concurrent: (s.job.concurrent || []).slice() };
       s.job = null;
       s.phase = 'retired';
       s.pension = pension;
-      addLog(s, 'work', '你办理了退休手续，每月领取养老金约 ' + U.money(pension) + ' 元。', true);
+      addLog(s, 'work', '你办理了退休手续' + (s.retireJob.special === 'civil' ? '，以' + s.retireJob.org + '·' + s.retireJob.rankName + '退休' : '') + '，每月领取养老金约 ' + U.money(pension) + ' 元（缴费年限约' + Math.round(payYears) + '年，替代率约' + Math.round(rate * 100) + '%）。退休后可在「退休生活」中安排返聘等活动。', true);
     }
 
     if (s.age >= 100) return die(s, '寿终正寝');
@@ -6326,7 +6789,7 @@ function growYear(s) {
       list.push({ k: 'mil_track', n: '选择军旅发展路径', d: '指挥 / 技术 / 政工 / 后勤 / 纪检' });
       if (s.job.lastDrillYear !== s.date.y) list.push({ k: 'mil_drill', n: '参加演训比武', d: '争取军功与嘉奖，提升晋升考核' });
     }
-    if (!s.job && G.canCivilExam(s)) list.push({ k: 'civil', n: '报考公务员', d: '国考竞争85:1/县乡12:1 · 已报' + ensureV4(s).civilAttempts + '次 · 备考积累' + ensureV4(s).civilPrep + '点' });
+    if (G.canCivilExam(s)) list.push({ k: 'civil', n: s.job ? '在职报考公务员' : '报考公务员', d: '国考竞争85:1/县乡12:1 · 已报' + ensureV4(s).civilAttempts + '次 · 备考积累' + ensureV4(s).civilPrep + '点' });
     if (s.job && s.job.special === 'civil') list.push({ k: 'integrity', n: '廉政自查', d: '当前廉政风险 ' + Math.round(s.st.corr) + '/100 · 主动说明问题可降风险' });
     if (!s.job && s.age >= 18 && s.age <= 26) list.push({ k: 'enlist', n: '应征入伍', d: '18—26岁 · 义务兵体质≥35（当前' + Math.round(s.attrs.con) + '）· 高中/中专学历可报' + (s.attrs.con < 35 ? ' · 未达标可体能训练后复检' : (G.eduRank(s) >= 5 && s.attrs.con >= 40 ? ' · 可直招军官' : ' · 义务兵通道')) }); /* v10 */
     if (!s.job && s.age >= 18 && !s.biz) {
@@ -6335,7 +6798,8 @@ function growYear(s) {
       else if (s.st.money >= (s.flags.bizFailCount ? 50000 : 80000)) list.push({ k: 'startbiz', n: s.flags.bizFailCount ? '东山再起（再次创业）' : '自主创业', d: s.flags.bizFailCount ? '失败经验加成 · 小额担保贷款启动资金打七折' : '用自有资金创业（≥8万元）' });
     }
     if (s.age >= 18 && !G.hasCert(s, '驾驶证')) list.push({ k: 'license', n: '考驾照', d: 'C1 驾驶证 · 需年满18岁' });
-    if (s.job && s.job.special === 'civil' && s.job.posI >= 0) list.push({ k: 'transfer', n: '申请平级调任', d: '换一个单位积累履历' });
+    if (s.job && s.job.special === 'civil' && !G.civilIsLeadingPost(s.job)) list.push({ k: 'transfer', n: '申请平级调任', d: '换一个单位积累履历（任现职务年限重新计算，每年一次）' });
+    if (s.job && s.job.special === 'civil' && !s.job.civilProbation) list.push({ k: 'civil_second', n: '挂职 / 借调交流', d: '到基层或上级机关锻炼，积累履历' });
     if (s.job && s.job.cat === 'military') {
       if (s.job.id === 'soldier' && s.age <= 23 && G.eduRank(s) >= 3) list.push({ k: 'mil_exam', n: '报考军校（提干）', d: '需23岁以下 · 高中以上' });
       var canTransfer = s.job.id === 'officer' ? s.job.rankI >= 2 : s.job.rankI >= 4;
@@ -6437,23 +6901,15 @@ function growYear(s) {
     if (k === 'transfer_civil') return transferCivil(s);
     if (k === 'resign') {
       if (!s.job) return;
-      var was = s.job.name;
+      G.snapshotJob(s); /* v15 辞职保留曾任职务快照 */
+      var was = s.job.special === 'civil' ? '公务员（' + s.job.org + '·' + s.job.rankName + '）' : s.job.name;
       s.job = null;
       s.phase = 'work';
       addLog(s, 'work', '你辞去了' + was + '的工作。', true);
       return;
     }
-    if (k === 'transfer') {
-      var orgs = G.CIVIL_ORGS[s.job.orgLevel || 2];
-      var cand = orgs.filter(function (o) { return o !== s.job.org; });
-      if (!cand.length) return;
-      var newOrg = U.pick(cand);
-      var old = s.job.org;
-      s.job.org = newOrg;
-      s.job.months = 0;
-      addLog(s, 'work', '你从' + old + '平级调任至' + newOrg + '，职级不变。', true);
-      return;
-    }
+    if (k === 'transfer') { G.civilLateralTransfer(s); return; }
+    if (k === 'civil_second') return G.civilSecondment(s);
     if (k === 'claim_unemployment') return G.claimUnemployment(s);
     if (k === 'upgrade_degree') return G.startUpgrade(s);
     if (k === 'self_study') return G.startSelfStudy(s);

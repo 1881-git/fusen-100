@@ -323,14 +323,7 @@
     if (!s.job || s.job.special !== 'civil' || s.flags.retired) return;
     var v = ensureV6(s);
     var type = unitType(s);
-    /* 年度考核汇总（日志，不弹窗） */
-    var perf = s.job.perf != null ? s.job.perf : 70;
-    var grade = perf >= 88 ? '优秀' : perf >= 75 ? '称职' : perf >= 60 ? '基本称职' : '不称职';
-    if (grade === '优秀') { s.st.rep = U.clamp(s.st.rep + 2, -50, 100); v.kpiBonus = (v.kpiBonus || 0) + 1; }
-    if (grade === '不称职') s.st.rep = U.clamp(s.st.rep - 3, -50, 100);
-    log(s, 'gov', '【年度考核】' + (s.job.org || '单位') + '年度考核结果：' + grade + '（绩效 ' + perf + ' 分）。' +
-      (grade === '优秀' ? '你在考核中脱颖而出，晋升竞争力增强。' : grade === '不称职' ? '领导找你谈了话，要打起精神了。' : ''));
-    v.govLogs++;
+    /* v15 年度考核等次统一由 engine 结算,此处只做单位日常日志,避免双口径 */
     /* 单位日常日志增密 */
     if (U.chance(0.75)) {
       log(s, 'gov', '【' + UNIT_CN[type] + '】' + U.pick(UNIT_LOGS[type] || UNIT_LOGS.general));
