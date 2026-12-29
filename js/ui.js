@@ -116,13 +116,25 @@
     $('goal-body').innerHTML = html;
   }
 
+  /* 身份文案：婴儿/学生不再显示「待业」 */
+  function jobStatusText(s) {
+    if (s.job) return (s.job.org || s.job.company || '') + ' · ' + s.job.rankName +
+      (s.job.concurrent && s.job.concurrent.length ? '（兼' + s.job.concurrent.join('、') + '）' : '');
+    if (s.flags.retired) return '已退休';
+    if (s.biz) return '经营' + s.biz.typeName;
+    if (s.age < 3) return '婴幼儿';
+    if (s.phase === 'preschool') return '幼儿园在读';
+    if (G.isStudent(s)) return '在校就读';
+    if (s.age < 16) return '未成年';
+    return '待业';
+  }
+
   /* ---------------- 人生主视图 ---------------- */
   function renderLife() {
     var s = G.state;
     var eduLine = s.edu.uni ? (s.edu.uni + ' · ' + s.edu.major + ' · ' + s.edu.degree)
       : (s.edu.school ? (s.edu.school + ' · ' + s.edu.level) : (s.edu.degree === '无' ? '尚未入学' : s.edu.degree));
-    var jobLine = s.job ? ((s.job.org || s.job.company || '') + ' · ' + s.job.rankName +
-      (s.job.concurrent.length ? '（兼' + s.job.concurrent.join('、') + '）' : '')) : (s.flags.retired ? '已退休' : '待业');
+    var jobLine = jobStatusText(s);
     var lastStory = s.log.length ? s.log[0].text : '';
 
     $('life-hero').innerHTML =
@@ -131,7 +143,7 @@
       '<div class="hero-avatar"><img src="' + G.avatar(s.name) + '" alt="头像" /></div>' +
       '<div class="hero-id">' +
       '<div class="hero-name">' + esc(s.name) + '<button class="name-edit" data-act="rename">改名</button></div>' +
-      '<div class="hero-meta">' + s.gender + ' · ' + s.age + ' 岁 · ' + esc(s.loc.province) + esc(s.loc.city) + esc(s.loc.county) +
+      '<div class="hero-meta">' + s.gender + ' · ' + s.age + ' 岁 · ' + esc(G.locName(s)) +
       ' · ' + esc(s.fam.clsName) + '（' + esc(s.fam.structName) + '）</div>' +
       '<div class="hero-meta">' + esc(eduLine) + '</div>' +
       '<div class="hero-meta">' + esc(jobLine) + '</div>' +
@@ -543,13 +555,13 @@
       html += '<div class="card"><div class="card-head"><h3>失业补助</h3><div class="card-tools"><span class="tag ' + (u.applied && !u.stopped ? 'green' : '') + '">' + (u.stopped ? '已停止' : (u.applied ? '已申领' : '待申领')) + '</span></div></div>';
       html += '<div class="kv-grid">' +
         kv('毕业年份', u.gradYear + ' 年') +
-        kv('补助标准', '50 万元 / 年') +
+        kv('补助标准', '约 ¥' + U.money(G.unemploymentAmount(s)) + ' / 年（按当地生活成本折算）') +
         kv('可领年限', '最多 3 年（已领 ' + (u.paidYears || 0) + ' 年 · 剩余 ' + (u.yearsLeft || 0) + ' 年）') +
         kv('累计领取', '¥' + U.money(u.total || 0)) +
         kv('当前状态', u.stopped ? '找到工作，补助已停止' : (u.applied ? '按年发放，找到工作即停' : '毕业后 1 年内可申领')) +
         '</div>';
-      if (uc.ok) html += '<div class="fin-actions" style="margin-top:10px"><button class="btn btn-sm btn-primary" data-act="do-action" data-k="claim_unemployment">' + (u.applied ? '领取本年度失业补助（50万）' : '申领失业补助（50万/年）') + '</button></div>';
-      html += '<div class="note" style="margin-top:6px">' + esc(uc.ok ? '毕业后 1 年内可申领：50 万元/年，最多持续 3 年；找到工作后不可再领取，在校就读期间停发。' : uc.msg) + '</div></div>';
+      if (uc.ok) html += '<div class="fin-actions" style="margin-top:10px"><button class="btn btn-sm btn-primary" data-act="do-action" data-k="claim_unemployment">' + (u.applied ? '领取本年度失业补助' : '申领失业补助') + '</button></div>';
+      html += '<div class="note" style="margin-top:6px">' + esc(uc.ok ? '毕业后 1 年内可申领：每年约 ¥' + U.money(G.unemploymentAmount(s)) + '（当地生活成本的 55%×12），最多持续 3 年；找到工作后不可再领取，在校就读期间停发。' : uc.msg) + '</div></div>';
     }
     /* 大专专升本入口 */
     if ((s.edu.degree === '大专' || s.edu.degree === '专科') && !G.isStudent(s) && !s.flags.retired) {
@@ -869,12 +881,12 @@
   /* ---------------- 个人档案 ---------------- */
   function renderProfile() {
     var s = G.state;
-    var finalTitle = s.job ? s.job.rankName : (s.flags.retired ? '退休人员' : '待业');
+    var finalTitle = s.job ? s.job.rankName : jobStatusText(s);
     var html = '<div class="card"><div class="card-head"><h3>个人主页</h3></div>' +
       '<div class="hero" style="border:0;padding:0;background:none;box-shadow:none">' +
       '<div class="hero-top"><div class="hero-avatar" style="width:64px;height:64px;font-size:28px"><img src="' + G.avatar(s.name) + '" alt="头像" /></div>' +
       '<div class="hero-id"><div class="hero-name" style="font-size:26px">' + esc(s.name) + '<button class="name-edit" data-act="rename">改名</button></div>' +
-      '<div class="hero-meta">' + s.gender + ' · ' + s.age + ' 岁 · ' + esc(s.loc.province) + esc(s.loc.city) + esc(s.loc.county) + '</div>' +
+      '<div class="hero-meta">' + s.gender + ' · ' + s.age + ' 岁 · ' + esc(G.locName(s)) + '</div>' +
       '<div class="hero-meta">' + esc(finalTitle) + ' · ' + esc(s.edu.degree) + (s.edu.major ? ' · ' + esc(s.edu.major) : '') + '</div>' +
       '</div></div></div></div>';
 

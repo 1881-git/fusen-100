@@ -86,6 +86,36 @@
   }
   G.applyFx = applyFx;
 
+  /* 数值变化文案：选项/事件结算后写进日志，让玩家看见收益与代价 */
+  var FX_CN = { int: '智力', con: '体质', cha: '魅力', eq: '情商', mor: '品德', luck: '运气',
+    hp: '健康', stress: '压力', rep: '声誉', corr: '廉政风险', credit: '学分', rel: '感情' };
+  function fxText(fx) {
+    if (!fx) return '';
+    var parts = [];
+    for (var k in FX_CN) {
+      if (fx[k]) {
+        var v = Math.round(fx[k] * 10) / 10;
+        parts.push(FX_CN[k] + (v > 0 ? '+' : '') + v);
+      }
+    }
+    if (fx.money) parts.push('现金' + (fx.money > 0 ? '+' : '-') + '¥' + U.money(Math.abs(fx.money)));
+    return parts.length ? '【变化】' + parts.join('、') + '。' : '';
+  }
+  G.fxText = fxText;
+
+  /* 地名拼接去重：直辖市省市同名只写一次（如北京市东城区，而非北京市北京市东城区） */
+  G.placeName = function (prov, city, county) {
+    var parts = [];
+    [prov, city, county].forEach(function (x) {
+      if (x && parts.indexOf(x) < 0) parts.push(x);
+    });
+    return parts.join('');
+  };
+  G.locName = function (s) {
+    if (!s || !s.loc) return '';
+    return G.placeName(s.loc.prov || s.loc.province, s.loc.city, s.loc.county);
+  };
+
   /* ---------------- 初始金融账户 ---------------- */
   function newFinance() {
     var f = { loans: [], stocks: {}, mkt: {}, mktChg: {}, houses: [], cars: [], loanSeq: 1, houseSeq: 1, carSeq: 1, consumed: {} };
@@ -241,7 +271,7 @@
       }
     }
 
-    addLog(s, 'family', '你在' + org.province + org.city + org.county + '出生，' +
+    addLog(s, 'family', '你在' + G.placeName(org.province, org.city, org.county) + '出生，' +
       (struct.key === 'orphan' ? '被送到' + s.fam.institution + '。' : '出生在' + cls.name + '（' + struct.name + '）。'), true);
     addLog(s, 'family', '父亲' + (s.fam.father ? s.fam.father.name + '，' + s.fam.father.job : '不详') +
       '；母亲' + (s.fam.mother ? s.fam.mother.name + '，' + s.fam.mother.job : '不详') + '。');
@@ -481,8 +511,9 @@
       }
       var evBoost = '';
       if (p.logTag === 'event' && U.chance(0.72)) evBoost = randomEventAttrBoost(s);
-      if (opt && opt.res) addLog(s, p.logTag || 'event', opt.res + (evBoost ? ' ' + evBoost : ''));
-      else if (evBoost) addLog(s, 'event', evBoost);
+      var fxNote = opt ? fxText(opt.fx) : '';
+      if (opt && opt.res) addLog(s, p.logTag || 'event', opt.res + (fxNote ? ' ' + fxNote : '') + (evBoost ? ' ' + evBoost : ''));
+      else if (fxNote || evBoost) addLog(s, 'event', (fxNote + ' ' + evBoost).trim());
       if (opt && typeof opt.onPick === 'function') opt.onPick();
       if (p.onPick) p.onPick(idx, opt);
       return;
@@ -494,7 +525,7 @@
       if (op) {
         if (op.fx) applyFx(s, op.fx);
         var dBoost = randomEventAttrBoost(s);
-        addLog(s, ev.cat || 'event', '【' + ev.title + '】' + (op.res || op.t) + ' ' + dBoost);
+        addLog(s, ev.cat || 'event', '【' + ev.title + '】' + (op.res || op.t) + (fxText(op.fx) ? ' ' + fxText(op.fx) : '') + ' ' + dBoost);
       }
       p.idx++;
       if (p.idx >= p.events.length) {
@@ -522,22 +553,58 @@
     for (var k in cls.raise.fx) fx[k] = cls.raise.fx[k] * care * 2.4 * U.rand(0.85, 1.15);
     var schoolBonus = s.edu.tier ? (4 - s.edu.tier) * 0.35 : 0;
     fx.int = (fx.int || 0) + schoolBonus;
+    /* 运气也有成长途径：童年每年有机会积累一点好运 */
+    if (U.chance(0.35)) fx.luck = (fx.luck || 0) + Math.round(U.rand(0.1, 0.4) * 10) / 10;
     applyFx(s, fx);
 
-    var txt = U.pick(cls.raise.texts);
-    addLog(s, 'family', txt);
+    /* 家庭叙事：按年龄过滤（幼儿不出现作业/考试），且同一条不重复刷屏；
+       「家里换了台新电视」这类一次性生活事件一生只出现一次 */
+    var raisePool = cls.raise.texts.filter(function (t) {
+      if (s.age < 6 && /作业|考了|补习班|学费|资料费|放学|签字/.test(t)) return false;
+      return true;
+    });
+    if (!raisePool.length) raisePool = cls.raise.texts.slice();
+    var raiseSeen = s.flags.raiseSeen || (s.flags.raiseSeen = []);
+    var raiseFresh = raisePool.filter(function (t) { return raiseSeen.indexOf(t) < 0; });
+    if (!raiseFresh.length) {
+      /* 池子轮完一遍后重置，但一次性事件永久保留在已见列表里 */
+      s.flags.raiseSeen = raiseSeen = raiseSeen.filter(function (t) { return /新电视/.test(t); });
+      raiseFresh = raisePool.filter(function (t) { return raiseSeen.indexOf(t) < 0; });
+      if (!raiseFresh.length) raiseFresh = raisePool;
+    }
+    var txt = U.pick(raiseFresh);
+    raiseSeen.push(txt);
+    addLog(s, 'family', txt + (fxText(fx) ? ' ' + fxText(fx) : ''));
 
     if (U.chance(0.72)) {
       var pool = G.CHILD_EVENTS;
       if (struct.key === 'orphan') pool = G.ORPHAN_EVENTS.concat(G.CHILD_EVENTS);
       else if (struct.key === 'single') pool = G.SINGLE_EVENTS.concat(G.CHILD_EVENTS);
-      var ev = U.pick(pool);
-      applyFx(s, ev.fx);
-      addLog(s, ev.tag || 'event', ev.t);
+      /* 按年龄过滤；once 事件（如爷爷去世）一生只触发一次；避免与上一年原样重复 */
+      pool = pool.filter(function (e) {
+        if (e.minAge != null && s.age < e.minAge) return false;
+        if (e.maxAge != null && s.age > e.maxAge) return false;
+        if (e.once && s.flags['childOnce_' + (e.id || e.t)]) return false;
+        return true;
+      });
+      var freshPool = pool.filter(function (e) { return e.t !== s.flags.lastChildEvent; });
+      if (freshPool.length) pool = freshPool;
+      if (pool.length) {
+        var ev = U.pick(pool);
+        if (ev.once) s.flags['childOnce_' + (ev.id || ev.t)] = true;
+        s.flags.lastChildEvent = ev.t;
+        applyFx(s, ev.fx);
+        if (ev.honor && s.honors) s.honors.push({ name: ev.honor, year: s.date.y, age: s.age });
+        addLog(s, ev.tag || 'event', ev.t + (fxText(ev.fx) ? ' ' + fxText(ev.fx) : ''));
+      }
     }
     s.st.money = Math.max(0, s.st.money);
     var spend = G.eduSpendPerYear(cls, struct, s.loc.tier);
     s.fam.eduSpend = spend;
+    /* 未成年支出走家庭账户：给出年度明细，个人现金不被生活费扣成负数 */
+    var famYearCost = spend + G.livingCost(s.loc.tier) * 12;
+    addLog(s, 'family', '【家庭收支】' + s.age + '岁这一年，家里为你支出生活与教育约 ¥' + U.money(famYearCost) +
+      '（教育投入 ¥' + U.money(spend) + ' + 生活开支 ¥' + U.money(G.livingCost(s.loc.tier) * 12) + '），由家庭账户承担。');
   }
 
   /* ---------------- 中考 / 高考（真实考题，按答题计分） ---------------- */
@@ -576,7 +643,7 @@
       s.edu.stageStart = s.date.y;
       s.phase = 'high';
       if (score >= 460) {
-        addLog(s, 'edu', '你被' + schoolName + '录取，' + (score >= 570 ? '这是县里最好的高中。' : '开始了高中生活。'), true);
+        addLog(s, 'edu', '你被' + schoolName + '录取，' + (score >= 570 ? '这是当地最好的高中。' : '开始了高中生活。'), true);
       } else {
         s.edu.track = '中专';
         addLog(s, 'edu', '你进入' + s.edu.school + '，开始学一门技术。', true);
@@ -762,6 +829,14 @@
   /* ---------------- 大学学期 ---------------- */
   function runSemester(s) {
     s.edu.semIndex++;
+    /* 学期收支明细：学费按学校层次收取，生活费/家庭支持在月度结算中发生，这里汇总说明 */
+    var tuition = { 1: 5000, 2: 5000, 3: 6000, 4: 8000, 5: 9000, 6: 10000 }[s.edu.uniTier] || 6000;
+    if (s.edu.stage === 'grad') tuition = Math.round(tuition * 1.6);
+    s.st.money -= tuition;
+    var semLiving = G.livingCost(s.loc.tier) * 6;
+    var semSupport = Math.round(G.studentSupport(s) * 6);
+    addLog(s, 'edu', '【学期收支】第' + s.edu.semIndex + '学期学费 ¥' + U.money(tuition) + '，生活开支约 ¥' + U.money(semLiving) +
+      '，家庭支持约 ¥' + U.money(semSupport) + '，净支出约 ¥' + U.money(tuition + semLiving - semSupport) + '。');
     var effort = s.flags.studyMode || 'normal';
     var gainMap = { hard: 10, normal: 7, slack: 4 };
     var gain = gainMap[effort] + Math.round(s.attrs.int / 25) + (s.flags.club === '专业社团' ? 1 : 0);
@@ -840,11 +915,17 @@
     };
   }
 
-  /* ---------- 失业补助：毕业1年内可申领，50万元/年，最多3年，找到工作即停 ---------- */
+  /* ---------- 失业补助：毕业1年内可申领，最多3年，找到工作即停 ----------
+     金额与当地生活成本挂钩：每月按当地生活成本的 55% 发放、按年结算，
+     一线城市约 ¥2.77 万/年、地级市约 ¥1.45 万/年，低于应届年薪，避免躺平套利。 */
+  G.unemploymentAmount = function (s) {
+    var tier = (s && s.loc && s.loc.tier) || 3;
+    return Math.round(G.livingCost(tier) * 0.55) * 12;
+  };
   function initUnemployment(s) {
     if (!s || G.eduRank(s) < 4) return;
     s.unemployment = { gradYear: s.date.y, applied: false, yearsLeft: 3, paidYears: 0, total: 0, lastPaidYear: 0, stopped: false, everEmployed: false };
-    addLog(s, 'work', '毕业登记：毕业后 1 年内可申领失业补助，每年 50 万元，最多持续 3 年；找到工作后不可领取。可在「主动行动」中申领。');
+    addLog(s, 'work', '毕业登记：毕业后 1 年内可申领失业补助，每年约 ¥' + U.money(G.unemploymentAmount(s)) + '（按当地生活成本折算），最多持续 3 年；找到工作后不可领取。可在「主动行动」中申领。');
   }
   function stopUnemploymentOnJob(s) {
     var u = s && s.unemployment;
@@ -861,14 +942,14 @@
     if (s.job) { stopUnemploymentOnJob(s); return 0; }
     if (!u.applied || u.stopped || G.isStudent(s) || u.yearsLeft <= 0) return 0;
     if (u.lastPaidYear === s.date.y) return 0;
-    var amount = 500000;
+    var amount = G.unemploymentAmount(s);
     s.st.money += amount;
     u.total = (u.total || 0) + amount;
     u.paidYears = (u.paidYears || 0) + 1;
     u.yearsLeft = Math.max(0, (u.yearsLeft || 0) - 1);
     u.lastPaidYear = s.date.y;
-    addLog(s, 'work', (auto ? '年度发放：' : '') + '你领取失业补助 50 万元（已领 ' + u.paidYears + '/3 年，剩余 ' + u.yearsLeft + ' 年）。' + (u.yearsLeft === 0 ? '三年补助已领满。' : ''), true);
-    if (!auto && G.toast) G.toast('领取失业补助 50 万元！', 'good');
+    addLog(s, 'work', (auto ? '年度发放：' : '') + '你领取失业补助 ¥' + U.money(amount) + '（已领 ' + u.paidYears + '/3 年，剩余 ' + u.yearsLeft + ' 年）。' + (u.yearsLeft === 0 ? '三年补助已领满。' : ''), true);
+    if (!auto && G.toast) G.toast('领取失业补助 ¥' + U.money(amount) + '！', 'good');
     return amount;
   }
   G.canClaimUnemployment = function (s) {
@@ -881,10 +962,10 @@
     if (u.yearsLeft <= 0) return { ok: false, msg: '失业补助已领满 3 年' };
     if (!u.applied) {
       if (s.date.y - u.gradYear > 1) return { ok: false, msg: '已超过毕业后 1 年的申领期限' };
-      return { ok: true, initial: true, msg: '毕业后1年内可申领：50万元/年，最多3年，找到工作即停' };
+      return { ok: true, initial: true, msg: '毕业后1年内可申领：约 ¥' + U.money(G.unemploymentAmount(s)) + '/年，最多3年，找到工作即停' };
     }
     if (u.lastPaidYear === s.date.y) return { ok: false, msg: '本年度失业补助已领取' };
-    return { ok: true, initial: false, msg: '可领取本年度 50 万元，剩余 ' + u.yearsLeft + ' 年' };
+    return { ok: true, initial: false, msg: '可领取本年度约 ¥' + U.money(G.unemploymentAmount(s)) + '，剩余 ' + u.yearsLeft + ' 年' };
   };
   G.claimUnemployment = function (s) {
     s = s || G.state;
@@ -893,7 +974,7 @@
     var u = s.unemployment;
     if (!u.applied) {
       u.applied = true;
-      addLog(s, 'work', '你办理了失业登记，开始领取失业补助：每年 50 万元，最多 3 年；找到工作后停止发放。', true);
+      addLog(s, 'work', '你办理了失业登记，开始领取失业补助：每年约 ¥' + U.money(G.unemploymentAmount(s)) + '，最多 3 年；找到工作后停止发放。', true);
     }
     payUnemployment(s, false);
     return true;
@@ -3915,6 +3996,7 @@
   }
 
   function doPromote(s, job, next) {
+    var oldSalary = job.salary || 0;
     job.rankI++;
     job.rankName = next.n;
     job.months = 0;
@@ -3926,6 +4008,8 @@
     } else {
       job.salary = Math.round(next.pay * G.wageFactor(s.loc.tier));
     }
+    /* 晋升绝不降薪：职级表算出的新薪若低于现薪，至少在现薪基础上上浮 5% */
+    if (oldSalary > 0) job.salary = Math.max(job.salary, Math.round(oldSalary * 1.05));
     job.leader = isLeaderTitle(next.n);
     addLog(s, 'work', '你晋升为' + job.rankName + '，月薪 ' + U.money(job.salary) + ' 元。', true);
     s.jobHistory.push({ year: s.date.y, text: '晋升：' + job.rankName });
@@ -3933,6 +4017,17 @@
       addLog(s, 'work', '你已步入高级将领行列。', true);
     }
   }
+
+  /* 在校家庭支持（元/月）：大学/研究生阶段家里每月补贴生活费，
+     按家庭收入分档；孤儿院长大则有助学金兜底。 */
+  G.studentSupport = function (s) {
+    if (!s || (s.phase !== 'college' && s.phase !== 'grad')) return 0;
+    var cost = G.livingCost(s.loc.tier);
+    if (s.fam && s.fam.structKey === 'orphan') return Math.round(cost * 0.5);
+    var inc = (s.fam && s.fam.income) || 0;
+    var ratio = inc >= 400000 ? 0.9 : inc >= 150000 ? 0.75 : inc >= 60000 ? 0.55 : 0.3;
+    return Math.round(cost * ratio);
+  };
 
   /* ==========================================================
      月度结算
@@ -3982,6 +4077,8 @@
         s.marriage.jointTotal = (s.marriage.jointTotal || 0) + spInc;
       }
     }
+    /* 在校家庭支持并入当月收入 */
+    income += G.studentSupport(s);
     var interest = Math.round(Math.max(0, s.st.money) * G.FIN.depositRate / 12);
     s.st.money += income + interest;
 
@@ -4026,15 +4123,31 @@
     /* ---- 生活开支 ---- */
     var familyCost = s.marriage ? cost * 0.55 : 0;
     var childCost = (s.children || []).length * cost * 0.45;
-    s.st.money -= (cost + familyCost + childCost);
+    if (s.age < 18 && !s.job && !s.biz && !s.marriage) {
+      /* 未成年：生活开支由家庭账户承担，个人现金不扣成负数（年度明细见 growYear 日志） */
+      s.fam.childCostTotal = (s.fam.childCostTotal || 0) + cost;
+      if (s.st.money < 0) s.st.money = 0;
+    } else {
+      s.st.money -= (cost + familyCost + childCost);
+    }
 
-    /* ---- 健康与压力 ---- */
+    /* ---- 健康与压力：随工作/学业/年龄真实变化，不再恒定 100/0 ---- */
     var age = s.age;
-    var hpHit = age > 50 ? (age - 50) * 0.008 : 0;
-    if (s.st.stress > 80) hpHit += (s.st.stress - 80) * 0.012;
-    var hpGain = (s.st.stress < 55 ? 0.7 : 0.2) * (age < 45 ? 1.4 : 1);
+    var stressDelta = -1.6;
+    if (s.biz) stressDelta += 2.0;
+    else if (s.job) stressDelta += age > 30 ? 1.75 : 1.65;
+    else if (s.phase === 'college' || s.phase === 'grad') stressDelta += 1.4;
+    else if (age >= 18 && !s.flags.retired) stressDelta += 1.3;
+    if (s.flags.retired) stressDelta -= 1.2;
+    if (s.st.money < 0) stressDelta += 0.4;
+    /* 压力越高自我调节越强，避免单调冲到 100 把人压垮 */
+    if (s.st.stress > 60) stressDelta -= (s.st.stress - 60) * 0.02;
+    s.st.stress = U.clamp(s.st.stress + stressDelta, 0, 100);
+    var hpHit = age > 50 ? (age - 50) * 0.006 : 0;
+    if (s.st.stress > 70) hpHit += (s.st.stress - 70) * 0.006;
+    if (s.attrs.con < 35) hpHit += 0.05;
+    var hpGain = (s.st.stress < 40 ? 0.5 : s.st.stress < 70 ? 0.32 : 0.15) * (age < 45 ? 1.2 : 0.8);
     s.st.hp = U.clamp(s.st.hp - hpHit + hpGain, 0, 100);
-    s.st.stress = U.clamp(s.st.stress - 1.6 + (s.job && age > 30 ? 0.6 : 0), 0, 100);
 
     /* ---- 婚外情风险 ---- */
     if (s.affair) {
@@ -4204,6 +4317,12 @@
       s.st.money -= U.int(10000, 80000);
     }
 
+    /* 成年后运气也有成长途径：每年有机会积累一点好运，并写明变化 */
+    if (s.age >= 16 && U.chance(0.35)) {
+      var luckGain = Math.round(U.rand(0.1, 0.4) * 10) / 10;
+      applyFx(s, { luck: luckGain });
+      addLog(s, 'event', U.pick(['这一年顺顺当当，运气悄悄攒下了一点。', '今年遇到的贵人不少，事事有人搭把手。', '这一年没什么大风浪，平平安安就是福。', '今年几次化险为夷，你觉得自己的运气在变好。']) + ' 【变化】运气+' + luckGain + '。');
+    }
     /* 随机年度事件（含职业专属事件，加权抽取） */
     if (s.age >= 16 && U.chance(0.5)) {
       var ev = pickEvent(s, false);
@@ -4297,7 +4416,7 @@
     s.phase = 'dead';
     s.deathYear = s.date.y;
     s.deathCause = reason;
-    var finalJob = s.job ? s.job.rankName : (s.flags.retired ? '退休' : (s.biz ? '经营' + s.biz.typeName : '无'));
+    var finalJob = s.job ? s.job.rankName : (s.flags.retired ? '退休' : (s.biz ? '经营' + s.biz.typeName : (s.age < 16 ? '未成年' : (G.isStudent(s) ? '在校学生' : '无'))));
     addLog(s, 'family', '你在' + s.age + '岁这年' + reason + '，人生落幕。', true);
     var nw = G.netWorth(s);
     var gl = s.generation || 1;
@@ -4321,7 +4440,7 @@
       kind: 'death', eyebrow: '人 生 终 章', title: s.name + ' · 享年 ' + s.age + ' 岁',
       summary: {
         reason: reason, age: s.age, birthYear: s.born.y, deathYear: s.date.y,
-        place: s.loc.province + s.loc.city + s.loc.county,
+        place: G.locName(s),
         degree: s.edu.degree || '无', finalJob: finalJob,
         netWorth: nw, honors: s.honors.length, marriage: s.marriage ? s.marriage.name : '',
         children: s.children.length, score: score, title: title,
@@ -4369,6 +4488,8 @@
   /* ---------------- 16 岁决策 ---------------- */
   function check16(s) {
     if (s.age < 16 || s.flags.decided16) return;
+    /* 已有弹窗（如死亡总结）或已去世时不覆盖，留待弹窗处理完再触发 */
+    if (s.dead || s.pending) return;
     s.flags.decided16 = true;
     if (s.phase === 'dropout' || s.phase === 'work' || s.phase === 'vocational' || s.phase === 'tech') return;
     if (s.edu.stage === 'vocational' || s.edu.stage === 'tech') return;
@@ -4599,7 +4720,7 @@
 
     if (s.unemployment) {
       var uc = G.canClaimUnemployment(s);
-      if (uc.ok) list.push({ k: 'claim_unemployment', n: uc.initial ? '申领失业补助' : '领取本年度失业补助', d: uc.msg + ' · 50万元/年 · 找到工作即停' });
+      if (uc.ok) list.push({ k: 'claim_unemployment', n: uc.initial ? '申领失业补助' : '领取本年度失业补助', d: uc.msg + ' · 找到工作即停' });
     }
     if ((s.edu.degree === '大专' || s.edu.degree === '专科') && !G.isStudent(s) && !s.flags.retired) {
       list.push({ k: 'upgrade_degree', n: '专升本（全日制2年）', d: '大专升本科 · 毕业后本科学历、校招薪资更高（在职需辞职）' });

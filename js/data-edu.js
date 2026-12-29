@@ -17,7 +17,7 @@
     var pool = G.SCHOOL_PREFIX[level] || G.SCHOOL_PREFIX.primary;
     var idx = tier <= 2 ? 0 : (tier === 3 ? 2 : pool.length - 1);
     var base = county.replace(/[区县市旗]$/, '');
-    if (level === 'senior' && tier === 1) return base + '一中（' + (county.indexOf('市') >= 0 ? '市' : '县') + '重点）';
+    if (level === 'senior' && tier === 1) return base + '一中（' + (/区$/.test(county) ? '区' : /市$/.test(county) ? '市' : '县') + '重点）';
     return county.replace(/(区|县|市|旗)$/, '') + pool[idx];
   };
 
