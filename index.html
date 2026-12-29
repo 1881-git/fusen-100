@@ -4,20 +4,23 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>浮生百年 · 人生模拟器</title>
-<meta name="description" content="从出生到百岁的中文人生模拟器：出身家庭、省市县出生地、文理分科、高考志愿、本科大专、考公参军、职级晋升、婚育养老。" />
-<link rel="stylesheet" href="css/style.css?v=17" />
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%23F6F0E4'/%3E%3Ctext x='50' y='70' font-size='56' text-anchor='middle' fill='%238C6A4B'%3E%E7%94%9F%3C/text%3E%3C/svg%3E" />
+<meta name="description" content="从出生到百岁的中文人生模拟器：出身家庭、省市县出生地、文理分科、高考志愿、本科大专、自考成人大学、考公参军、职级晋升、婚育养老。" />
+<link rel="stylesheet" href="css/style.css?v=18" />
+<link rel="stylesheet" href="css/theme-v18.css?v=18" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%231f3a33'/%3E%3Ctext x='50' y='70' font-size='54' text-anchor='middle' fill='%23e6c88b'%3E%E7%94%9F%3C/text%3E%3C/svg%3E" />
 </head>
 <body>
 <noscript><div class="fatal-note">当前浏览器禁用了 JavaScript，游戏无法运行。请开启后刷新。</div></noscript>
 <div id="fatal" style="display:none;position:fixed;left:0;top:0;right:0;z-index:99;background:#8c4438;color:#fff5ec;font-size:13px;line-height:1.7;padding:10px 16px;text-align:center;"></div>
-<div id="boot" style="position:fixed;left:0;top:0;right:0;bottom:0;z-index:50;display:flex;align-items:center;justify-content:center;background:#f7f1e4;background-image:radial-gradient(900px 500px at 50% 20%,#fffaf1 0%,rgba(255,250,241,0) 70%),linear-gradient(180deg,#f8f2e6 0%,#efe5d1 100%);">
-  <div style="text-align:center;max-width:560px;padding:0 24px;color:#3a332a;font-family:'Noto Serif SC','Songti SC',serif;">
-    <h1 style="margin:0 0 10px;font-size:54px;letter-spacing:.34em;text-indent:.34em;font-weight:600;color:#4a3f31;">浮生百年</h1>
-    <p style="margin:0 0 34px;font-size:13px;letter-spacing:.22em;color:#8d8271;font-family:'PingFang SC','Microsoft YaHei',sans-serif;">从一声啼哭，到百年回望</p>
+<div id="boot" style="position:fixed;left:0;top:0;right:0;bottom:0;z-index:50;display:flex;align-items:center;justify-content:center;background:#f2ebdd;background-image:radial-gradient(900px 500px at 50% 18%,#fdf8ee 0%,rgba(253,248,238,0) 70%),linear-gradient(180deg,#f4eee2 0%,#e9dfcb 100%);">
+  <div style="text-align:center;max-width:580px;padding:0 24px;color:#243530;font-family:'Noto Serif SC','Songti SC',serif;">
+    <div style="width:66px;height:66px;margin:0 auto 18px;border-radius:18px;display:grid;place-items:center;background:linear-gradient(160deg,#31584b,#1d372f);color:#ecd6a2;font-size:32px;box-shadow:0 14px 32px rgba(31,58,51,.28),inset 0 0 0 1px rgba(255,255,255,.18);">生</div>
+    <h1 style="margin:0 0 10px;font-size:54px;letter-spacing:.32em;text-indent:.32em;font-weight:600;color:#22332f;">浮生百年</h1>
+    <p style="margin:0 0 12px;font-size:13px;letter-spacing:.24em;color:#8b7b65;font-family:'PingFang SC','Microsoft YaHei',sans-serif;">从一声啼哭，到百年回望</p>
+    <p style="margin:0 0 34px;font-size:12.5px;letter-spacing:.12em;color:#9d8d75;font-family:'PingFang SC','Microsoft YaHei',sans-serif;">人生模拟 · 学业事业 · 家庭财富 · 党派风云</p>
     <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;">
-      <button id="btn-boot-new" style="border:1px solid #6f5138;background:linear-gradient(180deg,#93714f,#7d5c3f);color:#fdf8ee;padding:10px 22px;border-radius:999px;font-size:14px;letter-spacing:.06em;cursor:pointer;box-shadow:0 6px 18px rgba(122,92,60,.25);">开 启 新 人 生</button>
-      <button id="btn-boot-continue" style="border:1px solid #d8caae;background:transparent;color:#5d5344;padding:10px 22px;border-radius:999px;font-size:14px;letter-spacing:.06em;cursor:pointer;">继续上次的人生</button>
+      <button id="btn-boot-new" style="border:1px solid #1d372f;background:linear-gradient(180deg,#31584b,#1f3a33);color:#fdf8ee;padding:11px 26px;border-radius:999px;font-size:14px;letter-spacing:.08em;cursor:pointer;box-shadow:0 10px 24px rgba(31,58,51,.24);">开 启 新 人 生</button>
+      <button id="btn-boot-continue" style="border:1px solid #cdbfa3;background:rgba(255,253,247,.65);color:#4e5c54;padding:11px 26px;border-radius:999px;font-size:14px;letter-spacing:.08em;cursor:pointer;">继续上次的人生</button>
     </div>
     <p style="margin:38px 0 0;font-size:12px;line-height:1.9;color:#a4977f;font-family:'PingFang SC','Microsoft YaHei',sans-serif;">提示：本作所有升学、考试、职级、政务体系均按现实规则建模，内容以游戏化方式呈现。</p>
   </div>
@@ -27,7 +30,10 @@
   <header class="topbar">
     <div class="brand">
       <span class="brand-seal">生</span>
-      <span class="brand-name">浮生百年</span>
+      <div class="brand-text">
+        <span class="brand-name">浮生百年</span>
+        <span class="brand-tagline">人生模拟器</span>
+      </div>
     </div>
     <div class="clock" id="clock">
       <span class="clock-date">--</span>
@@ -41,88 +47,96 @@
     </div>
   </header>
 
-  <nav class="tabs" id="tabs">
-    <button class="tab active" data-tab="life"><span>人生</span></button>
-    <button class="tab" data-tab="edu"><span>学业</span></button>
-    <button class="tab" data-tab="work"><span>事业</span></button>
-    <button class="tab" data-tab="finance"><span>财务</span></button>
-    <button class="tab" data-tab="family"><span>家庭</span></button>
-    <button class="tab" data-tab="party"><span>党派</span></button>
-    <button class="tab" data-tab="profile"><span>档案</span></button>
-  </nav>
+  <div class="game-shell">
+    <nav class="tabs" id="tabs">
+      <div class="nav-caption"><span>人生导航</span><i></i></div>
+      <button class="tab active" data-tab="life"><span class="tab-ico">生</span><span class="tab-txt"><b>人生</b><small>岁月 · 事件 · 行动</small></span></button>
+      <button class="tab" data-tab="edu"><span class="tab-ico">学</span><span class="tab-txt"><b>学业</b><small>升学 · 考试 · 证书</small></span></button>
+      <button class="tab" data-tab="work"><span class="tab-ico">业</span><span class="tab-txt"><b>事业</b><small>求职 · 晋升 · 创业</small></span></button>
+      <button class="tab" data-tab="finance"><span class="tab-ico">财</span><span class="tab-txt"><b>财务</b><small>收支 · 资产 · 投资</small></span></button>
+      <button class="tab" data-tab="family"><span class="tab-ico">家</span><span class="tab-txt"><b>家庭</b><small>婚恋 · 子女 · 亲情</small></span></button>
+      <button class="tab" data-tab="party"><span class="tab-ico">党</span><span class="tab-txt"><b>党派</b><small>组织 · 政策 · 选举</small></span></button>
+      <button class="tab" data-tab="profile"><span class="tab-ico">档</span><span class="tab-txt"><b>档案</b><small>履历 · 证书 · 荣誉</small></span></button>
+      <div class="nav-foot">
+        <div class="nav-foot-title">考试难度调整</div>
+        <div class="nav-foot-text">全游戏考试难度已整体下调三分之一；未考上大专可报自考成人大学。</div>
+      </div>
+    </nav>
 
-  <main class="layout">
-    <div class="col-main">
-      <section class="panel" data-panel="life">
-        <div id="life-hero"></div>
-        <div id="life-actions" class="action-row"></div>
-        <div class="card">
-          <div class="card-head">
-            <h3>人生纪事</h3>
-            <div class="card-tools">
-              <button class="chip active" data-logfilter="all">全部</button>
-              <button class="chip" data-logfilter="edu">学业</button>
-              <button class="chip" data-logfilter="work">事业</button>
-              <button class="chip" data-logfilter="family">家庭</button>
-              <button class="chip" data-logfilter="event">事件</button>
+    <main class="layout">
+      <div class="col-main">
+        <section class="panel" data-panel="life">
+          <div id="life-hero"></div>
+          <div id="life-actions" class="action-row"></div>
+          <div class="card log-card">
+            <div class="card-head">
+              <h3>人生纪事</h3>
+              <div class="card-tools">
+                <button class="chip active" data-logfilter="all">全部</button>
+                <button class="chip" data-logfilter="edu">学业</button>
+                <button class="chip" data-logfilter="work">事业</button>
+                <button class="chip" data-logfilter="family">家庭</button>
+                <button class="chip" data-logfilter="event">事件</button>
+              </div>
             </div>
+            <div class="log-list" id="log-list"></div>
           </div>
-          <div class="log-list" id="log-list"></div>
+        </section>
+
+        <section class="panel hidden" data-panel="edu">
+          <div id="edu-body"></div>
+        </section>
+
+        <section class="panel hidden" data-panel="work">
+          <div id="work-body"></div>
+        </section>
+
+        <section class="panel hidden" data-panel="finance">
+          <div id="finance-body"></div>
+        </section>
+
+        <section class="panel hidden" data-panel="family">
+          <div id="family-body"></div>
+        </section>
+
+        <section class="panel hidden" data-panel="party">
+          <div id="party-body"></div>
+        </section>
+
+        <section class="panel hidden" data-panel="profile">
+          <div id="profile-body"></div>
+        </section>
+      </div>
+
+      <aside class="col-side">
+        <div class="card card-attrs">
+          <div class="card-head"><h3>个人属性</h3></div>
+          <div id="attrs-body"></div>
         </div>
-      </section>
-
-      <section class="panel hidden" data-panel="edu">
-        <div id="edu-body"></div>
-      </section>
-
-      <section class="panel hidden" data-panel="work">
-        <div id="work-body"></div>
-      </section>
-
-      <section class="panel hidden" data-panel="finance">
-        <div id="finance-body"></div>
-      </section>
-
-      <section class="panel hidden" data-panel="family">
-        <div id="family-body"></div>
-      </section>
-
-      <section class="panel hidden" data-panel="party">
-        <div id="party-body"></div>
-      </section>
-
-      <section class="panel hidden" data-panel="profile">
-        <div id="profile-body"></div>
-      </section>
-    </div>
-
-    <aside class="col-side">
-      <div class="card card-attrs">
-        <div class="card-head"><h3>个人属性</h3></div>
-        <div id="attrs-body"></div>
-      </div>
-      <div class="card">
-        <div class="card-head"><h3>阶段目标</h3></div>
-        <div id="goal-body" class="goal-body"></div>
-      </div>
-    </aside>
-  </main>
+        <div class="card card-goals">
+          <div class="card-head"><h3>阶段目标</h3></div>
+          <div id="goal-body" class="goal-body"></div>
+        </div>
+      </aside>
+    </main>
+  </div>
 </div>
 
 <div id="modal-layer" class="modal-layer hidden"></div>
 <div id="toast-layer" class="toast-layer"></div>
 
-<script src="js/data-regions.js?v=17"></script>
-<script src="js/data-family.js?v=17"></script>
-<script src="js/data-politics.js?v=17"></script>
-<script src="js/data-edu.js?v=17"></script>
-<script src="js/data-exam.js?v=17"></script>
-<script src="js/data-career.js?v=17"></script>
-<script src="js/data-finance.js?v=17"></script>
-<script src="js/data-events.js?v=17"></script>
-<script src="js/data-job-events.js?v=17"></script>
-<script src="js/engine.js?v=17"></script>
-<script src="js/ui.js?v=17"></script>
-<script src="js/main.js?v=17"></script>
+<script src="js/data-regions.js?v=18"></script>
+<script src="js/data-family.js?v=18"></script>
+<script src="js/data-politics.js?v=18"></script>
+<script src="js/data-edu.js?v=18"></script>
+<script src="js/data-exam.js?v=18"></script>
+<script src="js/data-career.js?v=18"></script>
+<script src="js/data-finance.js?v=18"></script>
+<script src="js/data-events.js?v=18"></script>
+<script src="js/data-job-events.js?v=18"></script>
+<script src="js/data-events-more.js?v=18"></script>
+<script src="js/engine.js?v=18"></script>
+<script src="js/ui.js?v=18"></script>
+<script src="js/main.js?v=18"></script>
 </body>
 </html>

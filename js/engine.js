@@ -192,7 +192,7 @@
         stage: 'none', level: '无', school: '', tier: 0, track: '', trackName: '',
         major: '', majorCat: '', uni: '', uniTier: 0, degree: '无',
         credits: 0, failCount: 0, semIndex: 0, totalSem: 0, semesterLog: [],
-        enrollYear: 0, gradYear: 0, thesis: false, schoolHistory: []
+        enrollYear: 0, gradYear: 0, thesis: false, schoolHistory: [], diplomas: []
       },
       certs: [],
       job: null,
@@ -202,6 +202,7 @@
       social: newSocial(),
       biz: null,
       unemployment: null,
+      selfStudy: null,
       partner: null,
       marriage: null,
       children: [],
@@ -345,6 +346,17 @@
     if (s.job && s.job.special === 'officer' && s.job.ladder && !s.job.ladder[0].post) s.job.ladder = G.MILITARY.officer;
     if (typeof s.marriage === 'object' && s.marriage && !s.marriage.province) { s.marriage.province = s.loc.prov; s.marriage.bridePrice = s.marriage.bridePrice || 0; }
     if (s.edu && s.edu.degree === '专科') s.edu.degree = '大专';
+    if (s.edu) {
+      if (!s.edu.diplomas) s.edu.diplomas = [];
+      if (!s.edu.diplomas.length && G.eduRank(s) >= 4 && s.edu.gradYear) {
+        s.edu.diplomas.push({
+          name: (s.edu.degree || '大专') + '毕业证书', level: s.edu.degree || '大专', year: s.edu.gradYear,
+          age: s.date ? Math.max(18, s.date.y - (s.born ? s.born.y : s.date.y - 22)) : 22,
+          school: s.edu.uni || s.edu.school || '', major: s.edu.major || '', type: '全日制', note: '旧存档补录'
+        });
+      }
+    }
+    if (!('selfStudy' in s)) s.selfStudy = null;
     if (!('unemployment' in s)) {
       if (s.edu && G.eduRank(s) >= 4 && s.edu.thesis && s.edu.gradYear) {
         s.unemployment = { gradYear: s.edu.gradYear, applied: false, yearsLeft: 3, paidYears: 0, total: 0, lastPaidYear: 0, stopped: false, everEmployed: false };
@@ -378,16 +390,27 @@
   };
 
   /* ---------------- 考试（弹窗） ---------------- */
+  /* 全游戏考试难度统一下调三分之一：及格正确率门槛降低 1/3，升学成绩按“虚拟加题”折算 */
+  G.EXAM_EASE = 1 / 3;
+  G.easedPass = function (p) {
+    if (!p) return 0;
+    return Math.max(0.15, Math.round((p - G.EXAM_EASE) * 100) / 100);
+  };
+  G.examRatio = function (ratio) {
+    return U.clamp(ratio + (1 - ratio) * G.EXAM_EASE, 0, 1);
+  };
+
   /* opt: {title, eyebrow, desc, cat, count, pass, questions, reward, onDone} */
   function beginQuiz(s, opt) {
     var qs = opt.questions || G.questions(opt.cat, opt.count || 3);
+    var rawPass = typeof opt.pass === 'number' ? opt.pass : 0.6;
     s.pending = {
       kind: 'quiz',
       title: opt.title || '考试',
       eyebrow: opt.eyebrow || '考 试',
       desc: opt.desc || '',
       questions: qs,
-      pass: typeof opt.pass === 'number' ? opt.pass : 0.6,
+      pass: rawPass > 0 ? G.easedPass(rawPass) : 0,
       reward: opt.reward || '',
       onDone: opt.onDone
     };
@@ -522,14 +545,14 @@
     var qs = G.examQuestions ? G.examQuestions('zhongkao', null, 5) : G.questions('general', 5);
     beginQuiz(s, {
       title: '中考（初中学业水平考试）', eyebrow: '中 考', questions: qs, count: 5, pass: 0,
-      desc: '共 5 题，从语文、数学、英语、物理、化学、历史、道德与法治中各科均衡抽取。按答对比例结合个人能力折算中考总分（满分 700 分）。',
+      desc: '共 5 题，从语文、数学、英语、物理、化学、历史、道德与法治中各科均衡抽取。按答对比例结合个人能力折算中考总分（满分 700 分）。考试难度已整体下调三分之一。',
       onDone: function (r) { zhongkaoFinal(s, r); }
     });
   }
 
   function zhongkaoFinal(s, r) {
     var bonus = (s.attrs.int - 30) * 0.5 + (s.attrs.con - 30) * 0.2 + (s.attrs.luck - 30) * 0.25 + (4 - (s.edu.tier || 3)) * 8 + U.rand(-8, 8);
-    var score = Math.round(U.clamp(150 + r.ratio * 510 + bonus, 150, 700));
+    var score = Math.round(U.clamp(150 + G.examRatio(r.ratio) * 510 + bonus, 150, 700));
     s.flags.zhongkaoScore = score;
     s.flags.zhongkaoRight = r.right;
     s.flags.zhongkaoTotal = r.total;
@@ -600,7 +623,7 @@
     var qs = G.examQuestions ? G.examQuestions('gaokao', track, 5) : G.questions('general', 5);
     beginQuiz(s, {
       title: '普通高等学校招生全国统一考试（' + track + '）', eyebrow: '高 考', questions: qs, count: 5, pass: 0,
-      desc: '共 5 题，按' + track + '科目均衡抽取：语文、数学、英语、' + (track === '文科' ? '文综（政治/历史/地理）' : '理综（物理/化学/生物）') + '。按答对比例结合个人能力折算总分（满分 750 分）。',
+      desc: '共 5 题，按' + track + '科目均衡抽取：语文、数学、英语、' + (track === '文科' ? '文综（政治/历史/地理）' : '理综（物理/化学/生物）') + '。按答对比例结合个人能力折算总分（满分 750 分）。考试难度已整体下调三分之一。',
       onDone: function (r) { gaokaoFinal(s, r); }
     });
   }
@@ -608,7 +631,7 @@
   function gaokaoFinal(s, r) {
     var attrBonus = s.attrs.int * 0.55 + s.attrs.con * 0.15 + s.attrs.luck * 0.35 + (s.edu.track === '文科' ? s.attrs.eq * 0.15 : s.attrs.int * 0.2);
     var bonus = attrBonus + (s.flags.studyHard ? 12 : 0) + (4 - (s.edu.tier || 3)) * 6 + U.rand(-12, 12);
-    var score = Math.round(U.clamp(160 + r.ratio * 560 + bonus, 160, 750));
+    var score = Math.round(U.clamp(160 + G.examRatio(r.ratio) * 560 + bonus, 160, 750));
     s.flags.gaokaoScore = score;
     s.flags.gaokaoRight = r.right;
     s.flags.gaokaoTotal = r.total;
@@ -635,10 +658,11 @@
     if (!picks.length) {
       s.pending = {
         kind: 'choice', eyebrow: '落 榜', title: '没有学校可以填报',
-        desc: '分数太低，普通高校都够不上。你可以选择复读、参军或直接工作。',
+        desc: '分数太低，普通高校都够不上。你可以选择复读、参军、自考成人大学或直接工作。',
         options: [
           { t: '复读一年', d: '再战高考', fx: { stress: 15 }, res: '你回到高三教室，开始了复读生活。' },
           { t: '参军入伍', d: '换一条路', fx: {}, res: '你报名参军，体检政审都过了。' },
+          { t: '自考成人大学（半工半读）', d: '没考上大专也能读 · 自考大专 · 毕业颁发毕业证书', note: '推荐', fx: {}, res: '你报名了自考成人大学。' },
           { t: '直接打工', d: '先赚钱', fx: {}, res: '你收拾行李，进了城。' }
         ],
         onPick: function (i) {
@@ -647,6 +671,7 @@
             s.flags.gaokaoDone = false; s.flags.gaokaoStarted = false; s.edu.stageStart = s.date.y - 2;
           }
           else if (i === 1) { enlist(s); }
+          else if (i === 2) { s.phase = 'work'; s.edu.degree = '高中'; s.edu.stage = 'none'; G.startSelfStudy(s); }
           else { s.phase = 'work'; s.edu.degree = '高中'; s.job = makeJob(s, 'factory_worker', 0); }
         }
       };
@@ -661,11 +686,12 @@
       };
     });
     opts.push({ t: '复读一年，明年再战', d: '不甘心', res: '你选择复读。', note: '风险与机会' });
+    opts.push({ t: '自考成人大学（半工半读）', d: '没考上大专也能读自考大专 · 2年4考期 · 毕业颁发毕业证书', res: '你选择边工作边自考成人大学。', note: '推荐' });
     opts.push({ t: '不读了，直接工作', d: '早点赚钱', res: '你放弃了升学。', note: '' });
 
     s.pending = {
       kind: 'choice', eyebrow: '志 愿 填 报', title: '选择你的大学',
-      desc: '按分数从高到低排列。层次越高的学校，未来就业与考公越有优势。',
+      desc: '按分数从高到低排列。层次越高的学校，未来就业与考公越有优势。没被录取也可以选择复读、自考成人大学或直接工作。',
       options: opts,
       onPick: function (i, opt) {
         if (opt.uni) {
@@ -684,8 +710,12 @@
           s.flags.repeat = true; s.edu.stage = 'high'; s.phase = 'high';
           s.flags.gaokaoDone = false; s.flags.gaokaoStarted = false; s.edu.stageStart = s.date.y - 2;
           addLog(s, 'edu', '你决定复读一年。', true);
+        } else if (i === picks.length + 1) {
+          s.phase = 'work'; s.edu.stage = 'none'; s.edu.degree = '高中';
+          addLog(s, 'edu', '你没有被普通高校录取，决定边工作边自考成人大学。', true);
+          G.startSelfStudy(s);
         } else {
-          s.phase = 'work'; s.job = makeJob(s, 'factory_worker', 0);
+          s.phase = 'work'; s.edu.stage = 'none'; s.job = makeJob(s, 'factory_worker', 0);
           addLog(s, 'work', '你放弃了上大学，进城打工。', true);
         }
       }
@@ -737,7 +767,7 @@
     var gain = gainMap[effort] + Math.round(s.attrs.int / 25) + (s.flags.club === '专业社团' ? 1 : 0);
     s.edu.credits += gain;
 
-    var score = 55 + s.attrs.int * 0.28 + gain * 0.9 + (effort === 'hard' ? 6 : effort === 'slack' ? -6 : 0) + U.rand(-10, 12);
+    var score = 63 + s.attrs.int * 0.28 + gain * 0.9 + (effort === 'hard' ? 6 : effort === 'slack' ? -6 : 0) + U.rand(-10, 12);
     score = Math.round(U.clamp(score, 0, 100));
     s.edu.semesterLog.push({ name: '第' + s.edu.semIndex + '学期', score: score, credits: gain });
 
@@ -788,6 +818,7 @@
       ],
       onPick: function (i, opt) {
         if (opt && opt.honor) s.honors.push({ name: opt.honor, year: s.date.y, age: s.age });
+        var wasUpgrade = !!s.edu.isUpgrade;
         s.edu.thesis = true;
         s.edu.gradYear = s.date.y;
         if (s.edu.isUpgrade) { s.edu.degree = '本科'; s.edu.level = '本科'; s.edu.isUpgrade = false; }
@@ -795,6 +826,13 @@
         if (s.edu.degree === '专科') s.edu.degree = '大专';
         s.edu.degree = s.edu.degree || '本科';
         addLog(s, 'edu', '你从' + s.edu.uni + s.edu.major + '专业毕业，获得' + s.edu.degree + '学历。', true);
+        /* 大专及以上：每晋升一次学历均颁发毕业证书并记入个人档案 */
+        if (G.eduRank(s) >= 4) {
+          G.awardDiploma(s, wasUpgrade ? '本科毕业证书（统招专升本）' : (s.edu.degree + '毕业证书'), {
+            level: s.edu.degree, type: wasUpgrade ? '统招专升本' : (s.edu.stage === 'grad' ? '研究生' : '全日制'),
+            school: s.edu.uni, major: s.edu.major, note: '国家承认学历，学信网可查'
+          });
+        }
         s.phase = 'work';
         initUnemployment(s);
         afterGraduate(s);
@@ -898,6 +936,102 @@
       }
     };
   };
+
+  /* ---------- 学历证书：大专及以上每晋升一次学历，均颁发毕业证书并记入个人档案 ---------- */
+  G.awardDiploma = function (s, name, extra) {
+    if (!s || !s.edu) return;
+    if (!s.edu.diplomas) s.edu.diplomas = [];
+    extra = extra || {};
+    var rec = {
+      name: name,
+      level: extra.level || s.edu.degree || '',
+      year: extra.year || s.date.y,
+      age: s.age,
+      school: extra.school != null ? extra.school : (s.edu.uni || s.edu.school || ''),
+      major: extra.major != null ? extra.major : (s.edu.major || ''),
+      type: extra.type || '全日制',
+      note: extra.note || '国家承认学历'
+    };
+    s.edu.diplomas.push(rec);
+    addLog(s, 'edu', '【毕业证书】你获得「' + name + '」（' + rec.level + ' · ' + rec.major + ' · ' + rec.year + '年），证书已记入个人档案。', true);
+    if (G.toast) G.toast('获得毕业证书：' + name, 'good');
+    return rec;
+  };
+
+  /* ---------- 自考成人大学：未考上大专也可半工半读，2年4个考期，毕业颁发大专毕业证书 ---------- */
+  var SELF_STUDY_MAJORS = [
+    { t: '工商管理', d: '就业面广，适合企业管理、行政、销售岗位' },
+    { t: '会计学', d: '越老越吃香，可考初级会计职称' },
+    { t: '汉语言文学', d: '适合文职、教育、新媒体与考公' },
+    { t: '计算机科学与技术', d: '适合IT、运维、数据处理方向' },
+    { t: '行政管理', d: '适合机关文员、人事行政岗位' },
+    { t: '学前教育', d: '适合幼儿园、早教与培训行业' },
+    { t: '法学', d: '适合法务助理、基层法律服务' },
+    { t: '市场营销', d: '适合销售、策划与电商运营' }
+  ];
+  G.SELF_STUDY_MAJORS = SELF_STUDY_MAJORS;
+
+  G.startSelfStudy = function (s) {
+    s = s || G.state;
+    if (!s || s.dead) return;
+    if (G.eduRank(s) >= 4) {
+      if (G.toast) G.toast('你已拥有大专及以上学历，无需再报自考大专。', 'bad');
+      return;
+    }
+    if (s.selfStudy && s.selfStudy.active) {
+      if (G.toast) G.toast('自考在读：已通过 ' + s.selfStudy.semIndex + '/4 个考期，专业：' + s.selfStudy.major, 'good');
+      return;
+    }
+    s.pending = {
+      kind: 'choice', eyebrow: '自 考 成 人 大 学', title: '选择自考大专专业',
+      desc: '高等教育自学考试（成人大学）面向未考上大专的学生与社会人士，半工半读、不需要住校。\n学制 2 年共 4 个考期，每年 1 月与 6 月各组织一次考试（考试难度已下调三分之一）；通过全部 4 个考期后，颁发国家承认的成人高等教育大专毕业证书，并记入个人档案。\n在读期间可以正常工作、领工资，不影响找工作和创业。',
+      options: SELF_STUDY_MAJORS.map(function (m) {
+        return { t: m.t, d: m.d, note: '自考大专', major: m.t, res: '你报名了自考成人大学' + m.t + '专业。' };
+      }),
+      onPick: function (i, opt) {
+        s.selfStudy = { active: true, major: opt.major, semIndex: 0, totalSem: 4, startedYear: s.date.y };
+        s.flags.selfStudyDone = false;
+        addLog(s, 'edu', '你报名了自考成人大学「' + opt.major + '」专业（半工半读，2 年 4 个考期）。每年 1 月和 6 月参加考试，全部通过后颁发大专毕业证书。', true);
+        if (G.toast) G.toast('自考成人大学报名成功：' + opt.major, 'good');
+      }
+    };
+  };
+
+  function completeSelfStudy(s) {
+    var ss = s.selfStudy;
+    if (!ss) return;
+    ss.active = false;
+    s.edu.degree = '大专'; s.edu.level = '大专';
+    s.edu.major = ss.major; s.edu.majorCat = '管理学';
+    s.edu.uni = '高等教育自学考试（成人大学）';
+    s.edu.uniTier = 7;
+    s.edu.enrollYear = ss.startedYear || (s.date.y - 2);
+    s.edu.gradYear = s.date.y;
+    s.edu.thesis = true;
+    s.edu.totalSem = 4; s.edu.semIndex = 4; s.edu.credits = 24;
+    s.edu.school = '高等教育自学考试（成人大学）';
+    s.flags.selfStudyDone = true;
+    addLog(s, 'edu', '你通过了自考成人大学全部 4 个考期，取得' + ss.major + '专业大专学历！', true);
+    G.awardDiploma(s, '成人高等教育毕业证书（自考大专）', {
+      level: '大专', type: '自学考试', school: '高等教育自学考试委员会', major: ss.major, note: '国家承认学历，学信网可查'
+    });
+    if (!s.job) initUnemployment(s);
+  }
+
+  function progressSelfStudy(s) {
+    var ss = s.selfStudy;
+    if (!ss || !ss.active) return;
+    if (G.eduRank(s) >= 4) { ss.active = false; return; }
+    var term = ss.semIndex + 1;
+    var p = U.clamp(0.86 + (s.attrs.int || 30) / 500, 0.86, 0.96);
+    if (U.chance(p)) {
+      ss.semIndex++;
+      addLog(s, 'edu', '自考考期（第 ' + term + '/4 期）成绩合格，' + ss.major + '专业已通过 ' + ss.semIndex + '/4 个考期。');
+      if (ss.semIndex >= ss.totalSem) completeSelfStudy(s);
+    } else {
+      addLog(s, 'edu', '自考考期（第 ' + term + '/4 期）有一门没过，下一考期继续补考。');
+    }
+  }
 
   function afterGraduate(s) {
     var pool = G.COMPANIES.slice();
@@ -1219,7 +1353,7 @@
         job.examPending = true;
         beginQuiz(s, {
           title: '职级晋升考核 · ' + nextRank.n, eyebrow: '组 织 考 核', cat: rk.exam || 'public', count: 3, pass: 0.66,
-          desc: '晋升' + nextRank.n + '需通过组织考核，答对 2/3 以上通过。当前职级：' + rk.n + '（' + U.clamp(job.lv, rk.lvMin, rk.lvMax) + '级）。',
+          desc: '晋升' + nextRank.n + '需通过组织考核，答对 1/3 以上通过（难度已下调三分之一）。当前职级：' + rk.n + '（' + U.clamp(job.lv, rk.lvMin, rk.lvMax) + '级）。',
           onDone: function (r) {
             job.examPending = false;
             if (r.ok) civilPromoteRank(s, job, nextRank);
@@ -1395,13 +1529,13 @@
       kind: 'choice', eyebrow: '公 务 员 考 试', title: '选择报考层级',
       desc: '国考由中央统一组织，省考由各省组织。层级越高、平台越大，竞争越激烈；录用后按《公务员职务与职级并行规定》晋升，级别在1—27级之间。',
       options: tracks.map(function (t) {
-        return { t: t.n, d: t.note + ' · 进面正确率需≥' + Math.round(t.pass * 100) + '%', res: '你报名了' + t.n + '。', trackOpt: t };
+        return { t: t.n, d: t.note + ' · 进面正确率需≥' + Math.round(G.easedPass(t.pass) * 100) + '%（难度已下调三分之一）', res: '你报名了' + t.n + '。', trackOpt: t };
       }),
       onPick: function (i, opt) {
         var t = opt.trackOpt;
         beginQuiz(s, {
           title: '公务员录用考试 · ' + t.n, eyebrow: '笔 试', cat: 'public', count: 5, pass: t.pass,
-          desc: '《行政职业能力测验》与《申论》综合测试，共 5 题，答对比例需达到 ' + Math.round(t.pass * 100) + '% 进入面试；声誉越高，面试与政审越顺利。',
+          desc: '《行政职业能力测验》与《申论》综合测试，共 5 题，答对比例需达到 ' + Math.round(G.easedPass(t.pass) * 100) + '% 进入面试；声誉越高，面试与政审越顺利。',
           onDone: function (r) {
             var bonus = s.st.rep / 220 + s.attrs.eq / 500;
             var pass = r.ok || U.chance(bonus);
@@ -1490,7 +1624,7 @@
   function startPostgrad(s) {
     beginQuiz(s, {
       title: '研究生入学考试', eyebrow: '考 研', cat: 'general', count: 4, pass: 0.6,
-      desc: '政治 + 英语 + 专业课。答对 60% 以上可上岸。',
+      desc: '政治 + 英语 + 专业课。答对 27% 以上可上岸（考试难度已整体下调三分之一）。',
       onDone: function (r) {
         if (!r.ok) {
           addLog(s, 'edu', '考研失败（答对 ' + r.right + '/' + r.total + '），你决定先工作。', true);
@@ -1585,7 +1719,7 @@
     if (G.eduRank(s) < 3) { if (G.toast) G.toast('报考军校需高中（中专）以上学历。', 'bad'); return; }
     beginQuiz(s, {
       title: '军队院校招生考试', eyebrow: '考 军 校', cat: 'military', count: 4, pass: 0.66,
-      desc: '军事共同科目 + 文化科目，答对 3/4 以上可被军校录取，毕业后授少尉军衔成为军官。',
+      desc: '军事共同科目 + 文化科目，答对 42% 以上可被军校录取（考试难度已整体下调三分之一），毕业后授少尉军衔成为军官。',
       onDone: function (r) {
         if (!r.ok) { addLog(s, 'work', '军校招生考试未通过（答对 ' + r.right + '/' + r.total + '）。'); return; }
         var sv = G.MIL_SERVICES.filter(function (x) { return x.n === j.service; })[0] || G.MIL_SERVICES[0];
@@ -3761,7 +3895,7 @@
       job.examPending = true;
       beginQuiz(s, {
         title: '晋升考试 · ' + next.n, eyebrow: '考 核', cat: cur.exam || 'general', count: 3, pass: 0.66,
-        desc: '晋升' + next.n + '需要通过资格考核，答对 2/3 即可通过。',
+        desc: '晋升' + next.n + '需要通过资格考核，答对 1/3 即可通过（考试难度已整体下调三分之一）。',
         onDone: function (r) {
           job.examPending = false;
           if (r.ok) doPromote(s, job, next);
@@ -4117,7 +4251,7 @@
 
   function seenRecently(s, id) {
     var y = s.eventSeen && s.eventSeen[id];
-    return y && (s.date.y - y) < 3;
+    return y && (s.date.y - y) < 5;
   }
   function markSeen(s, id) {
     if (!s.eventSeen) s.eventSeen = {};
@@ -4362,7 +4496,7 @@
           onPick: function () {
             beginQuiz(s, {
               title: '高职单招考试', eyebrow: '升 学', cat: 'general', count: 3, pass: 0.6,
-              desc: '文化素质 + 职业技能测试，答对 2/3 可被高职录取。',
+              desc: '文化素质 + 职业技能测试，答对 1/3 可被高职录取（难度已下调三分之一）。',
               onDone: function (r) {
                 if (r.ok) {
                   s.edu.stage = 'college'; s.edu.uni = s.loc.province + '职业技术学院';
@@ -4386,6 +4520,17 @@
           onPick: function () { enlist(s); }
         },
         {
+          t: '自考成人大学（半工半读）', d: '没考上大专也能读 · 毕业颁发大专毕业证书', res: '你报名了自考成人大学。',
+          onPick: function () {
+            s.job = makeJob(s, isTech ? 'factory_worker' : 'sales_clerk', 0);
+            s.job.company = s.loc.city + (isTech ? '机械厂' : '商贸公司');
+            s.phase = 'work';
+            addLog(s, 'work', '你先找了一份工作，同时报名自考成人大学。', true);
+            s.pending = null;
+            G.startSelfStudy(s);
+          }
+        },
+        {
           t: '自己创业', d: '开个小店', res: '你盘下了一个小门面。',
           onPick: function () {
             s.job = makeJob(s, 'self_employed', 0);
@@ -4398,6 +4543,7 @@
   }
 
   function onSemesterEnd(s) {
+    if (s.selfStudy && s.selfStudy.active) progressSelfStudy(s);
     if (s.phase !== 'college' && s.phase !== 'grad') return;
     if (s.edu.semIndex < s.edu.totalSem) {
       runSemester(s);
@@ -4413,15 +4559,31 @@
       openEventPending(s, ev, '今 日 事 件');
       return;
     }
-    /* 通用日常事件：按年龄与条件过滤，避免不合年龄的事件 */
-    var dpool = G.DAILY_EVENTS.filter(function (x) {
-      if (x.minAge != null && s.age < x.minAge) return false;
-      if (x.maxAge != null && s.age > x.maxAge) return false;
-      if (x.cond && !x.cond(s)) return false;
-      return true;
-    });
+    /* 动态随机生成事件：模板 + 随机场景与人物，避免总是重复同样的几个事件 */
+    if (G.makeDynamicEvent && U.chance(0.55)) {
+      var dev = G.makeDynamicEvent(s);
+      if (dev) { openEventPending(s, dev, '今 日 事 件'); return; }
+    }
+    /* 通用日常事件：按年龄与条件过滤，并避免短时间内重复 */
+    function poolFn(useSeen) {
+      return G.DAILY_EVENTS.filter(function (x) {
+        if (x.minAge != null && s.age < x.minAge) return false;
+        if (x.maxAge != null && s.age > x.maxAge) return false;
+        if (x.cond && !x.cond(s)) return false;
+        if (useSeen) {
+          var key = 'daily_' + x.title;
+          var y = s.eventSeen && s.eventSeen[key];
+          if (y && (s.date.y - y) < 3) return false;
+        }
+        return true;
+      });
+    }
+    var dpool = poolFn(true);
+    if (!dpool.length) dpool = poolFn(false);
     if (!dpool.length) return; /* 没有符合当前年龄与条件的事件就跳过 */
     var d = U.pick(dpool);
+    if (!s.eventSeen) s.eventSeen = {};
+    s.eventSeen['daily_' + (d.title || '')] = s.date.y;
     s.pending = {
       kind: 'daily', eyebrow: '今 日 事 件', title: d.title || '今天遇到的事',
       events: [d], idx: 0
@@ -4441,6 +4603,13 @@
     }
     if ((s.edu.degree === '大专' || s.edu.degree === '专科') && !G.isStudent(s) && !s.flags.retired) {
       list.push({ k: 'upgrade_degree', n: '专升本（全日制2年）', d: '大专升本科 · 毕业后本科学历、校招薪资更高（在职需辞职）' });
+    }
+    if (G.eduRank(s) < 4 && s.age >= 16 && !G.isStudent(s) && !s.flags.retired) {
+      if (s.selfStudy && s.selfStudy.active) {
+        list.push({ k: 'self_study', n: '自考成人大学（在读）', d: '专业：' + s.selfStudy.major + ' · 已通过 ' + s.selfStudy.semIndex + '/4 个考期 · 毕业颁发大专毕业证书' });
+      } else {
+        list.push({ k: 'self_study', n: '自考成人大学', d: '未考上大专可报 · 半工半读2年4考期 · 毕业颁发大专毕业证书入个人档案' });
+      }
     }
     if (s.age >= G.marryAge(s) && !s.marriage) list.push({ k: 'date', n: '相亲市场', d: s.gender === '女' ? '查看男性对象 · 车房家庭 · 男方按习俗给彩礼' : '查看女性对象 · 车房家庭 · 按女方省份习俗付彩礼' });
     if (s.marriage && s.children.length < 3) list.push({ k: 'child', n: '生育子女', d: '家庭支出会增加' });
@@ -4563,6 +4732,7 @@
     }
     if (k === 'claim_unemployment') return G.claimUnemployment(s);
     if (k === 'upgrade_degree') return G.startUpgrade(s);
+    if (k === 'self_study') return G.startSelfStudy(s);
     if (k === 'jobhunt') {
       if (G.isStudent(s)) { G.toast('在校学生以学业为重。', 'bad'); return; }
       var pool = G.COMPANIES.slice(), comps = [];
@@ -4597,7 +4767,7 @@
     var pass = def.diff <= 2 ? 0.5 : def.diff === 3 ? 0.66 : 0.75;
     beginQuiz(s, {
       title: '「' + name + '」资格考试', eyebrow: '资 格 考 试', cat: def.exam, count: 4, pass: pass,
-      desc: def.desc + ' 共 4 题，答对比例需达到 ' + Math.round(pass * 100) + '% 方可通过。',
+      desc: def.desc + ' 共 4 题，答对比例需达到 ' + Math.round(G.easedPass(pass) * 100) + '% 方可通过。',
       onDone: function (r) {
         if (r.ok) {
           s.certs.push({ name: name, year: s.date.y, age: s.age });

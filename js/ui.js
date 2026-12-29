@@ -173,6 +173,27 @@
   }
 
   /* ---------------- 学业 ---------------- */
+  function diplomasCard(s) {
+    var list = (s.edu && s.edu.diplomas) || [];
+    var h = '<div class="card diploma-card"><div class="card-head"><h3>学历证书 · 个人档案</h3>' +
+      '<div class="card-tools"><span class="tag gold">' + list.length + ' 本</span></div></div>';
+    if (!list.length) {
+      h += '<div class="empty">暂无学历证书。大专及以上每取得/晋升一次学历，都会颁发毕业证书并存入个人档案。</div>';
+    } else {
+      h += '<div class="diploma-grid">';
+      list.slice().reverse().forEach(function (d) {
+        h += '<div class="diploma"><div class="diploma-seal">证</div><div class="diploma-main">' +
+          '<div class="diploma-name">' + esc(d.name) + '</div>' +
+          '<div class="diploma-meta">' + esc(d.level || '') + (d.major ? ' · ' + esc(d.major) : '') + ' · ' + esc(d.school || '—') + '</div>' +
+          '<div class="diploma-when">' + d.year + ' 年颁发 · ' + d.age + ' 岁 · ' + esc(d.type || '全日制') + '</div>' +
+          '</div></div>';
+      });
+      h += '</div>';
+    }
+    h += '</div>';
+    return h;
+  }
+
   function renderEdu() {
     var s = G.state, e = s.edu;
     var html = '<div class="card"><div class="card-head"><h3>学业概览</h3></div><div class="kv-grid">' +
@@ -214,6 +235,22 @@
     }).join('') : '<span class="note">暂无</span>';
     html += '<div class="card"><div class="card-head"><h3>职业资格证书</h3></div><div>' + certs + '</div>' +
       '<div class="note" style="margin-top:8px">在「人生 → 主动行动」中可报名参加各类资格考试。</div></div>';
+
+    /* 自考成人大学进度 */
+    if (s.selfStudy) {
+      var ss = s.selfStudy;
+      html += '<div class="card"><div class="card-head"><h3>自考成人大学</h3>' +
+        '<div class="card-tools"><span class="tag ' + (ss.active ? 'green' : '') + '">' + (ss.active ? '在读' : '已毕业') + '</span></div></div>' +
+        '<div class="kv-grid">' +
+        kv('自考专业', esc(ss.major)) +
+        kv('考期进度', ss.semIndex + ' / ' + ss.totalSem + ' 个考期') +
+        kv('入学年份', ss.startedYear + ' 年') +
+        kv('毕业证书', ss.active ? '通过全部考期后颁发成人高等教育大专毕业证书' : '已颁发并存入个人档案') +
+        '</div>' +
+        '<div class="row" style="margin-top:10px"><div class="row-main"><div class="meter"><i style="width:' + U.clamp(ss.semIndex / ss.totalSem * 100, 0, 100) + '%"></i></div></div></div>' +
+        '<div class="note" style="margin-top:8px">自考为半工半读，可正常上班；每年 1 月、6 月各一次考期，考试难度已下调三分之一。</div></div>';
+    }
+    html += diplomasCard(s);
 
     $('edu-body').innerHTML = html;
   }
@@ -519,6 +556,21 @@
       html += '<div class="card"><div class="card-head"><h3>学历提升</h3><div class="card-tools"><span class="tag gold">大专</span></div></div>' +
         '<div class="note">你目前是大专学历，可报考统招专升本（全日制 2 年，4 个学期），毕业获得本科学历：校招薪资系数由大专 0.90 提升为本科 1.00，并可报考要求本科学历的岗位与考研。</div>' +
         '<div class="fin-actions" style="margin-top:10px"><button class="btn btn-sm btn-primary" data-act="do-action" data-k="upgrade_degree">专升本（全日制2年）</button></div></div>';
+    }
+    /* 自考成人大学入口（未考上大专） */
+    if (G.eduRank(s) < 4 && s.age >= 16 && !G.isStudent(s) && !s.flags.retired) {
+      var ss2 = s.selfStudy;
+      html += '<div class="card"><div class="card-head"><h3>学历提升 · 自考成人大学</h3><div class="card-tools"><span class="tag ' + (ss2 && ss2.active ? 'green' : 'gold') + '">' + (ss2 && ss2.active ? '在读' : (s.flags.selfStudyDone ? '已毕业' : '可报名')) + '</span></div></div>';
+      if (ss2 && ss2.active) {
+        html += '<div class="note">自考专业：' + esc(ss2.major) + ' · 已通过 ' + ss2.semIndex + '/4 个考期 · 半工半读，通过全部考期后颁发成人高等教育大专毕业证书并记入个人档案。</div>' +
+          '<div class="row" style="margin-top:8px"><div class="row-main"><div class="meter"><i style="width:' + U.clamp(ss2.semIndex / ss2.totalSem * 100, 0, 100) + '%"></i></div></div></div>';
+      } else if (s.flags.selfStudyDone) {
+        html += '<div class="note">你已通过自考成人大学取得大专学历，毕业证书已存入个人档案。</div>';
+      } else {
+        html += '<div class="note">没考上大专也能读大学：高等教育自学考试（成人大学）半工半读 2 年，共 4 个考期；通过后颁发国家承认的大专毕业证书并记入个人档案，在读期间可正常工作。</div>' +
+          '<div class="fin-actions" style="margin-top:10px"><button class="btn btn-sm btn-primary" data-act="do-action" data-k="self_study">报名自考成人大学</button></div>';
+      }
+      html += '</div>';
     }
     if (!s.job) {
       html += '<div class="card"><div class="card-head"><h3>事业</h3></div>' +
@@ -834,6 +886,9 @@
       '<div class="kv"><span class="k">荣誉</span><span class="v">' + s.honors.length + ' 项</span></div>' +
       '<div class="kv"><span class="k">廉政风险</span><span class="v">' + Math.round(s.st.corr) + ' / 100</span></div>' +
       '</div></div>';
+
+    /* 个人档案：学历证书 */
+    html += diplomasCard(s);
 
     /* 荣誉 */
     html += '<div class="card"><div class="card-head"><h3>荣誉墙</h3></div>';
