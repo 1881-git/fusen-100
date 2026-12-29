@@ -107,7 +107,10 @@
   };
   var CH_KEY = 'fusheng100_challenges_v1';
   G.loadChallenges = function () {
-    try { return JSON.parse(localStorage.getItem(CH_KEY) || '{}') || {}; } catch (e) { return {}; }
+    try {
+      var v = JSON.parse(localStorage.getItem(CH_KEY) || '{}');
+      return (v && typeof v === 'object' && !Array.isArray(v)) ? v : {}; /* v13 类型校验 */
+    } catch (e) { return {}; }
   };
   function saveChallenges(map) {
     try { localStorage.setItem(CH_KEY, JSON.stringify(map)); } catch (e) { }
@@ -905,6 +908,17 @@
     return s;
   };
 
+  /* v13 取消玩家弹窗后，排队中的强制抉择仍要呈现 */
+  var origCancelPending = G.cancelPending;
+  if (origCancelPending) {
+    G.cancelPending = function () {
+      var s = G.state;
+      var r = origCancelPending();
+      if (r && s && !s.dead) { autoSettleRoutine(s); presentQueue(s); }
+      return r;
+    };
+  }
+
   var origResolve = G.resolvePending;
   G.resolvePending = function (payload) {
     var s = G.state;
@@ -1029,7 +1043,7 @@
       var adults = (s.children || []).map(function (c, i) { return { c: c, i: i }; }).filter(function (x) { return x.c.age >= 18; });
       if (!adults.length) return;
       s.pending = {
-        kind: 'choice', eyebrow: '资 助 子 女', title: '支持哪位子女', logTag: 'family',
+        kind: 'choice', cancellable: true, cancelLabel: '取消资助', eyebrow: '资 助 子 女', title: '支持哪位子女', logTag: 'family',
         desc: '出资 10 万元支持子女事业或安家，亲子关系与子女成就都会提升。当前现金 ¥' + U.money(s.st.money) + '。',
         options: adults.map(function (x) {
           return { t: '资助' + x.c.name, d: (x.c.adult && x.c.adult.career ? x.c.adult.career : '摸索中') + ' · 花费 ¥10万', kidIdx: x.i, cost: 100000, act: 'kid_support_biz', res: '你拿出积蓄支持' + x.c.name + '，孩子感激不已。' };

@@ -1055,6 +1055,7 @@
           (o.d ? '<div class="o-desc">' + esc(o.d) + '</div>' : '') + '</button>';
       });
       body += '</div>';
+      if (p.cancellable) foot = '<button class="btn btn-ghost" data-act="cancel-choice">' + esc(p.cancelLabel || '取消') + '</button>';
     } else if (p.kind === 'quiz') {
       if (!quizState || quizState.token !== p) {
         quizState = { token: p, answers: p.questions.map(function () { return null; }) };
@@ -1069,7 +1070,8 @@
         });
         body += '</div></div>';
       });
-      foot = '<button class="btn btn-primary" data-act="submit-quiz">交 卷</button>';
+      foot = (p.cancellable ? '<button class="btn btn-ghost" data-act="cancel-choice">' + esc(p.cancelLabel || '放弃考试') + '</button>' : '') +
+        '<button class="btn btn-primary" data-act="submit-quiz">交 卷</button>';
     } else if (p.kind === 'daily') {
       var ev = p.events[p.idx];
       if (ev) {
@@ -1694,6 +1696,11 @@
       }
       if (act === 'pick') {
         G.resolvePending(parseInt(el.getAttribute('data-i'), 10));
+        renderAll();
+        return;
+      }
+      if (act === 'cancel-choice') {
+        if (G.cancelPending) G.cancelPending();
         renderAll();
         return;
       }
