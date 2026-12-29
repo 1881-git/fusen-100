@@ -331,41 +331,41 @@
     var moving = h % 2147483647 || 1;
     function next() { moving = (moving * 48271 + 11) % 2147483647; return moving; }
 
-    var hue1 = Math.floor(next() % 360);
-    var hue2 = (hue1 + 25 + Math.floor(next() % 70)) % 360;
-    var sat1 = 42 + Math.floor(next() % 16), sat2 = 46 + Math.floor(next() % 18);
-    var light1 = 52 + Math.floor(next() % 12), light2 = 34 + Math.floor(next() % 12);
+    var hue1 = 30 + Math.floor(next() % 16);
+    var hue2 = hue1 + 4 + Math.floor(next() % 10);
+    var sat1 = 24 + Math.floor(next() % 12), sat2 = 28 + Math.floor(next() % 12);
+    var light1 = 68 + Math.floor(next() % 10), light2 = 47 + Math.floor(next() % 8);
     var variant = Math.floor(next() % 4);
     var ch = str.charAt(0) || '生';
     var ch2 = str.length > 1 ? str.charAt(str.length - 1) : '';
 
     var g1 = 'hsl(' + hue1 + ',' + sat1 + '%,' + light1 + '%)';
     var g2 = 'hsl(' + hue2 + ',' + sat2 + '%,' + light2 + '%)';
-    var soft = 'hsla(' + ((hue1 + 350) % 360) + ',70%,88%,0.35)';
+    var soft = 'hsla(' + hue1 + ',48%,94%,0.55)';
 
     var deco = '';
     if (variant === 0) {
       /* 圆月 + 山峦 */
       deco = '<circle cx="86" cy="30" r="17" fill="' + soft + '"/>' +
-        '<path d="M0 96 L26 66 L48 84 L72 54 L98 82 L120 64 L120 120 L0 120 Z" fill="rgba(0,0,0,.16)"/>' +
-        '<path d="M0 108 L32 84 L58 100 L88 78 L120 98 L120 120 L0 120 Z" fill="rgba(0,0,0,.20)"/>';
+        '<path d="M0 96 L26 66 L48 84 L72 54 L98 82 L120 64 L120 120 L0 120 Z" fill="rgba(0,0,0,0.12)"/>' +
+        '<path d="M0 108 L32 84 L58 100 L88 78 L120 98 L120 120 L0 120 Z" fill="rgba(0,0,0,0.14)"/>';
     } else if (variant === 1) {
       /* 云纹 + 波纹 */
       deco = '<circle cx="24" cy="26" r="22" fill="' + soft + '" opacity=".55"/>' +
-        '<circle cx="100" cy="94" r="30" fill="rgba(255,255,255,.10)"/>' +
-        '<path d="M0 92 Q15 82 30 92 T60 92 T90 92 T120 92 L120 120 L0 120 Z" fill="rgba(0,0,0,.18)"/>' +
-        '<path d="M0 104 Q15 94 30 104 T60 104 T90 104 T120 104 L120 120 L0 120 Z" fill="rgba(0,0,0,.16)"/>';
+        '<circle cx="100" cy="94" r="30" fill="rgba(255, 255, 255, 0.1)"/>' +
+        '<path d="M0 92 Q15 82 30 92 T60 92 T90 92 T120 92 L120 120 L0 120 Z" fill="rgba(0,0,0,0.13)"/>' +
+        '<path d="M0 104 Q15 94 30 104 T60 104 T90 104 T120 104 L120 120 L0 120 Z" fill="rgba(0,0,0,0.12)"/>';
     } else if (variant === 2) {
       /* 方格印纹 */
       deco = '<rect x="74" y="14" width="30" height="30" rx="6" fill="' + soft + '" opacity=".7" transform="rotate(12 89 29)"/>' +
-        '<rect x="8" y="78" width="26" height="26" rx="5" fill="rgba(0,0,0,.14)" transform="rotate(-10 21 91)"/>' +
-        '<rect x="84" y="82" width="12" height="12" rx="3" fill="rgba(255,255,255,.20)"/>';
+        '<rect x="8" y="78" width="26" height="26" rx="5" fill="rgba(0,0,0,0.10)" transform="rotate(-10 21 91)"/>' +
+        '<rect x="84" y="82" width="12" height="12" rx="3" fill="rgba(255, 255, 255, 0.2)"/>';
     } else {
       /* 星点 + 光晕 */
-      deco = '<circle cx="20" cy="22" r="4" fill="rgba(255,255,255,.55)"/>' +
-        '<circle cx="98" cy="24" r="3" fill="rgba(255,255,255,.45)"/>' +
+      deco = '<circle cx="20" cy="22" r="4" fill="rgba(255, 255, 255, 0.55)"/>' +
+        '<circle cx="98" cy="24" r="3" fill="rgba(255, 255, 255, 0.45)"/>' +
         '<circle cx="104" cy="88" r="20" fill="' + soft + '" opacity=".6"/>' +
-        '<path d="M0 100 Q30 82 60 100 T120 98 L120 120 L0 120 Z" fill="rgba(0,0,0,.18)"/>';
+        '<path d="M0 100 Q30 82 60 100 T120 98 L120 120 L0 120 Z" fill="rgba(0,0,0,0.13)"/>';
     }
 
     var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">' +
@@ -373,9 +373,9 @@
       '<stop offset="0" stop-color="' + g1 + '"/><stop offset="1" stop-color="' + g2 + '"/></linearGradient></defs>' +
       '<rect width="120" height="120" rx="26" fill="url(#bg)"/>' +
       deco +
-      '<rect x="2" y="2" width="116" height="116" rx="24" fill="none" stroke="rgba(255,255,255,.28)" stroke-width="2"/>' +
-      '<text x="60" y="76" text-anchor="middle" font-family="Noto Serif SC, Songti SC, SimSun, serif" font-size="56" font-weight="700" fill="#fffaf0" opacity=".96">' + xmlEsc(ch) + '</text>' +
-      (ch2 ? '<text x="104" y="106" text-anchor="middle" font-family="Noto Serif SC, Songti SC, serif" font-size="16" fill="rgba(255,255,255,.72)">' + xmlEsc(ch2) + '</text>' : '') +
+      '<rect x="2" y="2" width="116" height="116" rx="24" fill="none" stroke="rgba(255, 255, 255, 0.28)" stroke-width="2"/>' +
+      '<text x="60" y="76" text-anchor="middle" font-family="Noto Serif SC, Songti SC, SimSun, serif" font-size="56" font-weight="700" fill="#fff8ea" opacity=".96">' + xmlEsc(ch) + '</text>' +
+      (ch2 ? '<text x="104" y="106" text-anchor="middle" font-family="Noto Serif SC, Songti SC, serif" font-size="16" fill="rgba(255, 255, 255, 0.72)">' + xmlEsc(ch2) + '</text>' : '') +
       '</svg>';
     return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
   };

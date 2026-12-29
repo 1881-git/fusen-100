@@ -63,6 +63,274 @@
   }
   G.log = addLog;
 
+
+  /* ==========================================================
+     v4：人生追踪 / 成就图鉴 / 幸福评分 / 墓志铭
+     ========================================================== */
+  function ensureV4(s) {
+    if (!s.v4 || typeof s.v4 !== 'object') s.v4 = {};
+    var v = s.v4;
+    var defs = {
+      marriages: 0, divorces: 0, widowed: 0, maxMarriageYears: 0, goldenWedding: false,
+      peakNetWorth: 0, peakStock: 0, crashes: 0, regime: 'normal', regimeMonths: 0,
+      retireActs: 0, memoir: 0, will: null, diseases: [], donated: 0, grandchildren: 0,
+      achievements: [], lastCoupleMonth: -99, lastRetireMonth: -99, lastCheckupYear: 0,
+      rehireYear: 0, forgivenCheat: 0, lastSpouseName: '', startWealth: 0, bizPeakRev: 0,
+      scoreCache: null, coupleBoost: 0, civilAttempts: 0, civilPrep: 0, milYears: 0, milHighest: '', milHonors: 0, corrPeak: 0, discipline: 0, civilLanded: 0,
+      maxPosI: -1, maxMilRankI: -1, breakPromoted: 0, milBreakPromoted: 0
+    };
+    for (var k in defs) if (typeof v[k] === 'undefined') v[k] = defs[k];
+    if (!Array.isArray(v.diseases)) v.diseases = [];
+    if (!Array.isArray(v.achievements)) v.achievements = [];
+    return v;
+  }
+  G.ensureV4 = ensureV4;
+  function marriageYears(s) {
+    if (!s.marriage || !s.marriage.marryYear) return 0;
+    return Math.max(0, s.date.y - s.marriage.marryYear);
+  }
+  G.marriageYears = marriageYears;
+  function stockValue(s) {
+    var v = 0, f = s.finance || {};
+    for (var code in (f.stocks || {})) {
+      var h = f.stocks[code];
+      if (h && h.shares > 0) v += (f.mkt[code] || 0) * h.shares;
+    }
+    return Math.round(v);
+  }
+  G.stockValue = stockValue;
+  function trackPeak(s) {
+    var v = ensureV4(s);
+    var nw = G.netWorth ? G.netWorth(s) : (s.st ? s.st.money : 0);
+    if (nw > v.peakNetWorth) v.peakNetWorth = nw;
+    var sv = stockValue(s);
+    if (sv > v.peakStock) v.peakStock = sv;
+    if (s.biz && s.biz.rev > v.bizPeakRev) v.bizPeakRev = Math.round(s.biz.rev);
+    var my = marriageYears(s);
+    if (my > v.maxMarriageYears) v.maxMarriageYears = my;
+    return nw;
+  }
+  G.trackPeak = trackPeak;
+
+  var ACH_KEY = 'fusheng100_achievements_v1';
+  function loadAchievements() {
+    try { return JSON.parse(localStorage.getItem(ACH_KEY) || '{}') || {}; } catch (e) { return {}; }
+  }
+  function saveAchievements(map) {
+    try { localStorage.setItem(ACH_KEY, JSON.stringify(map)); } catch (e) { }
+  }
+  G.loadAchievements = loadAchievements;
+  function avgBond(s) {
+    if (!s.children || !s.children.length) return 0;
+    var t = 0; s.children.forEach(function (c) { t += (c.bond || 0); });
+    return t / s.children.length;
+  }
+  G.ACHIEVEMENTS = [
+    { id: 'silver', n: '银婚之约', d: '与同一位配偶走过 25 年婚姻', icon: '银', test: function (s) { return ensureV4(s).maxMarriageYears >= 25; } },
+    { id: 'golden', n: '金婚', d: '与同一位配偶走过 50 年婚姻', icon: '金', test: function (s) { return ensureV4(s).maxMarriageYears >= 50 || ensureV4(s).goldenWedding; } },
+    { id: 'centenarian', n: '百岁老人', d: '享年达到 100 岁', icon: '寿', test: function (s) { return s.age >= 100; } },
+    { id: 'nonagenarian', n: '九十而寿', d: '活到 90 岁', icon: '耄', test: function (s) { return s.age >= 90; } },
+    { id: 'ipo', n: '上市敲钟', d: '创办的公司成功上市', icon: '钟', test: function (s) { return !!(s.biz && s.biz.listed) || (s.honors || []).some(function (h) { return /上市/.test(h.name); }); } },
+    { id: 'selfmade', n: '白手起家千万', d: '出身普通（家庭存款<20万）且净资产达到 1000 万', icon: '创', test: function (s) { var v = ensureV4(s); return v.startWealth < 200000 && v.peakNetWorth >= 10000000; } },
+    { id: 'rich100m', n: '亿万富翁', d: '净资产峰值达到 8000 万元', icon: '亿', test: function (s) { return ensureV4(s).peakNetWorth >= 80000000; } },
+    { id: 'ting', n: '厅局级', d: '担任厅局级副职及以上职务', icon: '厅', test: function (s) { return !!(s.job && s.job.special === 'civil' && (s.job.posI || -1) >= 4) || (s.jobHistory || []).some(function (h) { return /厅长|副市长|市长|副部长|部长|副省长|省长/.test(h.text); }); } },
+    { id: 'legend', n: '传奇人生', d: '人生评分达到 83 分', icon: '传', test: function (s) { var v = ensureV4(s); return !!(v.scoreCache && v.scoreCache.score >= 83); } },
+    { id: 'happy', n: '幸福圆满', d: '幸福维度达到 88 分', icon: '福', test: function (s) { return G.lifeScore(s).happiness >= 88; } },
+    { id: 'kids3', n: '儿孙绕膝', d: '养育 3 名子女', icon: '家', test: function (s) { return (s.children || []).length >= 3; } },
+    { id: 'bond', n: '亲子情深', d: '至少 2 名子女且平均亲子关系≥85', icon: '亲', test: function (s) { return (s.children || []).length >= 2 && avgBond(s) >= 85; } },
+    { id: 'grandkids', n: '含饴弄孙', d: '迎来孙辈', icon: '孙', test: function (s) { return ensureV4(s).grandchildren >= 1; } },
+    { id: 'phd', n: '博士', d: '取得博士学位', icon: '博', test: function (s) { return s.edu && s.edu.degree === '博士'; } },
+    { id: 'gaokao700', n: '高考七百', d: '高考成绩达到 700 分', icon: '考', test: function (s) { return (s.flags && s.flags.gaokaoScore || 0) >= 700; } },
+    { id: 'honors6', n: '荣誉满墙', d: '累计获得 6 项荣誉', icon: '誉', test: function (s) { return (s.honors || []).length >= 6; } },
+    { id: 'rep90', n: '德高望重', d: '声誉达到 90', icon: '德', test: function (s) { return s.st && s.st.rep >= 90; } },
+    { id: 'clean', n: '清廉一生', d: '公务员退休且廉政风险<20、零纪检处分', icon: '廉', test: function (s) { return !!(s.flags && s.flags.retired && s.retireJob && s.retireJob.cat === 'gov' && s.st.corr < 20 && !(ensureV4(s).discipline > 0)); } },
+    { id: 'donate', n: '遗爱人间', d: '遗嘱捐赠比例≥30% 或累计捐赠≥100万', icon: '善', test: function (s) { var v = ensureV4(s); return v.donated >= 1000000 || (v.will && v.will.donate >= 30); } },
+    { id: 'retirelife', n: '乐享晚年', d: '退休生活行动累计 8 次', icon: '乐', test: function (s) { return ensureV4(s).retireActs >= 8; } },
+    { id: 'memoir', n: '写完回忆录', d: '完成回忆录（3 个阶段）', icon: '录', test: function (s) { return ensureV4(s).memoir >= 3; } },
+    { id: 'will', n: '身后事安排妥当', d: '立好遗嘱并写完回忆录', icon: '嘱', test: function (s) { var v = ensureV4(s); return !!v.will && v.memoir >= 3; } },
+    { id: 'stockwin', n: '股市赢家', d: '股票持仓市值峰值达到 80 万', icon: '股', test: function (s) { return ensureV4(s).peakStock >= 800000; } },
+    { id: 'houses2', n: '有房一族', d: '拥有自己的房产', icon: '房', test: function (s) { return !!(s.finance && s.finance.houses && s.finance.houses.length >= 1); } },
+    { id: 'generation2', n: '家族传承', d: '以子女身份开启第二代人生', icon: '承', test: function (s) { return (s.generation || 1) >= 2; } },
+    { id: 'cert5', n: '专业精进', d: '取得 5 张职业资格证书', icon: '证', test: function (s) { return (s.certs || []).length >= 5; } },
+    { id: 'biz10y', n: '十年老店', d: '一家公司经营满 10 年', icon: '店', test: function (s) { return !!(s.biz && s.biz.months >= 120); } },
+    { id: 'shengbu', n: '省部级', d: '担任省部级副职及以上职务', icon: '省', test: function (s) { return ensureV4(s).maxPosI >= 6; } },
+    { id: 'national', n: '国家级领导人', d: '担任国家级副职及以上职务', icon: '国', test: function (s) { return ensureV4(s).maxPosI >= 8; } },
+    { id: 'premier', n: '治国理政', d: '担任国家级正职（国务院总理）', icon: '鼎', test: function (s) { return ensureV4(s).maxPosI >= 9; } },
+    { id: 'general', n: '将军', d: '晋升少将及以上军衔', icon: '将', test: function (s) { return ensureV4(s).maxMilRankI >= 7; } },
+    { id: 'fullgeneral', n: '共和国上将', d: '晋升上将（军委副主席）', icon: '帅', test: function (s) { return ensureV4(s).maxMilRankI >= 9; } },
+    { id: 'couple40', n: '执子之手', d: '与同一位配偶走过 40 年婚姻', icon: '手', test: function (s) { return ensureV4(s).maxMarriageYears >= 40; } }
+  ];
+  G.checkAchievements = function (s, quiet) {
+    if (!s || s.age < 16) return [];
+    var v = ensureV4(s);
+    trackPeak(s);
+    var stored = loadAchievements();
+    var newly = [];
+    G.ACHIEVEMENTS.forEach(function (a) {
+      var ok = false;
+      try { ok = !!a.test(s); } catch (e) { ok = false; }
+      if (!ok) return;
+      if (v.achievements.indexOf(a.id) < 0) v.achievements.push(a.id);
+      if (!stored[a.id]) {
+        stored[a.id] = { year: s.date.y, age: s.age, name: s.name };
+        newly.push(a);
+        if (!quiet) {
+          addLog(s, 'event', '【成就解锁】' + a.n + '——' + a.d + '。已收录进档案页「成就图鉴」。', true);
+          if (G.toast) G.toast('成就解锁：' + a.n, 'good');
+        }
+      }
+    });
+    if (newly.length) saveAchievements(stored);
+    return newly;
+  };
+  G.achievementList = function () {
+    var stored = loadAchievements();
+    return G.ACHIEVEMENTS.map(function (a) {
+      return { id: a.id, n: a.n, d: a.d, icon: a.icon, unlocked: !!stored[a.id], when: stored[a.id] || null };
+    });
+  };
+
+  /* 五维 + 幸福：普通/顾家路线靠家庭与幸福也能拿高分，财富不再一票定生死 */
+  G.lifeScore = function (s) {
+    var v = ensureV4(s);
+    var nw = G.netWorth ? G.netWorth(s) : s.st.money;
+    var wealth = nw <= 0 ? Math.max(0, 8 + nw / 200000) : U.clamp(17.5 * Math.log(nw / 1000) / Math.LN10, 0, 100);
+    var status = (G.eduRank ? G.eduRank(s) : 0) * 7 +
+      Math.min(25, (s.stat && s.stat.promotions || 0) * 3) +
+      Math.min(18, Math.sqrt((s.honors || []).length) * 3.6);
+    var fjS = s.retireJob || s.lastJob;
+    var civilPosI = Math.max(s.job && s.job.special === 'civil' ? (s.job.posI || 0) : 0, fjS && fjS.special === 'civil' ? (fjS.posI || 0) : 0); /* v10 */
+    var civilRankI = Math.max(s.job && s.job.special === 'civil' ? (s.job.rankI || 0) : 0, fjS && fjS.special === 'civil' ? (fjS.rankI || 0) : 0);
+    status += civilPosI * 4 + civilRankI * 1.5; /* v7 退休不清除职级地位分 */
+    if (fjS && /厅长|副市长|市长|部长|省长/.test(fjS.rankName || '')) status += 22;
+    if (s.biz) status += (s.biz.stage || 0) * 7 + (s.biz.listed ? 16 : 0);
+    if (s.partyInfo && (s.partyInfo.partyPos || -1) >= 0) status += s.partyInfo.partyPos * 3;
+    /* 路线专属权重：公务员看职级+廉政，军人看军衔+军功，创业看上市 */
+    var milRankI = Math.max(s.job && s.job.cat === 'military' ? (s.job.rankI || 0) : 0, fjS && fjS.cat === 'military' ? (fjS.rankI || 0) : 0);
+    if (milRankI || (v.milHonors || 0)) status += milRankI * 3.2 + Math.min(8, (v.milHonors || 0) * 1.6);
+    if (v.milHighest) status += 4;
+    if ((s.job && s.job.special === 'civil') || (fjS && fjS.cat === 'gov')) status -= Math.max(0, (s.st.corr || 0) - 15) * 0.35;
+    status = U.clamp(status, 0, 100);
+    var my = Math.max(marriageYears(s), v.maxMarriageYears || 0);
+    var family = v.marriages === 0 && s.age >= 30 ? Math.min(68, 46 + Math.min(8, (s.age - 30) * 0.2) + U.clamp(((s.st.rep || 0) - 50) * 0.15, 0, 8) + Math.min(6, (v.retireActs || 0) * 0.75)) : 13; /* v10 单身贵族路径:社会联结计入家庭维 */
+    if (s.marriage) family += (s.marriage.rel || 50) * 0.42 + Math.min(24, my * 0.5);
+    else if (v.widowed > 0 && my >= 15) family += 30 + Math.min(14, my * 0.3);
+    else if (v.marriages > 0) family += 10;
+    family += Math.min(18, (s.children || []).length * 6);
+    if (s.children && s.children.length) family += avgBond(s) * 0.14;
+    family += Math.min(6, (v.grandchildren || 0) * 2);
+    family -= Math.min(12, (v.divorces || 0) * 4);
+    family = U.clamp(family, 0, 100);
+    var health = U.clamp((s.age - 52) * 2.1, 0, 72) + (s.st.hp || 0) * 0.28 -
+      Math.min(10, (v.diseases || []).filter(function (d) { return d.sev >= 3; }).length * 3);
+    health = U.clamp(health, 0, 100);
+    var rep = U.clamp((s.st.rep || 0) * 0.92 - Math.max(0, (s.st.corr || 0) - 10) * 0.25, 0, 95); /* v7 声誉维度可达上限 */
+    var happy = 35 + /* v10 幸福基础对冲财富尾部校准,保持整体上调基调 */ (s.st.hp || 50) * 0.13 - (s.st.stress || 0) * 0.19;
+    if (s.marriage) happy += ((s.marriage.rel || 50) - 50) * 0.30 + Math.min(8, my * 0.2);
+    else if (v.widowed > 0 && my >= 20) happy += 7;
+    else if (v.marriages === 0) happy += 10 + ((s.st.stress || 0) < 50 ? 2 : 0); /* v10 未婚自在 */
+    if (s.children && s.children.length) happy += (avgBond(s) - 58) * 0.2 + Math.min(6, s.children.length * 2);
+    happy += Math.min(11, Math.max(0, wealth) * 0.13);
+    happy += (s.st.rep || 0) * 0.05;
+    happy += Math.min(8, (v.retireActs || 0) * 0.9);
+    happy -= Math.min(9, (v.divorces || 0) * 3);
+    happy -= Math.min(8, (v.diseases || []).filter(function (d) { return d.sev >= 2; }).length * 2);
+    if (v.will && v.will.donate >= 20) happy += 4;
+    if (v.memoir >= 3) happy += 3;
+    happy = U.clamp(Math.round(happy), 3, 92);
+    var score = Math.round(wealth * 0.18 + status * 0.17 + family * 0.20 + health * 0.13 + rep * 0.12 + happy * 0.20);
+    var dimArr = [wealth, status, family, health, rep, happy];
+    var excellent = dimArr.filter(function (d) { return d >= 80; }).length;
+    if (excellent >= 3) score += (excellent - 2) * 2; /* v7 多维卓越加成,传奇可达但稀有 */
+    score = U.clamp(score, 0, 100);
+    var title;
+    if (score >= 83) title = '传奇人生'; /* v9 称号门槛整体下移一档 */
+    else if (wealth >= 82 && happy < 48) title = '富贵孤独';
+    else if (happy >= 88 && family >= 80 && score >= 72) title = '幸福圆满';
+    else if (rep >= 84 && score >= 68) title = '德高望重';
+    else if (score >= 78) title = '功成名就';
+    else if (v.marriages === 0 && s.age >= 50 && happy >= 68 && score >= 62) title = '单身贵族'; /* v10 */
+    else if (score >= 70) title = '小有成就';
+    else if (score >= 60) title = '安稳一生';
+    else if (v.marriages === 0 && happy >= 72 && score >= 55) title = '自在人生'; /* v10 */
+    else if (score >= 47) title = '平凡岁月';
+    else title = '风雨飘摇';
+    return {
+      score: score, title: title, happiness: happy, netWorth: nw,
+      dims: {
+        wealth: Math.round(wealth), status: Math.round(status), family: Math.round(family),
+        health: Math.round(health), rep: Math.round(rep), happiness: happy
+      }
+    };
+  };
+
+  /* 墓志铭：出身 × 路线 × 家庭 × 高光/遗憾 模板组合，按姓名哈希选句式 */
+  G.epitaph = function (s, sc) {
+    var v = ensureV4(s);
+    sc = sc || G.lifeScore(s);
+    var hash = 0, str = s.name + s.age + (s.born ? s.born.y : 0);
+    for (var i = 0; i < str.length; i++) hash = (hash * 31 + str.charCodeAt(i)) >>> 0;
+    var place = s.loc ? (s.loc.county || s.loc.city || '') : '';
+    var origin = (s.fam && s.fam.structKey === 'orphan') ? '从福利院走出来'
+      : (s.fam && /贫困|打工/.test(s.fam.clsName || '')) ? '生于清贫之家'
+      : place ? ('生于' + place) : '生于寻常人家';
+    var route;
+    var milTxt = v.milYears >= 2 ? ('曾服役' + v.milYears + '年' + (v.milHighest ? '，最高军衔' + v.milHighest : '')) : '';
+    if (v.maxPosI >= 9) route = '历经宦海沉浮，最终位极人臣，担任国务院总理治国理政';
+    else if (v.maxPosI >= 8) route = '一步步走进中南海，成为党和国家领导人';
+    else if (v.maxMilRankI >= 9) route = '戎马一生，晋升上将，位列军委副主席';
+    else if (s.biz && s.biz.listed) route = '白手创办' + s.biz.typeName + '并成功上市';
+    else if (s.biz) route = '经营' + s.biz.typeName + '大半生';
+    else if ((s.job && s.job.special === 'civil') || ((s.retireJob || s.lastJob) && (s.retireJob || s.lastJob).cat === 'gov'))
+      route = (milTxt ? milTxt + '，转业后' : '') + '在体制内一步步走到' + ((s.job && s.job.rankName) || ((s.retireJob || s.lastJob) && (s.retireJob || s.lastJob).rankName) || '退休'); /* v10 */
+    else if (s.job && s.job.cat === 'military') route = milTxt + '，以' + s.job.rankName + '退役';
+    else if (milTxt && (s.retireJob || s.lastJob)) route = milTxt + '，退役后以' + (s.retireJob || s.lastJob).rankName + '退休';
+    else if (s.job) route = '以' + (s.job.rankName || s.job.name) + '为业';
+    else if (s.retireJob) route = '以' + s.retireJob.rankName + '退休';
+    else if (s.lastJob) route = '曾任' + s.lastJob.rankName; /* v10 */
+    else if (G.eduRank && G.eduRank(s) >= 5) route = '读书改变了命运';
+    else route = '靠双手过日子';
+    var famTxt;
+    var my = Math.max(marriageYears(s), v.maxMarriageYears || 0);
+    var spouseName = s.marriage ? s.marriage.name : (v.lastSpouseName || '');
+    if (my >= 50 && spouseName) famTxt = '与' + spouseName + '金婚相守' + my + '年';
+    else if (my >= 25 && spouseName) famTxt = '与' + spouseName + '相伴' + my + '年';
+    else if (s.marriage) famTxt = '与' + s.marriage.name + '相伴到老';
+    else if (v.widowed > 0 && spouseName) famTxt = '送别' + spouseName + '后独自走完余生';
+    else if (v.marriages >= 3) famTxt = '经历了' + v.marriages + '段婚姻';
+    else if (v.marriages === 0) famTxt = '一生未婚，自在随心';
+    else famTxt = '把日子过成了自己的样子';
+    var kids = (s.children || []).length;
+    if (kids) famTxt += '，养育' + kids + '名子女' + (v.grandchildren ? '，含饴弄孙' : '');
+    var tail;
+    var tailPool = [];
+    if (v.will && v.will.donate >= 20) tailPool.push('身后将一部分家产捐给了社会，遗爱人间', '把大半家产留给了公益事业', '散尽家财，只留清名', '临终前把积蓄捐给了家乡的学校', '钱财散尽，福泽留给了陌生人');
+    if (v.memoir >= 3) tailPool.push('晚年写下回忆录，把这一生留给了后人', '把一生写成了厚厚一本回忆录', '回忆录里没有豪言壮语，只有柴米油盐的真');
+    var PRON = s.gender === '女' ? '她' : '他'; /* v7 代词与性别一致 */
+    if (v.maxPosI >= 9) tailPool.push('国事操劳一生，史书自有评说', '站在权力之巅，仍惦记着寻常百姓的饭碗');
+    if (v.maxMilRankI >= 9) tailPool.push('将星闪耀，是共和国的脊梁', '一生戎装，护国安宁');
+    if (milTxt) tailPool.push('军装虽脱，军人的骨气带了一辈子', '战友们年年来看' + PRON + '，军旅是' + PRON + '最硬的底色', '号声远去，站姿一辈子没塌');
+    if ((s.children || []).some(function (c) { return c.adult && c.adult.score >= 75; })) tailPool.push('子女成才，是' + PRON + '这辈子最大的作品', '看着孩子们一个个有了出息，' + PRON + '走得很安心');
+    if (s.v6 && s.v6.challengeDone) tailPool.push('立下的目标，一个一个都实现了', '这一生，是自己选的路，也走到了底');
+    if (s.v6 && (s.v6.npcs || []).some(function (n) { return n.rel >= 80; })) tailPool.push('朋友遍天下，葬礼上来了很多人', '人缘极好，街坊邻里都念' + PRON + '的好');
+    if (tailPool.length) tail = tailPool[hash % tailPool.length];
+    else if (false) tail = '';
+    else if (sc.dims.wealth >= 82 && sc.happiness < 48) tail = '家财万贯，却难买一夜安眠';
+    else if (sc.happiness >= 80) tail = ['没什么惊天动地，却把幸福过满了', '日子过得踏实，心里装满了人间烟火', '不求轰轰烈烈，只求岁岁安稳', '笑声比眼泪多，这辈子值了', '粗茶淡饭里，藏着最深的福气', '把平凡的日子，过成了诗'][hash % 6];
+    else if ((s.honors || []).length >= 5) tail = '荣誉墙上，挂满了这一生的勋章';
+    else if (s.age >= 95) tail = '跨越近一个世纪，见证了时代变迁';
+    else if (v.divorces >= 2) tail = '情路多舛，终究与自己和解';
+    else if (s.flags && s.flags.bizFail) tail = '创业折戟，却从未向命运低头';
+    else tail = ['平平淡淡，才是这一生最真的注脚', '来过，爱过，努力过', '人生如寄，且行且珍惜', '山水一程，三生有幸', '愿来世还做寻常人'][hash % 5];
+    var forms = [
+      origin + '，' + route + '；' + famTxt + '。' + tail + '。',
+      '这一生，' + route + '，' + famTxt + '——' + tail + '。',
+      origin + '的' + s.name + '，' + famTxt + '；' + route + '，' + tail + '。',
+      route + '，' + famTxt + '。回望' + s.age + '年，' + tail + '。'
+    ];
+    return forms[hash % forms.length];
+  };
+
   /* ---------------- 属性效果 ---------------- */
   function applyFx(s, fx) {
     if (!fx) return;
@@ -251,6 +519,7 @@
       stat: { days: 0, yearsWorked: 0, jobsChanged: 0, promotions: 0, exams: 0, examPass: 0 }
     };
     ensurePartyData(s);
+    ensureV4(s).startWealth = Math.round(wealth);
 
     if (struct.key === 'single') {
       var gone = U.chance(0.5) ? 'father' : 'mother';
@@ -267,7 +536,10 @@
       var n = U.chance(0.7) ? 1 : 2;
       for (var i = 0; i < n; i++) {
         var g = U.chance(0.5) ? '男' : '女';
-        s.fam.siblings.push({ name: G.randomName(g, surname), gender: g, age: U.int(0, 8) });
+        var usedNames = [s.name, s.fam.father.name, s.fam.mother.name].concat(s.fam.siblings.map(function (x) { return x.name; }));
+        var sibName = G.randomName(g, surname), sibTry = 0;
+        while (usedNames.indexOf(sibName) >= 0 && sibTry++ < 40) sibName = G.randomName(g, surname);
+        s.fam.siblings.push({ name: sibName, gender: g, age: U.int(0, 8) });
       }
     }
 
@@ -393,6 +665,8 @@
       } else s.unemployment = null;
     }
     ensurePartyData(s);
+    ensureV4(s);
+    if (s.marriage && typeof s.marriage.age !== 'number') s.marriage.age = s.age || 30;
     return s;
   };
 
@@ -404,6 +678,7 @@
     return s.certs.some(function (c) { return c.name === name; });
   };
 
+  G.isHMT = function (s) { return !!(s && s.loc && /台湾|香港|澳门/.test(s.loc.prov || '')); }; /* v7 港澳台出生简化路径 */
   G.isStudent = function (s) {
     return ['primary', 'junior', 'high', 'college', 'grad', 'vocational', 'tech', 'preschool', 'infant'].indexOf(s.phase) >= 0;
   };
@@ -544,7 +819,163 @@
   function renderDailyNext() { /* 每日事件由 UI 渲染 pending，无需额外动作 */ }
 
   /* ---------------- 童年培养 ---------------- */
-  function growYear(s) {
+    /* ================= v5：廉政纪检 / 退团 / 军校毕业 / 军衔天花板 ================= */
+  G.retireAgeOf = function (s) {
+    if (s.job && s.job.cat === 'military') {
+      /* v8 将官退休年龄上调：少将60/中将63/上将68 */
+      if (s.job.id === 'officer') return [45, 45, 48, 50, 52, 55, 58, 60, 63, 68][s.job.rankI] || 55;
+      return s.job.rankI >= 6 ? 55 : s.job.rankI >= 4 ? 50 : 45;
+    }
+    /* v8 顶端通道：省部副63/省部正65/国家副65/正国70，男女同龄 */
+    if (s.job && s.job.special === 'civil') {
+      var posI = s.job.posI || -1;
+      if (posI >= 9) return 70;
+      if (posI >= 7) return 65;
+      if (posI >= 6) return 63;
+    }
+    if (s.gender === '女') {
+      if (s.job && s.job.special === 'civil' && (s.job.posI || -1) >= 3) return 60;
+      return 55;
+    }
+    return 60;
+  };
+  /* v10 曾任职务快照:调任/辞职/开除/退休后终局显示不回退成「无业」 */
+  G.snapshotJob = function (s) {
+    if (!s || !s.job) return s && s.lastJob;
+    s.lastJob = { name: s.job.name, org: s.job.org || s.job.company || '', rankName: s.job.rankName,
+      cat: s.job.cat, posI: s.job.posI || 0, rankI: s.job.rankI || 0, special: s.job.special || '',
+      orgType: s.job.orgType || '', concurrent: (s.job.concurrent || []).slice() };
+    return s.lastJob;
+  };
+  G.finalJobOf = function (s) { return s.retireJob || s.lastJob || null; };
+  function civilIntegrityYear(s) {
+    var job = s.job;
+    if (!job || job.special !== 'civil' || s.flags.retired) return;
+    var v = ensureV4(s);
+    var power = Math.max(0, (job.posI || 0)) + Math.max(0, (job.rankI || 0) - 4);
+    /* 风险被动积累：权力越大、品德越低越容易被围猎；清廉自律可回落 */
+    if (power >= 3) s.st.corr = U.clamp(s.st.corr + power * 0.55 - (s.attrs.mor > 70 ? 1.6 : s.attrs.mor > 55 ? 0.7 : 0), 0, 100);
+    else s.st.corr = U.clamp(s.st.corr - 0.8, 0, 100);
+    v.corrPeak = Math.max(v.corrPeak || 0, Math.round(s.st.corr));
+    /* 纪检巡视：风险超阈值按概率触发，后果分档 */
+    if (s.st.corr >= 35 && !s.pending) {
+      var pInsp = U.clamp((s.st.corr - 28) / 110, 0.04, 0.55);
+      if (U.chance(pInsp)) {
+        v.discipline++;
+        if (s.st.corr >= 75) {
+          var loss = Math.round(Math.max(0, s.st.money) * 0.6);
+          s.st.money -= loss; s.st.rep = U.clamp(s.st.rep - 35, -50, 100);
+          addLog(s, 'corruption', '【纪检】巡视组发现严重违纪违法问题，你被开除党籍和公职，违法所得被追缴 ' + U.money(loss) + ' 元。', true);
+          s.job = null; s.phase = 'work'; s.flags.expelled = true;
+          if (s.partyInfo && s.partyInfo.party === 'ccp') { s.partyInfo.party = '群众'; s.partyInfo.branch = null; s.partyInfo.application = null; }
+          s.st.corr = 20;
+          return;
+        } else if (s.st.corr >= 55) {
+          if ((job.posI || 0) > 0) job.posI--;
+          if (job.rankI > 0) job.rankI--;
+          job.salaryFloor = 0; job.posMonths = 0; job.months = 0;
+          refreshCivilJob(job);
+          s.st.rep = U.clamp(s.st.rep - 18, -50, 100);
+          s.st.corr = U.clamp(s.st.corr - 30, 0, 100);
+          addLog(s, 'corruption', '【纪检】你因违纪被降职处分，现任' + job.rankName + '，月薪 ' + U.money(job.salary) + ' 元，声誉大跌。', true);
+          return;
+        } else {
+          s.st.rep = U.clamp(s.st.rep - 8, -50, 100);
+          s.st.corr = U.clamp(s.st.corr - 16, 0, 100);
+          addLog(s, 'corruption', '【纪检】巡视反馈指出你存在廉政风险隐患，组织对你进行诫勉谈话并给予警告。廉政风险当前 ' + Math.round(s.st.corr) + '/100。', true);
+          return;
+        }
+      }
+    }
+    /* 诱惑事件：职务越高越密 */
+    if (!s.pending && (job.posI || 0) >= 2 && U.chance(0.16 + power * 0.035)) {
+      var amt = U.int(3, 18) * 10000 * (1 + Math.max(0, job.posI - 2));
+      s.pending = {
+        kind: 'choice', eyebrow: '廉 政 考 验', title: '有人送上门来',
+        desc: '一位老板通过中间人找到你，希望在项目审批上「关照一下」，并奉上 ' + U.money(amt) + ' 元「辛苦费」。你当前廉政风险 ' + Math.round(s.st.corr) + '/100，风险越高，纪检巡视越容易盯上你，后果从警告、降职到双开不等。',
+        options: [
+          { t: '收下，行个方便', d: '现金 +' + U.money(amt) + '，廉政风险大幅上升', mode: 'take' },
+          { t: '严词拒绝', d: '廉政风险下降，声誉上升', mode: 'refuse' },
+          { t: '向纪委报告', d: '廉政风险大降，声誉上升，但可能得罪人', mode: 'report' }
+        ],
+        onPick: function (i, opt) {
+          if (opt.mode === 'take') {
+            s.st.money += amt;
+            s.st.corr = U.clamp(s.st.corr + 16 + power * 2, 0, 100);
+            addLog(s, 'corruption', '你收下了 ' + U.money(amt) + ' 元，帮对方打了招呼。廉政风险升至 ' + Math.round(s.st.corr) + '/100。', true);
+          } else if (opt.mode === 'refuse') {
+            s.st.corr = U.clamp(s.st.corr - 7, 0, 100);
+            s.st.rep = U.clamp(s.st.rep + 3, -50, 100);
+            addLog(s, 'corruption', '你严词拒绝了送礼请托，守住了底线。廉政风险降至 ' + Math.round(s.st.corr) + '/100。', true);
+          } else {
+            s.st.corr = U.clamp(s.st.corr - 12, 0, 100);
+            s.st.rep = U.clamp(s.st.rep + 5, -50, 100);
+            if (U.chance(0.3)) s.st.stress = U.clamp(s.st.stress + 6, 0, 100);
+            addLog(s, 'corruption', '你向纪委报告了围猎行为，组织上对你提出表扬。廉政风险降至 ' + Math.round(s.st.corr) + '/100。', true);
+          }
+          ensureV4(s).corrPeak = Math.max(ensureV4(s).corrPeak || 0, Math.round(s.st.corr));
+        }
+      };
+    }
+  }
+  G.civilIntegrityYear = civilIntegrityYear;
+  function v5Yearly(s) {
+    /* A6 28岁自动退团 */
+    if (s.age >= 28 && isYouthMember(s)) {
+      s.partyInfo.party = '群众'; s.partyInfo.youth = false; s.partyInfo.youthKey = null;
+      addLog(s, 'edu', '你年满28周岁，按规定自动退出青年团组织，政治面貌转为群众。' + (s.partyInfo.application ? '你的入党申请进度不受退团影响，继续考察。' : '年满18岁、条件符合即可申请入党，退团后同样可以申请。'), true);
+    }
+    /* B4 军校毕业授衔 */
+    if (s.job && s.job.cat === 'military' && s.job.cadetUntilYear && s.date.y >= s.job.cadetUntilYear) {
+      var j = s.job;
+      var nj = makeJob(s, 'officer', 0);
+      nj.service = j.service; nj.branch = j.branch; nj.track = j.track; nj.milTrack = j.milTrack || 'cmd';
+      nj.company = j.company; nj.enlistYear = j.enlistYear;
+      nj.salary = nj.basePay; nj.salaryBase = nj.salary;
+      nj.rankName = nj.ladder[0].n + '（排职）';
+      s.job = nj;
+      s.stat.promotions++;
+      addLog(s, 'work', '军校四年毕业，你被授予少尉军衔，任' + nj.service + '·' + nj.branch + '排职军官。', true);
+      s.jobHistory.push({ year: s.date.y, text: '军校毕业授少尉' });
+    }
+    /* B7+v7 到龄未晋升分流:军官与士兵都覆盖,每年到龄都问,延期成功率看考核军功 */
+    if (s.job && s.job.cat === 'military' && !s.pending && !s.flags.retired) {
+      var ceilings = s.job.id === 'officer' ? [28, 30, 33, 38, 43, 48, 53, 60, 63, 99] /* v8 少将上限60/中将63,与退休年龄同步 */ : [21, 23, 26, 30, 34, 38, 42, 46, 50];
+      var ceil = ceilings[s.job.rankI] || 99;
+      var minRank = s.job.id === 'officer' ? 2 : 3;
+      if (s.age >= ceil && s.job.rankI >= minRank && s.job.ceilingAskedYear !== s.date.y) {
+        s.job.ceilingAskedYear = s.date.y;
+        var rankN = s.job.ladder[s.job.rankI].n;
+        var stayP = U.clamp(0.25 + ((s.job.perf || 60) - 55) / 120 + Math.min(0.2, (ensureV4(s).milHonors || 0) * 0.03), 0.15, 0.7);
+        s.pending = {
+          kind: 'choice', eyebrow: '军 衔 天 花 板', title: '到龄未晋升',
+          desc: '你已' + s.age + '岁，军衔' + rankN + '达到本衔级任职年龄上限。按规定应转业/退役安置；也可以申请延期服役冲一冲晋升（获批率约' + Math.round(stayP * 100) + '%，看考核与军功），拖久了地方好位置也被占完。',
+          options: [
+            { t: '转业/退役安置', d: '趁现在安置，差额补贴保底', mode: 'transfer' },
+            { t: '申请延期服役', d: '再冲一年晋升，成败看考核军功', mode: 'stay' }
+          ],
+          onPick: function (i, opt) {
+            if (opt.mode === 'transfer') transferCivil(s);
+            else {
+              if (U.chance(stayP)) { s.st.rep = U.clamp(s.st.rep + 2, -50, 100); addLog(s, 'work', '延期服役获批，你留下来继续冲击晋升。', true); }
+              else { addLog(s, 'work', '延期申请未获批准，组织安排你转业/退役。', true); transferCivil(s); }
+            }
+          }
+        };
+        return;
+      }
+    }
+    /* B6 简化：驻地两地分居 */
+    if (s.job && s.job.cat === 'military' && s.marriage && U.chance(0.5)) {
+      s.marriage.rel = U.clamp(s.marriage.rel - 1.5, 0, 100);
+      if (U.chance(0.25)) addLog(s, 'family', '驻地离家远，你和' + s.marriage.name + '长期两地分居，只能靠视频维系感情。');
+    }
+    if (G.partyApplicationYearly) G.partyApplicationYearly(s);
+    civilIntegrityYear(s);
+  }
+  G.v5Yearly = v5Yearly;
+
+function growYear(s) {
     var cls = G.FAMILY_CLASSES.filter(function (c) { return c.key === s.fam.clsKey; })[0];
     var struct = G.FAMILY_STRUCTS.filter(function (c) { return c.key === s.fam.structKey; })[0];
     if (!cls || !struct) return;
@@ -619,7 +1050,7 @@
 
   function zhongkaoFinal(s, r) {
     var bonus = (s.attrs.int - 30) * 0.5 + (s.attrs.con - 30) * 0.2 + (s.attrs.luck - 30) * 0.25 + (4 - (s.edu.tier || 3)) * 8 + U.rand(-8, 8);
-    var score = Math.round(U.clamp(150 + G.examRatio(r.ratio) * 510 + bonus, 150, 700));
+    var score = Math.round(U.clamp(130 + Math.pow(G.examRatio(r.ratio), 1.35) * 470 + bonus * 0.8, 130, 700)); /* v7 分数转化拉开:满分需答题+能力+学校+运气俱佳 */
     s.flags.zhongkaoScore = score;
     s.flags.zhongkaoRight = r.right;
     s.flags.zhongkaoTotal = r.total;
@@ -689,7 +1120,7 @@
     var track = s.edu.track || '理科';
     var qs = G.examQuestions ? G.examQuestions('gaokao', track, 5) : G.questions('general', 5);
     beginQuiz(s, {
-      title: '普通高等学校招生全国统一考试（' + track + '）', eyebrow: '高 考', questions: qs, count: 5, pass: 0,
+      title: G.isHMT(s) ? '港澳台侨联考（' + track + '）' : '普通高等学校招生全国统一考试（' + track + '）', eyebrow: G.isHMT(s) ? '联 考' : '高 考', questions: qs, count: 5, pass: 0,
       desc: '共 5 题，按' + track + '科目均衡抽取：语文、数学、英语、' + (track === '文科' ? '文综（政治/历史/地理）' : '理综（物理/化学/生物）') + '。按答对比例结合个人能力折算总分（满分 750 分）。考试难度已整体下调三分之一。',
       onDone: function (r) { gaokaoFinal(s, r); }
     });
@@ -697,8 +1128,11 @@
 
   function gaokaoFinal(s, r) {
     var attrBonus = s.attrs.int * 0.55 + s.attrs.con * 0.15 + s.attrs.luck * 0.35 + (s.edu.track === '文科' ? s.attrs.eq * 0.15 : s.attrs.int * 0.2);
-    var bonus = attrBonus + (s.flags.studyHard ? 12 : 0) + (4 - (s.edu.tier || 3)) * 6 + U.rand(-12, 12);
-    var score = Math.round(U.clamp(160 + G.examRatio(r.ratio) * 560 + bonus, 160, 750));
+    /* 学历长尾：学校层次/家庭教育投入/地区资源拉开分数分布（不改题目难度） */
+    var famBonus = ({ rich: 16, official: 12, business: 10, legal: 12, military: 8, middle: 6, worker: 0, poor: -8 })[s.fam.clsKey] || 0;
+    var regionBonus = s.loc.tier === 1 ? 10 : s.loc.tier === 2 ? 4 : s.loc.tier >= 4 ? -8 : 0;
+    var bonus = attrBonus + (s.flags.studyHard ? 14 : 0) + (4 - (s.edu.tier || 3)) * 14 + famBonus + regionBonus + U.rand(-26, 26);
+    var score = Math.round(U.clamp(135 + Math.pow(G.examRatio(r.ratio), 1.4) * 515 + bonus * 0.8, 135, 750)); /* v7 分数转化拉开分布,700+稀有(题目难度不变) */
     s.flags.gaokaoScore = score;
     s.flags.gaokaoRight = r.right;
     s.flags.gaokaoTotal = r.total;
@@ -721,7 +1155,21 @@
   function chooseUniversity(s, score) {
     var pool = G.UNIVERSITIES.filter(function (u) { return u.min <= score + 5; });
     pool.sort(function (a, b) { return b.min - a.min; });
-    var picks = pool.slice(0, 10);
+    /* 志愿梯度：冲刺(贴线) / 稳妥(低于分数) / 保底(专科与低分本科)，让学历分布拉开而非清一色名校 */
+    var picks = [];
+    var seenU = {};
+    function takeU(list, n) {
+      var added = 0;
+      for (var ui = 0; ui < list.length && added < n; ui++) {
+        if (seenU[list[ui].name]) continue;
+        seenU[list[ui].name] = 1; picks.push(list[ui]); added++;
+      }
+    }
+    takeU(pool.slice(0, 4), 4);
+    takeU(pool.filter(function (u) { return u.min <= score - 25; }), 3);
+    takeU(pool.filter(function (u) { return u.degree === '专科' || u.min <= score - 70; }).slice().reverse(), 3);
+    takeU(pool, 10);
+    picks = picks.slice(0, 10);
     if (!picks.length) {
       s.pending = {
         kind: 'choice', eyebrow: '落 榜', title: '没有学校可以填报',
@@ -739,14 +1187,14 @@
           }
           else if (i === 1) { enlist(s); }
           else if (i === 2) { s.phase = 'work'; s.edu.degree = '高中'; s.edu.stage = 'none'; G.startSelfStudy(s); }
-          else { s.phase = 'work'; s.edu.degree = '高中'; s.job = makeJob(s, 'factory_worker', 0); }
+          else { s.phase = 'work'; s.edu.degree = '高中'; s.job = entryJobFor(s, false); }
         }
       };
       return;
     }
     var opts = picks.map(function (u) {
       return {
-        t: u.name, d: u.tierName + ' · 参考分 ' + u.min + ' · ' + u.province + u.city,
+        t: u.name, d: u.tierName + ' · 参考分 ' + u.min + ' · ' + u.province + u.city + ' · ' + (u.min > score - 15 ? '冲刺志愿(有滑档风险)' : u.min > score - 55 ? '稳妥志愿' : '保底志愿') + (u.province === s.loc.prov ? ' · 本省院校' : ''),
         note: u.degree + ' ' + u.years + '年',
         uni: u,
         res: '你被' + u.name + '录取。'
@@ -763,6 +1211,18 @@
       onPick: function (i, opt) {
         if (opt.uni) {
           var u = opt.uni;
+          /* 志愿滑档：冲刺志愿（贴线/超线）有录取风险，滑档到稳妥/保底志愿，学历分布自然拉开 */
+          if (u.min > score - 15) {
+            var admitP = U.clamp(0.93 - Math.max(0, u.min - score) * 0.04 - Math.max(0, 15 - (score - u.min)) * 0.006, 0.42, 0.93); /* v9 升学录取上调 */
+            if (!U.chance(admitP)) {
+              var fallback = picks.filter(function (x) { return x.min <= score - 25; })[0] ||
+                picks.filter(function (x) { return x !== u; }).slice(-1)[0];
+              if (fallback && fallback !== u) {
+                addLog(s, 'edu', '志愿滑档：' + u.name + '今年投档线上涨，你未被录取，滑档到后续志愿' + fallback.name + '。', true);
+                u = fallback;
+              }
+            }
+          }
           s.edu.stage = 'college'; s.edu.uni = u.name; s.edu.uniTier = u.tier;
           s.edu.level = u.degree === '专科' ? '大专' : u.degree; s.edu.degree = u.degree === '专科' ? '大专' : u.degree;
           s.edu.enrollYear = s.date.y;
@@ -782,7 +1242,7 @@
           addLog(s, 'edu', '你没有被普通高校录取，决定边工作边自考成人大学。', true);
           G.startSelfStudy(s);
         } else {
-          s.phase = 'work'; s.edu.stage = 'none'; s.job = makeJob(s, 'factory_worker', 0);
+          s.phase = 'work'; s.edu.stage = 'none'; s.job = entryJobFor(s, false);
           addLog(s, 'work', '你放弃了上大学，进城打工。', true);
         }
       }
@@ -831,7 +1291,7 @@
     s.edu.semIndex++;
     /* 学期收支明细：学费按学校层次收取，生活费/家庭支持在月度结算中发生，这里汇总说明 */
     var tuition = { 1: 5000, 2: 5000, 3: 6000, 4: 8000, 5: 9000, 6: 10000 }[s.edu.uniTier] || 6000;
-    if (s.edu.stage === 'grad') tuition = Math.round(tuition * 1.6);
+    if (s.edu.stage === 'grad' || s.edu.stage === 'phd') tuition = Math.round(tuition * 1.6);
     s.st.money -= tuition;
     var semLiving = G.livingCost(s.loc.tier) * 6;
     var semSupport = Math.round(G.studentSupport(s) * 6);
@@ -897,6 +1357,7 @@
         s.edu.thesis = true;
         s.edu.gradYear = s.date.y;
         if (s.edu.isUpgrade) { s.edu.degree = '本科'; s.edu.level = '本科'; s.edu.isUpgrade = false; }
+        else if (s.edu.stage === 'phd') { s.edu.degree = '博士'; s.edu.level = '博士'; }
         else if (s.edu.stage === 'grad') { s.edu.degree = '硕士'; s.edu.level = '硕士'; }
         if (s.edu.degree === '专科') s.edu.degree = '大专';
         s.edu.degree = s.edu.degree || '本科';
@@ -904,7 +1365,7 @@
         /* 大专及以上：每晋升一次学历均颁发毕业证书并记入个人档案 */
         if (G.eduRank(s) >= 4) {
           G.awardDiploma(s, wasUpgrade ? '本科毕业证书（统招专升本）' : (s.edu.degree + '毕业证书'), {
-            level: s.edu.degree, type: wasUpgrade ? '统招专升本' : (s.edu.stage === 'grad' ? '研究生' : '全日制'),
+            level: s.edu.degree, type: wasUpgrade ? '统招专升本' : ((s.edu.stage === 'grad' || s.edu.stage === 'phd') ? '研究生' : '全日制'),
             school: s.edu.uni, major: s.edu.major, note: '国家承认学历，学信网可查'
           });
         }
@@ -1130,7 +1591,8 @@
       };
     });
     opts.push({ t: '报考公务员', d: '参加国考/省考（毕业后可报）', res: '你开始准备公务员考试。', action: 'civil' });
-    opts.push({ t: '考研继续深造', d: '再读三年', res: '你决定考研。', action: 'postgrad' });
+    if (G.eduRank(s) < 6) opts.push({ t: '考研继续深造', d: '再读三年，硕士毕业校招/考公起点更高', res: '你决定考研。', action: 'postgrad' });
+    else if (G.eduRank(s) === 6) opts.push({ t: '考博继续深造', d: '再读四年，博士毕业可进高校/科研院所', res: '你决定考博。', action: 'phd' });
     opts.push({ t: '参军入伍', d: '义务兵 / 直招军官', res: '你报名参军。', action: 'enlist' });
     opts.push({ t: '自主创业（大学生创业扶持基金 50 万元）', d: '选择创业方向，政府给 50 万启动资金', note: '50万基金', res: '你决定自己创业。', action: 'startup' });
 
@@ -1144,7 +1606,9 @@
         } else if (opt.action === 'civil') {
           startCivilExam(s);
         } else if (opt.action === 'postgrad') {
-          startPostgrad(s);
+          startPostgrad(s, false);
+        } else if (opt.action === 'phd') {
+          startPostgrad(s, true);
         } else if (opt.action === 'enlist') {
           enlist(s);
         } else if (opt.action === 'startup') {
@@ -1241,10 +1705,13 @@
     if (rank < needRank) unmet.push('学历需' + op.needEdu + '及以上');
     if (!campus) {
       var majorOk = !op.majors.length || op.majors.indexOf(s.edu.major) >= 0 || G.careersForMajor(s.edu.major).indexOf(op.careerId) >= 0;
-      if (!majorOk && (s.stat.yearsWorked || 0) < 1) unmet.push('专业不对口（需相关专业或1年以上经验）');
-      if ((s.stat.yearsWorked || 0) < op.minExp) unmet.push('需' + op.minExp + '年以上工作经验');
-      if (op.cert && !G.hasCert(s, op.cert)) unmet.push('需持' + op.cert);
-      if (s.age > 45) unmet.push('年龄超过45岁');
+      /* v7 硕博学历抵经验:硕士抵2年、博士抵4年,专业不对口也可凭学历入围 */
+      var eduExp = rank >= 7 ? 4 : rank >= 6 ? 2 : 0;
+      var effExp = (s.stat.yearsWorked || 0) + eduExp;
+      if (!majorOk && effExp < 1) unmet.push('专业不对口（需相关专业或1年以上经验）');
+      if (effExp < op.minExp) unmet.push('需' + op.minExp + '年以上工作经验（硕士学历抵2年、博士抵4年）');
+      if (op.cert && !G.hasCert(s, op.cert) && rank < 6) unmet.push('需持' + op.cert);
+      if (s.age > (rank >= 6 ? 50 : 45)) unmet.push('年龄超过' + (rank >= 6 ? 50 : 45) + '岁');
     }
     return { ok: !unmet.length, unmet: unmet, certLater: (campus && op.cert && !G.hasCert(s, op.cert)) ? op.cert : '' };
   }
@@ -1398,6 +1865,7 @@
     job.rankName = job.posTitle ? (job.posTitle + ' · ' + job.rankTitle) : job.rankTitle;
     job.leader = job.posI >= 0;
     job.salary = G.civilPay(job);
+    if (job.salaryFloor) job.salary = Math.max(job.salary, job.salaryFloor);
     job.salaryBase = job.salary;
   }
   G.refreshCivilJob = refreshCivilJob;
@@ -1429,7 +1897,7 @@
       job.lastRankCheckYear = s.date.y;
       var nextRank = G.CIVIL_RANKS[job.rankI + 1];
       if (rk.mode === 'auto') {
-        if (U.chance(0.88)) civilPromoteRank(s, job, nextRank);
+        if (U.chance(0.93)) civilPromoteRank(s, job, nextRank);
       } else if (rk.mode === 'exam') {
         job.examPending = true;
         beginQuiz(s, {
@@ -1442,11 +1910,13 @@
           }
         });
       } else {
-        var p = 0.14 + s.st.rep / 360 + s.attrs.eq / 480 + (s.attrs.mor > 60 ? 0.05 : 0) + ((job.perf || 60) - 55) / 500;
-        p *= Math.max(0.15, 1 - job.rankI * 0.06);
+        var p = 0.20 + s.st.rep / 360 /* v9 职级晋升上调 */ + s.attrs.eq / 480 + (s.attrs.mor > 60 ? 0.05 : 0) + ((job.perf || 60) - 55) / 500;
+        p *= Math.max(0.15, 1 - job.rankI * 0.06) * (job.orgLuck || 1);
+        if (job.rankI >= 6) p *= Math.max(0.25, 1 - (job.rankI - 5) * 0.18); /* 三级调研员以上职数稀缺 */
         if (s.st.corr > 40) p *= 0.4;
         if (job.rankI >= 6) p *= 0.7;
-        if (U.chance(U.clamp(p, 0.02, 0.55))) civilPromoteRank(s, job, nextRank);
+        if ((job.posI || -1) >= 5) p *= 2.5; /* v8 职务带动职级:厅局正以上职级评审通道放宽,避免双墙叠加 */
+        if (U.chance(U.clamp(p, 0.03, 0.65))) civilPromoteRank(s, job, nextRank);
       }
     }
     /* ---- 2. 领导职务晋升（每年一次评估，满足条件后按月检查直至触发） ---- */
@@ -1456,12 +1926,52 @@
       var targetPos = job.posI < 0 ? range.min : job.posI + 1;
       var waitYears = job.posI < 0 ? (job.orgLevel >= 4 ? 4 : 3) : G.CIVIL_POSITIONS[job.posI].y;
       var targetDef = G.CIVIL_POSITIONS[targetPos];
-      if (job.posMonths >= waitYears * 12 && job.rankI >= targetDef.rankNeed && s.age >= 23 + targetPos * 2 && job.lastPosCheckYear !== s.date.y) {
+      var normalEligible = job.posMonths >= waitYears * 12 && job.rankI >= targetDef.rankNeed && s.age >= 23 + targetPos * 2;
+      /* v8 破格提拔窗口:省部级以上、任现职差2年满年限、考核卓越+声誉/党派支持拉满+党内高位,一生一次 */
+      var breakEligible = !job.breakUsed && targetPos >= 6 && job.posMonths >= (waitYears - 2) * 12 && job.posMonths >= 24 &&
+        job.rankI >= targetDef.rankNeed - 1 && (job.perf || 60) >= 85 && s.st.rep >= 90 && partySupportOf(s) >= 90 &&
+        s.partyInfo && s.partyInfo.partyPos >= 4 && s.st.corr < 20 && s.age >= 23 + targetPos * 2;
+      if ((normalEligible || breakEligible) && job.lastPosCheckYear !== s.date.y) {
         job.lastPosCheckYear = s.date.y;
-        var factors = [1, 0.82, 0.5, 0.32, 0.17, 0.085, 0.038, 0.017, 0.006, 0.002];
-        var pp = (0.20 + s.st.rep / 330 + s.attrs.eq / 460 + ((job.perf || 60) - 55) / 520 + (s.attrs.mor - 50) / 900) * factors[targetPos];
+        /* v9 整体晋升概率上调一档+顶端适度增大(100万次蒙特卡洛校准,最优培养口径):
+           科员→厅局全线因子上调约1.3-1.5倍;省部正约5.6%/国家副约1.3%/正国约0.021%(约1/4800局) */
+        var factors = [1, 0.90, 0.55, 0.42, 0.30, 0.07, 0.055, 0.11, 0.06, 0.03];
+        var pp = (0.20 + s.st.rep / 500 + s.attrs.eq / 460 + ((job.perf || 60) - 55) / 260 + (s.attrs.mor - 50) / 900) * factors[targetPos] * (job.orgLuck || 1);
+        if ((job.perf || 60) < 45) pp *= 0.3; /* 年度考核不合格当年窗口收窄 */
+        /* A3 天花板分层：中央/省级正厅、副部通道更宽，县乡更窄；年龄红线卡级 */
+        if (targetPos === 5 && job.orgLevel >= 4) pp *= 2.6;
+        if (targetPos === 6 && job.orgLevel >= 5) pp *= 2.8;
+        if (targetPos >= 5 && job.orgLevel <= 2) pp *= 0.3;
+        if (targetPos >= 7) {
+          /* v8 国家级/省部正不再被52/55岁折扣截断,62岁后才打0.6折;党派支持拉满+党内最高职务乘数x2 */
+          if (s.age > 62) pp *= 0.6;
+          if (partySupportOf(s) >= 90 && s.partyInfo && s.partyInfo.partyPos >= 5) pp *= 2;
+        } else {
+          if (targetPos >= 5 && s.age > 52) pp *= 0.25;
+          if (targetPos >= 6 && s.age > 55) pp *= 0.15;
+          if (targetPos >= 4 && s.age > 55) pp *= 0.4;
+        }
+        if (job.majorMatch === false) pp *= 0.75;
         if (s.st.corr > 35) pp *= 0.45;
         if (job.orgLevel >= 4 && s.edu.degree === '大专') pp *= 0.6;
+        /* A6 党派身份与职务挂钩：处级以上领导职务原则上须中共党员；
+           民主党派成员可在政协/民主党派机关及政府副职通道内晋升，上限厅局级副职 */
+        var partyK = s.partyInfo && s.partyInfo.party;
+        var isCCP = partyK === 'ccp';
+        var demChannel = isPartyMember(s) && !isCCP && (job.orgType === 'cppcc' || job.orgType === 'democratic' || job.orgType === 'gov');
+        if (targetPos >= 3 && !isCCP && !(demChannel && targetPos <= 4)) {
+          if (job.lastPartyGateYear !== s.date.y) {
+            job.lastPartyGateYear = s.date.y;
+            addLog(s, 'work', '组织部门提示：' + targetDef.n + '领导职务原则上须为中共党员' + (isPartyMember(s) ? '，民主党派成员走政协/政府副职通道，上限厅局级副职' : '，你目前' + partyNameOf(s) + '，暂不具备任职资格。出路：在「主动行动」中点「申请入党」——年满18岁、条件符合即可申请，积极分子考察1年→预备党员1年→转正后即具备资格') + '。', true);
+            if (!isPartyMember(s) && !s.partyInfo.application && !s.pending && !job.partyGateAsked) {
+              job.partyGateAsked = true;
+              s.pending = { kind: 'choice', eyebrow: '组 织 谈 话', title: '晋升卡在政治面貌上', desc: targetDef.n + '领导职务原则上须为中共党员。你现在是' + partyNameOf(s) + '。年满18岁、条件符合即可申请入党：积极分子考察1年→预备党员1年→转正。', options: [
+                { t: '递交入党申请书', d: '查看各党派条件，符合即可受理', mode: 'apply' },
+                { t: '安于现状', d: '以现职级退休，不再冲击领导职务', mode: 'stay' } ],
+                onPick: function (i, opt) { if (opt.mode === 'apply') G.applyParty(s); else addLog(s, 'work', '你决定安于现状，把本职工作做好。', true); } };
+            }
+          }
+        } else {
         var needSupport = targetPos >= 5 ? G.civilPartySupportNeed(targetPos) : 0;
         var mySupport = partySupportOf(s);
         var noParty = !isPartyMember(s);
@@ -1469,17 +1979,42 @@
           addLog(s, 'work', '组织部门提示：竞选' + targetDef.n + '（市长/厅局级正职及以上）须获得所属党派支持。' +
             (noParty ? '你目前没有正式所属党派' + (isYouthMember(s) ? '（青年团组织身份不等同于正式党派）' : '，属于群众') + '，无法获得提名。' : '你所在' + partyNameOf(s) + '的支持度当前为 ' + Math.round(mySupport) + '，未达到 ' + needSupport + ' 的提名门槛。') +
             '可通过参加党支部活动或「争取所属党派支持」提升。', true);
+        } else if (!normalEligible && breakEligible) {
+          /* v8 破格提拔事件:组织破格考察,跳一档任满年限;接受即消耗一生一次机会 */
+          if (!s.pending && U.chance(0.40)) { /* v9 破格触发上调 */
+            var breakP = U.clamp(pp * 2, 0.001, 0.6);
+            var breakTarget = targetPos;
+            s.pending = { kind: 'choice', eyebrow: '破 格 提 拔', title: '组织破格考察',
+              desc: '因考核连续优秀、重大工作贡献突出，组织决定对你破格考察，拟越过任满年限直接提拔为' + targetDef.n + '。这是火箭干部的通道，也是一生只有一次的机会——考察不过，今后只能按部就班。',
+              options: [
+                { t: '接受破格考察', d: '跳过一档任满年限，成败在此一举', mode: 'accept' },
+                { t: '谦让推辞', d: '按正常年限晋升，机会保留', mode: 'decline' } ],
+              onPick: function (i, opt) {
+                if (opt.mode !== 'accept') { addLog(s, 'work', '你谦让推辞了破格提拔，组织对你的稳重更加认可。', true); s.st.rep = U.clamp(s.st.rep + 2, -50, 100); return; }
+                job.breakUsed = true;
+                if (U.chance(breakP)) {
+                  ensureV4(s).breakPromoted++;
+                  addLog(s, 'work', '【破格提拔】经中央组织部门破格考察，你越级提拔——这是多少干部一辈子等不到的机遇。', true);
+                  civilPromotePos(s, job, breakTarget);
+                } else {
+                  addLog(s, 'work', '【破格提拔】破格考察未获通过，你回到正常晋升序列，今后按任满年限逐级晋升。', true);
+                }
+              } };
+          }
         } else if (U.chance(U.clamp(pp, 0.001, 0.6))) {
           civilPromotePos(s, job, targetPos);
         } else {
           addLog(s, 'work', '今年干部调整，你未能进入' + targetDef.n + '的考察范围。');
         }
+        }
       }
     }
     /* ---- 3. 已到本单位最高职务：遴选/调任上级机关 ---- */
-    if (job.posI >= range.max && job.posI >= 0 && job.orgLevel < 5 && job.posMonths >= 36 && job.lastTransferCheckYear !== s.date.y) {
+    if (job.posI >= 0 && job.orgLevel < 5 && job.lastTransferCheckYear !== s.date.y &&
+        ((job.posI >= range.max && job.posMonths >= 36) || (job.posI >= range.max - 1 && job.rankI >= civilOrgMaxRank(job) && job.posMonths >= 60))) {
+      /* v7 副县长+四级调研员任满5年也可参加市级遴选,打破群众死循环 */
       job.lastTransferCheckYear = s.date.y;
-      var po = 0.18 + s.st.rep / 400 + s.attrs.eq / 500;
+      var po = 0.035 + s.st.rep / 800 /* v9 遴选上调 */ + s.attrs.eq / 1000 + (job.orgLevel <= 2 ? 0.02 : 0); /* 基层遴选通道:一生约三四成 */
       var newLv = job.orgLevel + 1;
       var t = G.getOrgType(job.orgType);
       if (t && t.maxLv >= newLv && (t.minLv || 1) <= newLv && t.orgs && t.orgs[newLv]) {
@@ -1498,10 +2033,13 @@
   }
 
   function civilPromoteRank(s, job, nextRank) {
+    var oldSalary = job.salary || 0;
     job.rankI++;
     job.months = 0;
-    job.lv = Math.max(nextRank.lvMin, Math.min(nextRank.lvMax, job.lv));
+    /* A4 级别只升不降：新职级区间下限若低于现级别，保留现级别 */
+    job.lv = Math.min(job.lv, nextRank.lvMin); /* 级别数字越小越高：只升不降，且不跳级 */
     s.stat.promotions++;
+    job.salaryFloor = oldSalary; /* 保底不降薪，级别提升本身带来涨薪，避免复利膨胀 */
     refreshCivilJob(job);
     addLog(s, 'work', '你晋升职级为' + nextRank.n + '，级别调整为' + G.civilLvName(job.lv) + '，月薪 ' + U.money(job.salary) + ' 元。', true);
     s.jobHistory.push({ year: s.date.y, text: '职级晋升：' + nextRank.n + '（' + G.civilLvName(job.lv) + '）' });
@@ -1512,6 +2050,7 @@
   /* 每次晋升后可选择留在原系统或调入其他系统 */
   function offerCivilTransfer(s, job) {
     if (s.pending || !job || job.special !== 'civil') return;
+    if (!U.chance(0.4)) return; /* v7 弹窗减负:交流机会不每次晋升都弹 */
     var curK = job.orgType || 'gov';
     var curName = G.civilSystemName(curK);
     var cand = G.CIVIL_SYSTEMS.filter(function (sys) {
@@ -1553,10 +2092,14 @@
 
   function civilPromotePos(s, job, targetPos) {
     var def = G.CIVIL_POSITIONS[targetPos];
+    var oldSalary = job.salary || 0;
     job.posI = targetPos;
     job.posMonths = 0;
-    job.lv = Math.max(def.lvMin, Math.min(def.lvMax, job.lv));
+    ensureV4(s).maxPosI = Math.max(ensureV4(s).maxPosI, targetPos);
+    if (job.rankI < def.rankNeed) { job.rankI = def.rankNeed; job.months = 0; } /* v8 职级随职务跟进 */
+    job.lv = job.lv < def.lvMin ? job.lv : Math.min(job.lv, def.lvMax); /* 进入职务级别区间但不跳级、不降级 */
     s.stat.promotions++;
+    job.salaryFloor = Math.max(job.salaryFloor || 0, oldSalary);
     refreshCivilJob(job);
     addLog(s, 'work', '经组织考察与民主推荐，你任' + job.posTitle + '（' + def.n + '），级别' + G.civilLvName(job.lv) + '，月薪 ' + U.money(job.salary) + ' 元。', true);
     s.jobHistory.push({ year: s.date.y, text: '任' + job.posTitle });
@@ -1571,7 +2114,9 @@
         refreshCivilJob(job);
       }
     }
-    if (targetPos >= 8) addLog(s, 'work', '你已进入党和国家领导人序列。', true);
+    if (targetPos >= 9) addLog(s, 'work', '【治国理政】你出任国务院总理，成为国家级正职领导人——站在共和国权力的顶峰，国事系于一身。退休年龄延至70岁。', true);
+    else if (targetPos >= 8) addLog(s, 'work', '【国家级领导人】你已进入党和国家领导人序列，退休年龄延至65岁。', true);
+    else if (targetPos >= 7) addLog(s, 'work', '你已跻身省部级正职，封疆大吏/部委一把手，退休年龄延至65岁。', true);
     if (!s.pending) offerCivilTransfer(s, job);
   }
 
@@ -1580,6 +2125,7 @@
      ========================================================== */
   G.canCivilExam = function (s) {
     if (!s || s.dead) return false;
+    if (G.isHMT(s)) return false; /* 港澳台籍走联考升学与内地就业,不参加内地公务员考试(简化) */
     if (s.age < 18) return false;
     if (G.isStudent(s)) return false;
     if (G.eduRank(s) < 4) return false;
@@ -1589,6 +2135,7 @@
     return true;
   };
   G.civilBlockReason = function (s) {
+    if (G.isHMT(s)) return '港澳台籍不参加内地公务员考试，可通过联考升学、在内地就业创业';
     if (G.isStudent(s)) return '在校学生不得报考公务员，须取得毕业证后参加';
     if (s.age < 18) return '未满18周岁';
     if (G.eduRank(s) < 4) return '学历不足：最低要求大专';
@@ -1597,6 +2144,82 @@
     return '';
   };
 
+  /* A1 岗位竞争：笔试过线≠上岸，层级竞争比决定录取概率，备考积累加成 */
+  G.civilAdmissionChance = function (s, track, quizRatio) {
+    var v = ensureV4(s);
+    var base = track.compete != null ? track.compete : 0.6;
+    var p = base + 0.08 /* v9 上岸率上调 */
+      + ((quizRatio != null ? quizRatio : 0.7) - 0.6) * 0.45
+      + (s.attrs.int - 60) / 400
+      + (G.eduRank(s) >= 6 ? 0.07 : G.eduRank(s) >= 5 ? 0.03 : -0.04)
+      + Math.min(0.30, (v.civilPrep || 0) * 0.075)
+      + Math.min(0.05, (s.st.rep || 0) / 1200);
+    return U.clamp(p, 0.08, 0.96);
+  };
+  function civilFailChoice(s, track, why) {
+    var v = ensureV4(s);
+    v.civilAttempts++;
+    var maxAge = G.eduRank(s) >= 6 ? 40 : 35;
+    var left = maxAge - s.age;
+    s.pending = {
+      kind: 'choice', eyebrow: '考 公 落 榜', title: '这次没上岸，接下来怎么办？',
+      desc: why + ' 你已累计报考 ' + v.civilAttempts + ' 次，备考积累 ' + (v.civilPrep || 0) + ' 点（每次报考/备考都会积累，下次录取率更高）。距报考年龄上限还有 ' + left + ' 年。每年只能报考一次。',
+      options: [
+        { t: '全职备考一年', d: '脱产刷题报班，备考积累 +2，花费约 3 万元，压力上升', mode: 'full' },
+        { t: '在职备考', d: '边工作边备考，备考积累 +1，不耽误收入', mode: 'part' },
+        { t: '调剂基层岗位', d: '转报县乡岗位，竞争小得多，基层也有遴选上升通道', mode: 'county' },
+        { t: '放弃考公', d: '转其他路线，人生不止一条路', mode: 'quit' }
+      ],
+      onPick: function (i, opt) {
+        if (opt.mode === 'full') {
+          v.civilPrep = (v.civilPrep || 0) + 2;
+          s.st.money -= 30000; s.st.stress = U.clamp(s.st.stress + 10, 0, 100);
+          s.attrs.int = U.clamp(s.attrs.int + 0.8, 1, 100);
+          addLog(s, 'work', '你决定全职备考一年：报班、刷题、模拟面试，备考积累明显提升（当前 ' + v.civilPrep + ' 点）。明年再战。', true);
+        } else if (opt.mode === 'part') {
+          v.civilPrep = (v.civilPrep || 0) + 1;
+          s.st.stress = U.clamp(s.st.stress + 5, 0, 100);
+          addLog(s, 'work', '你选择在职备考，晚上和周末刷题，备考积累 +1（当前 ' + v.civilPrep + ' 点）。', true);
+        } else if (opt.mode === 'county') {
+          v.civilPrep = (v.civilPrep || 0) + 1;
+          s.flags.civilExamYear = 0; /* 调剂允许同年转报基层 */
+          addLog(s, 'work', '你放下身段，调剂报考县乡基层岗位。', true);
+          var county = G.CIVIL_EXAM_TRACKS.filter(function (x) { return x.k === 'county'; })[0];
+          civilQuiz(s, county);
+        } else {
+          addLog(s, 'work', '你决定不再考公，转身投入其他人生路线。', true);
+        }
+      }
+    };
+  }
+  function civilQuiz(s, track) {
+    s.flags.civilExamYear = s.date.y;
+    beginQuiz(s, {
+      title: '公务员录用考试 · ' + track.n, eyebrow: '笔 试', cat: 'public', count: 5, pass: track.pass,
+      desc: '《行政职业能力测验》与《申论》综合测试，共 5 题。笔试过线后还要过岗位竞争关：' + track.n + ' 竞争比' + (track.ratio || '') + '，答得越好、备考积累越多，录取率越高。',
+      onDone: function (r) {
+        var ratio = r.total ? r.right / r.total : 0;
+        if (!r.ok) {
+          ensureV4(s).civilPrep = (ensureV4(s).civilPrep || 0) + 1;
+          civilFailChoice(s, track, '笔试未过线（答对 ' + r.right + '/' + r.total + '，' + track.n + '）。');
+          return;
+        }
+        var chance = G.civilAdmissionChance(s, track, ratio);
+        if (!U.chance(chance)) {
+          ensureV4(s).civilPrep = (ensureV4(s).civilPrep || 0) + 1;
+          civilFailChoice(s, track, '笔试过线（答对 ' + r.right + '/' + r.total + '），但岗位竞争太激烈（竞争比' + (track.ratio || '') + '，本次录取率约 ' + Math.round(chance * 100) + '%），面试综合排名靠后，未被录取。');
+          return;
+        }
+        if (s.st.corr > 25) {
+          addLog(s, 'work', '政审环节因个人廉政问题被卡，录用资格取消。', true);
+          return;
+        }
+        addLog(s, 'work', '你通过' + track.n + '笔试、面试与政审（竞争比' + (track.ratio || '') + '），成功上岸！', true);
+        ensureV4(s).civilLanded++;
+        chooseOrgType(s, track);
+      }
+    });
+  }
   function startCivilExam(s) {
     var reason = G.civilBlockReason(s);
     if (reason) {
@@ -1604,38 +2227,46 @@
       if (G.toast) G.toast(reason, 'bad');
       return;
     }
+    if (s.flags.civilExamYear === s.date.y) {
+      if (G.toast) G.toast('今年已经报考过了，明年再战（备考积累会保留）', 'bad');
+      addLog(s, 'work', '公务员考试每年一次，你今年已经报考过，安心备考等明年。');
+      return;
+    }
     var er = G.eduRank(s);
     var tracks = G.CIVIL_EXAM_TRACKS.filter(function (t) { return er >= t.needEdu; });
+    var v = ensureV4(s);
     s.pending = {
       kind: 'choice', eyebrow: '公 务 员 考 试', title: '选择报考层级',
-      desc: '国考由中央统一组织，省考由各省组织。层级越高、平台越大，竞争越激烈；录用后按《公务员职务与职级并行规定》晋升，级别在1—27级之间。',
+      desc: '层级越高平台越大、竞争越激烈：国考竞争比约85:1，县乡约12:1。笔试过线后按竞争与备考积累决定录取。已报考 ' + v.civilAttempts + ' 次，备考积累 ' + (v.civilPrep || 0) + ' 点。',
       options: tracks.map(function (t) {
-        return { t: t.n, d: t.note + ' · 进面正确率需≥' + Math.round(G.easedPass(t.pass) * 100) + '%（难度已下调三分之一）', res: '你报名了' + t.n + '。', trackOpt: t };
+        return { t: t.n, d: t.note + ' · 竞争比' + t.ratio + ' · 预计录取率约 ' + Math.round(G.civilAdmissionChance(s, t, 0.8) * 100) + '%（答对4/5时）', res: '你报名了' + t.n + '。', trackOpt: t };
       }),
-      onPick: function (i, opt) {
-        var t = opt.trackOpt;
-        beginQuiz(s, {
-          title: '公务员录用考试 · ' + t.n, eyebrow: '笔 试', cat: 'public', count: 5, pass: t.pass,
-          desc: '《行政职业能力测验》与《申论》综合测试，共 5 题，答对比例需达到 ' + Math.round(G.easedPass(t.pass) * 100) + '% 进入面试；声誉越高，面试与政审越顺利。',
-          onDone: function (r) {
-            var bonus = s.st.rep / 220 + s.attrs.eq / 500;
-            var pass = r.ok || U.chance(bonus);
-            if (!pass) {
-              addLog(s, 'work', '公务员考试未通过（答对 ' + r.right + '/' + r.total + '，' + t.n + '）。', true);
-              return;
-            }
-            if (s.st.corr > 25) {
-              addLog(s, 'work', '政审环节因个人廉政问题被卡，录用资格取消。', true);
-              return;
-            }
-            chooseOrgType(s, t);
-          }
-        });
-      }
+      onPick: function (i, opt) { civilQuiz(s, opt.trackOpt); }
     };
   }
   G.startCivilExam = startCivilExam;
 
+  G.civilMajorMatch = function (s, orgName) {
+    var major = s.edu.major || '';
+    var rules = [
+      [/财政|税务|审计/, /财政|税收|会计|审计|金融|经济/],
+      [/公安|政法/, /公安|法学|侦查|治安/],
+      [/教育/, /教育|师范|汉语言|数学|英语/],
+      [/卫生健康|医疗/, /医学|临床|护理|公共卫生|药学/],
+      [/住房和城乡建设|自然资源/, /土木|建筑|城乡规划|测绘|土地/],
+      [/交通运输/, /交通|土木|车辆|物流/],
+      [/发展和改革|市场监督|工商联/, /经济|管理|法学|工商/],
+      [/人力资源和社会保障|民政/, /人力资源|社会保障|社会工作|管理/],
+      [/司法|法院|检察院|纪委|监委/, /法学|知识产权|监狱学/],
+      [/宣传|文化/, /新闻|汉语言|传播|历史|哲学/],
+      [/组织部|办公厅|办公室|政协|人大|党委|统战/, /汉语言|法学|政治|行政管理|哲学|历史/],
+      [/应急/, /安全|消防|应急|化工/]
+    ];
+    for (var i = 0; i < rules.length; i++) {
+      if (rules[i][0].test(orgName)) return rules[i][1].test(major);
+    }
+    return null;
+  };
   function chooseOrgType(s, t) {
     var opts = [];
     G.CIVIL_ORG_TYPES.forEach(function (ot) {
@@ -1643,6 +2274,11 @@
       if (lv > ot.maxLv || lv < (ot.minLv || 1)) return;
       if (!ot.orgs || !ot.orgs[lv]) return;
       if (ot.cert && !G.hasCert(s, ot.cert)) return;
+      /* A2 法院/检察院须法学专业+法律职业资格证 */
+      if ((ot.k === 'court' || ot.k === 'proc') && !/法学|知识产权|监狱学/.test(s.edu.major || '')) return;
+      /* A6 共产党机关须中共党员（青年团可先入职后入党） */
+      if (ot.k === 'party' && !(s.partyInfo && (s.partyInfo.party === 'ccp' || s.partyInfo.party === 'youth'))) return;
+      if (ot.k === 'democratic' && !(isPartyMember(s) && s.partyInfo.party !== 'ccp')) return;
       opts.push({
         t: ot.n, d: '公务员范围：' + ot.scope, note: ot.cert ? '需持' + ot.cert : '可选',
         orgType: ot, res: '你被分配到' + ot.n + '系统。'
@@ -1668,7 +2304,8 @@
       kind: 'choice', eyebrow: '岗 位 选 择', title: '选择具体单位（' + ot.n + ' · ' + G.CIVIL_ORG_LEVEL_NAME[t.orgLevel] + '）',
       desc: '不同单位决定你的工作内容与未来可达到的职务层次。' + (ot.non && ot.non !== '——' ? '（注意：' + ot.non + '不属于公务员范围）' : ''),
       options: picks.map(function (o) {
-        return { t: o, d: G.CIVIL_ORG_LEVEL_NAME[t.orgLevel] + ' · ' + ot.n, res: '你进入' + o + '工作。', orgName: o };
+        var mm = G.civilMajorMatch(s, o);
+        return { t: o, d: G.CIVIL_ORG_LEVEL_NAME[t.orgLevel] + ' · ' + ot.n + ' · ' + (mm === null ? '专业不限' : mm ? '专业对口（晋升有优势）' : '专业不对口（晋升打折）'), res: '你进入' + o + '工作。', orgName: o };
       }),
       onPick: function (i, opt) {
         enterCivil(s, t, ot, opt.orgName);
@@ -1695,6 +2332,8 @@
     else { rankI = 0; lvNum = 27; }
     j.rankI = rankI;
     j.lv = lvNum;
+    j.majorMatch = G.civilMajorMatch(s, orgName);
+    j.orgLuck = Math.round(U.clamp(0.55 + (Math.random() + Math.random()) / 2 * 0.95, 0.55, 1.5) * 100) / 100; /* v7 组织评价/职数运气,拉开终局分布 */
     refreshCivilJob(j);
     s.job = j;
     s.phase = 'work';
@@ -1702,41 +2341,82 @@
     s.jobHistory.push({ year: s.date.y, text: '考入' + orgName + '（' + j.rankTitle + '）' });
   }
 
-  function startPostgrad(s) {
+  function startPostgrad(s, phd) {
+    /* v7 守卫:已有硕士只能考博、已有博士不再深造、年龄上限,杜绝无限考研死循环 */
+    if (phd) {
+      if (G.eduRank(s) !== 6) { if (G.toast) G.toast('考博需先取得硕士学位。', 'bad'); return; }
+      if (s.age > 40) { if (G.toast) G.toast('考博年龄上限40岁，请先就业。', 'bad'); addLog(s, 'edu', '你已超过考博年龄上限，决定先就业。', true); afterGraduate(s); return; }
+    } else {
+      if (G.eduRank(s) >= 6) { if (G.toast) G.toast('你已有硕士学位，可选择考博或就业。', 'bad'); return; }
+      if (s.age > 40) { if (G.toast) G.toast('考研年龄上限40岁，请先就业。', 'bad'); addLog(s, 'edu', '你已超过考研年龄上限，决定先就业。', true); afterGraduate(s); return; }
+    }
     beginQuiz(s, {
-      title: '研究生入学考试', eyebrow: '考 研', cat: 'general', count: 4, pass: 0.6,
-      desc: '政治 + 英语 + 专业课。答对 27% 以上可上岸（考试难度已整体下调三分之一）。',
+      title: phd ? '博士研究生入学考试' : '研究生入学考试', eyebrow: phd ? '考 博' : '考 研', cat: 'general', count: 4, pass: 0.55,
+      desc: (phd ? '专业课 + 英语 + 科研潜力面试。' : '政治 + 英语 + 专业课。') + '答对 27% 以上可上岸（考试难度已整体下调三分之一）。',
       onDone: function (r) {
         if (!r.ok) {
-          addLog(s, 'edu', '考研失败（答对 ' + r.right + '/' + r.total + '），你决定先工作。', true);
+          addLog(s, 'edu', (phd ? '考博' : '考研') + '失败（答对 ' + r.right + '/' + r.total + '），你决定先工作。', true);
           afterGraduate(s);
           return;
         }
-        s.edu.stage = 'grad'; s.edu.degree = '硕士'; s.edu.level = '硕士';
-        s.edu.semIndex = 0; s.edu.totalSem = 6; s.edu.credits = 0; s.edu.thesis = false;
+        s.edu.stage = phd ? 'phd' : 'grad';
+        s.edu.degree = phd ? '博士' : '硕士'; s.edu.level = s.edu.degree;
+        s.edu.semIndex = 0; s.edu.totalSem = phd ? 8 : 6; s.edu.credits = 0; s.edu.thesis = false;
         s.phase = 'grad';
         s.flags.masterSchool = s.edu.uni;
-        addLog(s, 'edu', '你考上了' + s.edu.uni + '的研究生。', true);
+        addLog(s, 'edu', '你考上了' + s.edu.uni + '的' + (phd ? '博士研究生' : '研究生') + '。', true);
       }
     });
   }
+  G.startPostgrad = startPostgrad;
 
   /* ==========================================================
      参军入伍 / 军队体系
      ========================================================== */
+  G.enlistCheck = function (s) {
+    var unmet = [];
+    var ageCap = G.eduRank(s) >= 7 ? 28 : 26; /* v10 义务兵年龄放宽到26岁,高中/中专/大专友好 */
+    if (G.isHMT(s)) unmet.push('港澳台籍不参加内地征兵，可在内地升学就业');
+    if (s.age < 18) unmet.push('年龄需满18岁（当前' + s.age + '岁）');
+    if (s.age > ageCap) unmet.push('年龄超过' + ageCap + '岁上限（当前' + s.age + '岁，义务兵26岁内均可报名）');
+    if (s.attrs.con < 35) unmet.push('体质需≥35（义务兵标准，当前' + Math.round(s.attrs.con) + '，还差' + Math.ceil(35 - s.attrs.con) + '点）'); /* v10 义务兵体质门槛35 */
+    return { ok: !unmet.length, unmet: unmet };
+  };
   function enlist(s) {
-    if (s.age < 18) { addLog(s, 'work', '未满18周岁不能应征入伍。'); if (G.toast) G.toast('未满18周岁不能应征入伍', 'bad'); return; }
-    if (s.age > 24) { addLog(s, 'work', '超过24周岁，不符合应征入伍年龄条件。'); if (G.toast) G.toast('超过应征年龄（18—24周岁）', 'bad'); return; }
-    if (s.attrs.con < 40) { addLog(s, 'work', '体检未通过：体质太差，无法入伍。'); if (G.toast) G.toast('体检未通过：体质不足40', 'bad'); return; }
+    var chk = G.enlistCheck(s);
+    if (!chk.ok) {
+      addLog(s, 'work', '应征体检未通过：' + chk.unmet.join('；') + '。', true);
+      if (G.toast) G.toast('体检未通过：' + chk.unmet.join('；'), 'bad');
+      if (s.attrs.con < 35 && s.age >= 16 && s.age <= 26) {
+        s.pending = {
+          kind: 'choice', eyebrow: '体 检 未 通 过', title: '体质不达标，怎么办？',
+          desc: '义务兵体检要求体质≥35，你当前体质 ' + Math.round(s.attrs.con) + '，还差 ' + Math.ceil(35 - s.attrs.con) + ' 点。可以通过体能训练提升后复检，26岁前都有机会。',
+          options: [
+            { t: '参加体能训练（3个月）', d: '跑步+力量训练，体质 +8~14，花费约 2000 元，压力上升', mode: 'train' },
+            { t: '放弃参军', d: '换一条人生路线', mode: 'quit' }
+          ],
+          onPick: function (i, opt) {
+            if (opt.mode === 'train') {
+              var gain = U.int(8, 14); /* v10 训练增益上调,一次训练大概率达标 */
+              s.attrs.con = U.clamp(s.attrs.con + gain, 1, 100);
+              s.st.money -= 2000; s.st.stress = U.clamp(s.st.stress + 6, 0, 100); s.st.hp = U.clamp(s.st.hp + 3, 0, 100);
+              addLog(s, 'work', '你坚持体能训练三个月，体质提升到 ' + Math.round(s.attrs.con) + '（+' + gain + '）。' + (s.attrs.con >= 35 ? '已达到义务兵体检标准，可以重新报名复检！' : '仍未达到35点，可以继续训练。'), true);
+              if (G.toast) G.toast('体质 ' + Math.round(s.attrs.con) + (s.attrs.con >= 35 ? '，可复检入伍' : '，继续训练'), s.attrs.con >= 35 ? 'good' : '');
+            } else addLog(s, 'work', '你放弃了参军的打算。');
+          }
+        };
+      }
+      return;
+    }
     if (G.isStudent(s) && s.edu.stage === 'college' && s.age < 18) return;
-    var canOfficer = G.eduRank(s) >= 5 && s.age <= 24;
+    var canOfficer = G.eduRank(s) >= 5 && s.attrs.con >= 40 && s.age <= (G.eduRank(s) >= 7 ? 28 : G.eduRank(s) >= 6 ? 26 : 24); /* v10 直招军官体质40,义务兵35 */
     var opts = [
-      { t: '义务兵（士兵）', d: '服役2年，可转士官、考军校提干', res: '你报名参军，成为一名义务兵。', kind: 'soldier' }
+      { t: '义务兵（士兵）', d: '服役2年，可转士官、考军校提干', res: '你报名参军，成为一名义务兵。', kind: 'soldier', note: canOfficer ? '' : '士兵通道' }
     ];
-    if (canOfficer) opts.push({ t: '直招军官（本科及以上）', d: '专科以上学历可直招，授少尉军衔', note: '起点高', res: '你通过了直招军官选拔。', kind: 'officer' });
+    if (canOfficer) opts.unshift({ t: '直招军官（本科及以上）', d: '本科授少尉、硕士授中尉、博士授上尉', note: '学历通道·起点高', res: '你通过了直招军官选拔。', kind: 'officer' });
     s.pending = {
       kind: 'choice', eyebrow: '应 征 入 伍', title: '服现役方式',
-      desc: '体检、政审通过。士兵与军官是两条不同的发展通道：士兵按军衔（列兵→一级军士长）晋升，军官按军衔与职务级别（排职→战区职）晋升，可转业安置。',
+      desc: '体检通过（体质 ' + Math.round(s.attrs.con) + '，义务兵标准≥35' + (canOfficer ? '，直招军官标准≥40已达标' : '') + '）、政审通过。士兵与军官是两条不同的发展通道：士兵按军衔（列兵→一级军士长）晋升，军官按军衔与职务级别（排职→战区职）晋升，可转业安置。',
       options: opts,
       onPick: function (i, opt) {
         chooseMilService(s, opt.kind);
@@ -1774,7 +2454,8 @@
 
   function createMilitary(s, kind, sv, branch) {
     var id = kind === 'officer' ? 'officer' : 'soldier';
-    var j = makeJob(s, id, 0);
+    var startRank = id === 'officer' ? (G.eduRank(s) >= 7 ? 2 : G.eduRank(s) >= 6 ? 1 : 0) : 0;
+    var j = makeJob(s, id, startRank);
     j.service = sv.n;
     j.branch = branch;
     j.track = sv.n + '·' + branch;
@@ -1787,6 +2468,16 @@
     s.job = j;
     s.phase = 'work';
     s.flags.veteran = true;
+    j.enlistYear = s.date.y;
+    /* 现役军人政治面貌锁定：民主党派成员入伍后组织关系转入军队 */
+    if (s.partyInfo.application && s.partyInfo.application.key !== 'ccp' && s.partyInfo.application.stage === 'activist') {
+      s.partyInfo.application.key = 'ccp';
+      addLog(s, 'work', '入伍后现役军人政治面貌锁定，你的入党申请转入中国共产党继续考察，进度保留。', true);
+    }
+    if (isPartyMember(s) && s.partyInfo.party !== 'ccp') {
+      addLog(s, 'work', '入伍后组织关系转入军队，你退出原民主党派，成为中共预备党员（现役军人政治面貌锁定）。', true);
+      s.partyInfo.party = 'ccp'; s.partyInfo.youth = false; s.partyInfo.application = null;
+    }
     addLog(s, 'work', '你入伍了，' + sv.n + '·' + branch + '，' + (id === 'officer' ? '授少尉军衔，任排职军官。' : '成为义务兵，军衔列兵。'), true);
     s.jobHistory.push({ year: s.date.y, text: '入伍：' + sv.n + '·' + branch });
   }
@@ -1799,20 +2490,16 @@
     if (s.age > 23) { if (G.toast) G.toast('超过报考军校年龄（23周岁）。', 'bad'); return; }
     if (G.eduRank(s) < 3) { if (G.toast) G.toast('报考军校需高中（中专）以上学历。', 'bad'); return; }
     beginQuiz(s, {
-      title: '军队院校招生考试', eyebrow: '考 军 校', cat: 'military', count: 4, pass: 0.66,
+      title: '军队院校招生考试', eyebrow: '考 军 校', cat: 'military', count: 4, pass: 0.60,
       desc: '军事共同科目 + 文化科目，答对 42% 以上可被军校录取（考试难度已整体下调三分之一），毕业后授少尉军衔成为军官。',
       onDone: function (r) {
         if (!r.ok) { addLog(s, 'work', '军校招生考试未通过（答对 ' + r.right + '/' + r.total + '）。'); return; }
-        var sv = G.MIL_SERVICES.filter(function (x) { return x.n === j.service; })[0] || G.MIL_SERVICES[0];
-        var branch = j.branch || U.pick(sv.branches);
-        var nj = makeJob(s, 'officer', 0);
-        nj.service = sv.n; nj.branch = branch; nj.track = sv.n + '·' + branch; nj.milTrack = 'cmd';
-        nj.company = '中国人民解放军' + sv.n + '某' + branch + '部队';
-        nj.salary = nj.basePay; nj.salaryBase = nj.salary;
-        s.job = nj;
-        s.stat.promotions++;
-        addLog(s, 'work', '你考入军队院校，毕业后授少尉军衔，任' + sv.n + '·' + branch + '排职军官。', true);
-        s.jobHistory.push({ year: s.date.y, text: '军校毕业授少尉' });
+        /* B4 军校4年学员阶段，不能同年授衔 */
+        j.cadetUntilYear = s.date.y + 4;
+        j.rankName = '军校学员';
+        j.salary = 2200; j.salaryBase = 2200;
+        addLog(s, 'work', '你考入军队院校，成为军校学员，学制4年。学员期间津贴每月2200元，包吃住，毕业后授少尉军衔。', true);
+        s.jobHistory.push({ year: s.date.y, text: '考入军校（学员）' });
       }
     });
   }
@@ -1845,54 +2532,139 @@
     s = s || G.state;
     if (!s || !s.job || s.job.cat !== 'military') { if (G.toast) G.toast('只有现役军人可以参加演训任务。', 'bad'); return; }
     var j = s.job;
+    if (j.cadetUntilYear && s.date.y < j.cadetUntilYear) { if (G.toast) G.toast('军校学员以学业训练为主，毕业后参加演训。'); return; }
     if (j.lastDrillYear === s.date.y) { if (G.toast) G.toast('今年已经执行过演训任务。'); return; }
-    j.lastDrillYear = s.date.y;
-    s.st.stress = U.clamp(s.st.stress + 8, 0, 100);
-    var p = U.clamp(0.42 + (j.milTrack === 'cmd' ? 0.08 : 0) + s.attrs.con / 300 + s.st.rep / 400, 0.2, 0.9);
-    if (U.chance(p)) {
-      s.st.rep = U.clamp(s.st.rep + 5, -50, 100);
-      j.perf = U.clamp((j.perf || 60) + 8, 0, 100);
-      var hon = U.chance(0.4) ? '三等功' : '嘉奖';
-      if (s.honors) s.honors.push({ name: '军队' + hon, year: s.date.y, age: s.age });
-      addLog(s, 'work', '你参加' + j.service + '组织的演训比武，表现突出，荣立' + hon + '，部队通报表扬。', true);
-      if (G.toast) G.toast('演训立功：' + hon, 'good');
-    } else {
-      addLog(s, 'work', '你参加了演训任务，虽然没拿到名次，但军事素质得到了锻炼。');
-      s.attrs.con = U.clamp(s.attrs.con + 1, 1, 100);
-      if (G.toast) G.toast('演训结束，体质 +1');
-    }
+    s.pending = {
+      kind: 'choice', eyebrow: '年 度 演 训', title: '今年的演训任务',
+      desc: '演训是年度大事件：立功不再是家常便饭，嘉奖常见、三等功稀有、二等功需要重大任务中的突出表现。',
+      options: [
+        { t: '常规演训科目', d: '稳扎稳打，立功机会小，体质有锻炼', mode: 'normal' },
+        { t: '高强度比武考核', d: '竞争激烈，立功机会翻倍，但有受伤风险', mode: 'hard' },
+        { t: '带队指挥演练', d: '考验指挥与情商，表现好晋升考核加分', mode: 'lead' }
+      ],
+      onPick: function (i, opt) {
+        j.lastDrillYear = s.date.y;
+        s.st.stress = U.clamp(s.st.stress + (opt.mode === 'hard' ? 12 : 8), 0, 100);
+        var p = 0.09 + (j.milTrack === 'cmd' ? 0.03 : 0) + s.attrs.con / 900 + s.st.rep / 1400;
+        if (opt.mode === 'hard') p *= 2.1;
+        if (opt.mode === 'lead') p = p * 1.3 + s.attrs.eq / 800;
+        p = U.clamp(p, 0.04, 0.45);
+        if (opt.mode === 'hard' && U.chance(0.10)) {
+          s.st.hp = U.clamp(s.st.hp - U.int(4, 10), 0, 100);
+          addLog(s, 'health', '高强度比武中你不慎受伤，住院休养了一段时间。', true);
+        }
+        if (U.chance(p)) {
+          var roll = Math.random();
+          var hon = roll < 0.03 ? '二等功' : roll < 0.22 ? '三等功' : '嘉奖';
+          s.st.rep = U.clamp(s.st.rep + (hon === '嘉奖' ? 2 : 5), -50, 100);
+          j.perf = U.clamp((j.perf || 60) + (hon === '嘉奖' ? 4 : 8), 0, 100);
+          ensureV4(s).milHonors++;
+          if (s.honors) s.honors.push({ name: '军队' + hon, year: s.date.y, age: s.age });
+          addLog(s, 'work', '你在' + j.service + '年度演训中表现突出，荣立' + hon + '，部队通报表扬。', true);
+          if (G.toast) G.toast('演训立功：' + hon, 'good');
+        } else {
+          addLog(s, 'work', '你参加了年度演训，顺利完成科目，军事素质得到锻炼（今年未立功）。');
+          s.attrs.con = U.clamp(s.attrs.con + 1, 1, 100);
+          if (opt.mode === 'lead') j.perf = U.clamp((j.perf || 60) + 3, 0, 100);
+          if (G.toast) G.toast('演训结束，体质 +1');
+        }
+      }
+    };
   };
 
-  /* 转业 / 退役安置 */
+  /* 转业 / 退役安置：B2 差额补贴 + 自主择业双通道，不再断崖降薪 */
+  function finishMilService(s, j) {
+    var v = ensureV4(s);
+    var years = j.enlistYear ? Math.max(1, s.date.y - j.enlistYear) : Math.max(1, Math.round((j.totalMonths || 12) / 12));
+    v.milYears = Math.max(v.milYears || 0, years);
+    var rankName = (j.ladder && j.ladder[j.rankI]) ? j.ladder[j.rankI].n : j.rankName;
+    if (j.id === 'officer' || !v.milHighest) v.milHighest = rankName;
+    if (j.id === 'officer') v.maxMilRankI = Math.max(v.maxMilRankI, j.rankI);
+    return years;
+  }
+  G.finishMilService = finishMilService;
   function transferCivil(s) {
     var j = s.job;
     if (!j || j.cat !== 'military') return;
+    if (j.cadetUntilYear && s.date.y < j.cadetUntilYear) { if (G.toast) G.toast('军校学员毕业后才能转业。', 'bad'); return; }
+    var oldSalary = j.salary || 0;
     if (j.id === 'officer') {
       if (j.rankI < 2) { if (G.toast) G.toast('军官服役满一定年限（上尉及以上）方可转业。', 'bad'); return; }
       var p = G.MIL_OFFICER_POSTS[j.rankI];
       var orgLevel = p.civilPos >= 6 ? 4 : p.civilPos >= 2 ? 3 : 2;
       var ot = G.getOrgType('gov');
       var orgName = U.pick(ot.orgs[orgLevel] || ['市政府办公室']);
-      var nj = makeJob(s, 'civil', 0);
-      nj.orgLevel = orgLevel; nj.orgType = 'gov'; nj.orgTypeName = '政府机关'; nj.org = orgName;
-      nj.rankI = p.civilRank; nj.posI = p.civilPos; nj.posMonths = 0; nj.concurrent = [];
-      nj.lv = p.civilLv;
-      refreshCivilJob(nj);
-      s.job = nj;
+      var probe = makeJob(s, 'civil', 0);
+      probe.orgLevel = orgLevel; probe.orgType = 'gov'; probe.orgTypeName = '政府机关'; probe.org = orgName;
+      probe.rankI = p.civilRank; probe.posI = p.civilPos; probe.posMonths = 0; probe.concurrent = [];
+      probe.lv = p.civilLv;
+      refreshCivilJob(probe);
+      var newSalary = probe.salary;
+      var subsidy = Math.max(0, Math.round(oldSalary * 0.85) - newSalary);
       var bonus = 150000 + j.rankI * 60000;
-      s.st.money += bonus;
-      addLog(s, 'work', '你转业安置到' + orgName + '，任' + (nj.posTitle || nj.rankTitle) + '（级别' + G.civilLvName(nj.lv) + '），领取转业安置费 ' + U.money(bonus) + ' 元。', true);
-      s.jobHistory.push({ year: s.date.y, text: '转业安置：' + orgName + ' · ' + (nj.posTitle || nj.rankTitle) });
-      s.flags.transferred = true;
+      var selfBonus = bonus + oldSalary * 24;
+      s.pending = {
+        kind: 'choice', eyebrow: '转 业 安 置', title: '选择转业方式',
+        desc: '你现月薪 ' + U.money(oldSalary) + ' 元。计划安置到' + orgName + '任' + (probe.posTitle || probe.rankTitle) + '，地方月薪约 ' + U.money(newSalary) + ' 元，差额部分由转业差额补贴补足（按原薪85%保底，补贴3年逐年递减）。自主择业则一次性领取更高补助并按月领取退役金，自谋职业/创业。',
+        options: [
+          { t: '计划安置（进机关）', d: '安置费 ' + U.money(bonus) + ' 元 + 差额补贴约 ' + U.money(subsidy) + ' 元/月（3年递减）', mode: 'plan' },
+          { t: '自主择业', d: '一次性补助 ' + U.money(selfBonus) + ' 元 + 退役金约 ' + U.money(Math.round(oldSalary * 0.35)) + ' 元/月（5年），自谋职业', mode: 'self' }
+        ],
+        onPick: function (i, opt) {
+          var years = finishMilService(s, j);
+          if (opt.mode === 'plan') {
+            probe.transferSubsidy = subsidy;
+            probe.transferSubsidyMonths = 36;
+            probe.transferOldSalary = oldSalary;
+            s.job = probe;
+            s.st.money += bonus;
+            addLog(s, 'work', '你服役' + years + '年后转业安置到' + orgName + '，任' + (probe.posTitle || probe.rankTitle) + '（级别' + G.civilLvName(probe.lv) + '），月薪 ' + U.money(newSalary) + ' 元' + (subsidy > 0 ? '，另有转业差额补贴约 ' + U.money(subsidy) + ' 元/月（3年内逐年递减），收入平稳过渡' : '') + '，领取转业安置费 ' + U.money(bonus) + ' 元。', true);
+            s.jobHistory.push({ year: s.date.y, text: '转业安置：' + orgName + ' · ' + (probe.posTitle || probe.rankTitle) });
+          } else {
+            s.job = null; s.phase = 'work';
+            s.st.money += selfBonus;
+            s.transferPension = Math.round(oldSalary * 0.35);
+            s.transferPensionMonths = 60;
+            addLog(s, 'work', '你服役' + years + '年后选择自主择业，领取一次性补助 ' + U.money(selfBonus) + ' 元，并按月领取退役金约 ' + U.money(s.transferPension) + ' 元（5年）。接下来靠自己闯。', true);
+            s.jobHistory.push({ year: s.date.y, text: '自主择业退役' });
+          }
+          s.flags.transferred = true;
+          s.flags.transferOldSalary = oldSalary;
+          s.flags.transferNewSalary = opt.mode === 'plan' ? newSalary + subsidy : s.transferPension;
+        }
+      };
     } else {
       if (j.rankI < 4) { if (G.toast) G.toast('士兵需服役满上士（约9年）方可转业安置。', 'bad'); return; }
       var bonus2 = 80000 + j.rankI * 40000;
-      s.st.money += bonus2;
-      var nj2 = makeJob(s, 'soe_staff', 1);
-      nj2.company = s.loc.city + '国有企业'; nj2.rankName = '退役军人专岗';
-      s.job = nj2;
-      addLog(s, 'work', '你光荣退役，领取退役金 ' + U.money(bonus2) + ' 元，被安置到' + nj2.company + '工作。', true);
-      s.jobHistory.push({ year: s.date.y, text: '退役安置至' + nj2.company });
+      var years2 = finishMilService(s, j);
+      s.pending = {
+        kind: 'choice', eyebrow: '退 役 安 置', title: '选择退役安置方式',
+        desc: '你现津贴 ' + U.money(oldSalary) + ' 元/月，服役' + years2 + '年。计划安置进国有企业专岗；自主就业一次性补助更高，自谋职业。',
+        options: [
+          { t: '计划安置（进国企）', d: '退役金 ' + U.money(bonus2) + ' 元 + 国企退役军人专岗', mode: 'plan' },
+          { t: '自主就业', d: '一次性补助 ' + U.money(bonus2 + oldSalary * 18) + ' 元，自谋职业/创业', mode: 'self' }
+        ],
+        onPick: function (i, opt) {
+          if (opt.mode === 'plan') {
+            s.st.money += bonus2;
+            var nj2 = makeJob(s, 'soe_staff', 1);
+            nj2.company = s.loc.city + '国有企业'; nj2.rankName = '退役军人专岗';
+            s.job = nj2;
+            addLog(s, 'work', '你光荣退役，领取退役金 ' + U.money(bonus2) + ' 元，被安置到' + nj2.company + '工作。', true);
+            s.jobHistory.push({ year: s.date.y, text: '退役安置至' + nj2.company });
+            s.flags.transferNewSalary = nj2.salary;
+          } else {
+            var amt = bonus2 + oldSalary * 18;
+            s.st.money += amt;
+            s.job = null; s.phase = 'work';
+            addLog(s, 'work', '你光荣退役，选择自主就业，领取一次性补助 ' + U.money(amt) + ' 元。', true);
+            s.jobHistory.push({ year: s.date.y, text: '自主就业退役' });
+            s.flags.transferNewSalary = 0;
+          }
+          s.flags.transferred = true;
+          s.flags.transferOldSalary = oldSalary;
+        }
+      };
     }
   }
   G.transferCivil = transferCivil;
@@ -1929,21 +2701,22 @@
       addLog(s, 'work', '你申请到 50 万元大学生创业扶持基金作为启动资金。', true);
       s.honors.push({ name: '大学生创业扶持基金（50万元）', year: s.date.y, age: s.age });
     } else {
-      if (s.st.money < t.need) {
-        if (G.toast) G.toast('自有资金不足，至少需要 ' + U.money(t.need) + ' 元启动资金。', 'bad');
+      var needNow = s.flags.bizFailCount ? Math.round(t.need * 0.7) : t.need; /* v10 失败再创业:小额担保贷款打七折 */
+      if (s.st.money < needNow) {
+        if (G.toast) G.toast('自有资金不足，至少需要 ' + U.money(needNow) + ' 元启动资金。', 'bad');
         return;
       }
-      own = t.need;
+      own = needNow;
       s.st.money -= own;
       initial = own;
     }
-    var attrFactor = 0.85 + (s.attrs[t.attr] / 100) * 0.4 + (s.attrs.eq / 200) * 0.15 + s.st.rep / 800;
+    var attrFactor = 0.85 + (s.attrs[t.attr] / 100) * 0.4 + (s.attrs.eq / 200) * 0.15 + s.st.rep / 800 + Math.min(0.18, (s.flags.bizFailCount || 0) * 0.09); /* v10 失败经验加成 */
     var rev = Math.round(t.rev * attrFactor * (1 + t.need / 500000 * 0.15));
     s.biz = {
       typeKey: t.k, typeName: t.n, stage: 0, cash: initial, govFund: useFund ? 500000 : 0, ownFund: own,
       rev: rev, totalProfit: 0, equity: 100, foundedYear: s.date.y, months: 0, val: initial, bankrupt: false,
       employees: [], seq: 1, listed: false, board: '', listYear: 0, ipoRaise: 0,
-      brand: 0, tech: 0, marginBonus: 0, growthBoost: 0, lastOps: {}, payrollMonth: 0, socialMonth: 0
+      brand: 0, tech: 0, marginBonus: 0, growthBoost: Math.min(0.06, (s.flags.bizFailCount || 0) * 0.03), lastOps: {}, payrollMonth: 0, socialMonth: 0
     };
     var j = makeJob(s, 'founder', 0);
     j.company = s.name + ' · ' + t.n;
@@ -1958,9 +2731,9 @@
   function bizFinancing(s) {
     var b = s.biz;
     if (!b) return;
-    if (b.stage < 1) { if (G.toast) G.toast('公司还处于起步阶段，暂未获得投资人青睐。', 'bad'); return; }
+    if (b.stage < 1 && b.months < 6) { if (G.toast) G.toast('公司刚起步满半年后可尝试种子轮融资。', 'bad'); return; } /* v10 种子轮提前 */
     if (b.equity <= 30) { if (G.toast) G.toast('股权稀释过多，无法再进行融资。', 'bad'); return; }
-    var raise = Math.round(b.val * 0.2);
+    var raise = Math.max(200000, Math.min(20000000, Math.round(b.val * 0.2))); /* v10 种子轮保底融资额 */
     b.cash += raise;
     b.equity -= 12;
     b.val = Math.round(b.val * 1.4);
@@ -2170,8 +2943,8 @@
     b.cash -= cost;
     b.lastOps[k] = b.months;
     if (k === 'sales') {
-      var boost = U.rand(0.06, 0.14) + s.attrs.eq / 1200 + Math.min(0.05, (b.brand || 0) / 2000);
-      b.rev = Math.round(b.rev * (1 + boost));
+      var boost = (U.rand(0.06, 0.14) + s.attrs.eq / 1200 + Math.min(0.05, (b.brand || 0) / 2000)) * (0.22 + 0.78 * bizSaturation(b));
+      b.rev = Math.min(Math.round(bizRevCap(b) * 1.05), Math.round(b.rev * (1 + boost)));
       b.brand = Math.min(100, (b.brand || 0) + 2);
       s.st.stress = U.clamp(s.st.stress + 4, 0, 100);
       addLog(s, 'work', '你亲自带队跑业务，签下几笔新订单，公司月营收提升约 ' + Math.round(boost * 100) + '%，达到 ' + U.money(b.rev) + ' 元。', true);
@@ -2183,13 +2956,13 @@
       addLog(s, 'work', '公司加大研发投入 ' + U.money(cost) + ' 元，产品竞争力提升：毛利率上限 +' + (bonus * 100).toFixed(1) + '%，技术值升至 ' + Math.round(b.tech) + '。', true);
       G.toast('产品升级完成', 'good');
     } else if (k === 'marketing') {
-      var mboost = U.rand(0.04, 0.10);
-      b.rev = Math.round(b.rev * (1 + mboost));
+      var mboost = U.rand(0.04, 0.10) * (0.22 + 0.78 * bizSaturation(b));
+      b.rev = Math.min(Math.round(bizRevCap(b) * 1.05), Math.round(b.rev * (1 + mboost)));
       b.brand = Math.min(100, (b.brand || 0) + U.int(4, 10));
       addLog(s, 'work', '公司投入 ' + U.money(cost) + ' 元做市场投放，品牌值升至 ' + Math.round(b.brand) + '，月营收增长 ' + Math.round(mboost * 100) + '%。', true);
       G.toast('市场投放带来营收增长', 'good');
     } else if (k === 'subsidy') {
-      var succ = U.chance(U.clamp(0.35 + s.st.rep / 200 + s.attrs.eq / 350 + b.stage * 0.06, 0.15, 0.9));
+      var succ = U.chance(U.clamp(0.52 + s.st.rep / 200 + s.attrs.eq / 350 + b.stage * 0.06, 0.25, 0.93) /* v9 补贴成功率上调 */);
       if (succ) {
         var gain = Math.round(U.rand(20000, 80000) * (1 + b.stage * 0.8));
         b.cash += gain;
@@ -2214,7 +2987,7 @@
     if (ar < G.BIZ_IPO.minArr) return { ok: false, msg: '年营收需达到 ' + U.money(G.BIZ_IPO.minArr) + ' 元（当前 ' + U.money(ar) + ' 元）' };
     if (emp < G.BIZ_IPO.minEmp) return { ok: false, msg: '公司团队至少需要 ' + G.BIZ_IPO.minEmp + ' 名员工（当前 ' + emp + ' 人）' };
     if (b.totalProfit <= 0) return { ok: false, msg: '公司需实现累计盈利，才满足上市条件' };
-    var board = ar >= 200000000 ? '主板' : ar >= 80000000 ? '科创板' : ar >= 50000000 ? '创业板' : '北交所';
+    var board = ar >= 80000000 ? '主板' : ar >= 40000000 ? '科创板' : ar >= 20000000 ? '创业板' : '北交所';
     var raise = Math.round(b.val * G.BIZ_IPO.dilute);
     b.cash += raise;
     b.equity = Math.round(b.equity * (1 - G.BIZ_IPO.dilute));
@@ -2223,6 +2996,8 @@
     if (s.honors) s.honors.push({ name: '公司' + board + '上市', year: s.date.y, age: s.age });
     addLog(s, 'work', '你的公司成功在' + board + '上市！IPO 募集资金 ' + U.money(raise) + ' 元，你的持股稀释至 ' + b.equity + '%，公司市值约 ' + U.money(b.val) + ' 元。', true);
     if (s.jobHistory) s.jobHistory.push({ year: s.date.y, text: '公司' + board + '上市' });
+    trackPeak(s);
+    G.checkAchievements(s);
     return { ok: true, board: board, raise: raise };
   };
 
@@ -2249,7 +3024,7 @@
     if (!prov) prov = U.pick(G.REGIONS);
     var cityObj = U.pick(prov.cities);
     var tier = G.cityTier(prov.name, cityObj.name);
-    var age = U.clamp(s.age + U.int(-5, 5), 20, 50);
+    var age = U.clamp(s.age + U.int(-5, 5), 20, 86);
     var edu = U.pick(['大专', '本科', '本科', '本科', '硕士', '硕士', '高中', '博士']);
     var job = U.pick(CAND_JOBS);
     var income = Math.round(job.inc * G.wageFactor(tier) * U.rand(0.8, 1.35) / 100) * 100;
@@ -2281,7 +3056,7 @@
 
   function proposeChance(s, c) {
     var myIncome = s.job ? Math.max(s.job.salary || 0, (s.biz ? Math.round(s.biz.rev * 0.2) : 0)) : 0;
-    var p = 0.26;
+    var p = 0.38; /* v9 提亲成功率上调 */
     p += (s.attrs.cha - 40) / 300;
     p += (s.attrs.eq - 40) / 320;
     p += U.clamp(myIncome / Math.max(1, c.income) / 3, -0.12, 0.22);
@@ -2295,7 +3070,10 @@
     if (s.edu.degree === '博士') p += 0.06; else if (s.edu.degree === '硕士') p += 0.04;
     if (s.job && (s.job.cat === 'gov' || s.job.cat === 'public')) p += 0.05;
     if (s.biz) p += 0.05;
-    return U.clamp(Math.round(p * 100) / 100, 0.05, 0.95);
+    /* 高龄再婚：意愿与匹配度明显下降 */
+    if (s.age > 80) p *= 0.20; else if (s.age > 70) p *= 0.36; else if (s.age > 60) p *= 0.58; else if (s.age > 50) p *= 0.82;
+    if (ensureV4(s).widowed > 0 && s.age > 65) p *= 0.8;
+    return U.clamp(Math.round(p * 100) / 100, 0.02, 0.95);
   }
 
   G.openMarket = function () {
@@ -2333,7 +3111,7 @@
     if (s.st.money < 200) { G.toast('余额不足 200 元，约见需要 200 元。', 'bad'); return; }
     s.st.money -= 200;
     c.looked = true;
-    c.chance = U.clamp(c.chance + 0.1 + (s.attrs.eq > 60 ? 0.05 : 0), 0.05, 0.95);
+    c.chance = U.clamp(c.chance + 0.14 + (s.attrs.eq > 60 ? 0.05 : 0), 0.08, 0.96);
     addLog(s, 'family', '你与' + c.name + '约见了一次，聊得' + (c.chance >= 0.5 ? '还算投缘' : '有些拘谨') + '，提亲成功率提升至 ' + Math.round(c.chance * 100) + '%。');
     G.toast('约见了' + c.name + '，了解加深');
   };
@@ -2385,12 +3163,16 @@
     s.marriage = {
       name: c.name, age: c.age, gender: c.gender, job: c.job, edu: c.edu, income: c.income,
       cha: c.cha, eq: c.eq, mor: c.mor, family: c.family, famDetail: c.famDetail || '',
-      houseDesc: c.houseDesc || '', carDesc: c.carDesc || '', rel: 72,
+      houseDesc: c.houseDesc || '', carDesc: c.carDesc || '',
+      rel: Math.round(U.clamp(62 + ((c.eq || 55) + (c.mor || 55) - 100) * 0.08, 55, 78)), /* v10 初始感情差异化 */
+      compat: Math.round(U.clamp(((c.eq || 55) + (c.mor || 55) - s.attrs.eq - s.attrs.mor) * 0.12 + U.rand(-6, 6), -10, 10)), /* v10 相容性 */
       marryYear: s.date.y, province: c.province, city: c.city,
       bridePrice: bp, brideCustom: c.brideNote, wealth: 0, source: '相亲市场'
     };
     s.partner = null;
     s.pending = null;
+    ensureV4(s).marriages++;
+    ensureV4(s).lastSpouseName = c.name;
     addLog(s, 'family', '你和' + c.name + '（' + c.age + '岁 · ' + c.job + ' · ' + c.edu + (c.houseDesc ? ' · ' + c.houseDesc : '') + '）结婚了。' +
       (s.gender === '男' ? '按' + c.province + '习俗支付彩礼 ' + U.money(bp) + ' 元，' + (loaned ? '其中部分来自银行贷款，' : '') : '男方按' + c.province + '习俗给付你彩礼 ' + U.money(bp) + ' 元，') +
       '婚礼花费 ' + U.money(wedding) + ' 元' + (s.gender === '女' ? '（由男方承担）' : '') + '。', true);
@@ -2402,11 +3184,28 @@
     var s = G.state;
     if (!s.marriage) { G.toast('还没有结婚。'); return; }
     if (s.children.length >= 3) { G.toast('孩子够多了。'); return; }
+    if ((s.gender === '女' && s.age > 46) || (s.marriage.age && s.marriage.age > 52) || s.age > 58) {
+      G.toast('年纪大了，生育风险太高，医生不建议再要孩子。', 'bad'); return;
+    }
     var g = U.chance(0.5) ? '男' : '女';
     var tl = U.pick(G.CHILD_TALENTS);
     var ts = U.int(35, 88);
+    /* 子女不与父母/兄妹/已有子女重名 */
+    var used = [s.name, s.marriage.name];
+    if (s.fam.father) used.push(s.fam.father.name);
+    if (s.fam.mother) used.push(s.fam.mother.name);
+    (s.fam.siblings || []).forEach(function (x) { used.push(x.name); });
+    s.children.forEach(function (c) { used.push(c.name); });
+    var childName = G.randomName(g, s.surname), nameTry = 0;
+    while (used.indexOf(childName) >= 0 && nameTry++ < 80) childName = G.randomName(g, s.surname);
+    if (used.indexOf(childName) >= 0) {
+      var pool = g === '女' ? G.GIVEN_F : G.GIVEN_M;
+      for (var ni = 0; ni < pool.length; ni++) {
+        if (used.indexOf(s.surname + pool[ni]) < 0) { childName = s.surname + pool[ni]; break; }
+      }
+    }
     s.children.push({
-      name: G.randomName(g, s.surname), gender: g, birthYear: s.date.y, age: 0,
+      name: childName, gender: g, birthYear: s.date.y, age: 0,
       talent: ts, talentScore: ts, talentKey: tl.k, talentLv: 0, bond: 70,
       trainCount: 0, lastTrainYear: 0, milestones: {}, lifeLog: []
     });
@@ -2562,11 +3361,22 @@
     if (!s.marriage) return;
     var half = Math.max(0, s.st.money * 0.5);
     s.st.money -= half;
+    /* v10 房产/股票等共同财产一并分割,不再只分现金 */
+    var assetShare = 0;
+    (s.finance.houses || []).forEach(function (h) { assetShare += h.value * 0.5; });
+    if (G.stockValue) assetShare += G.stockValue(s) * 0.5;
+    if (assetShare > 0) {
+      if (s.finance.houses && s.finance.houses.length > 1) s.finance.houses.splice(0, Math.floor(s.finance.houses.length / 2));
+      s.st.money -= Math.round(assetShare * 0.6); /* 折价补偿对方,保留住房 */
+    }
     var name = s.marriage.name;
+    trackPeak(s);
+    ensureV4(s).divorces++;
+    ensureV4(s).lastSpouseName = name;
     s.marriage = null;
     s.flags.divorced = true;
     s.st.stress += 15;
-    addLog(s, 'family', '你和' + name + '离婚了，财产对半分，你少了一半现金资产。', true);
+    addLog(s, 'family', '你和' + name + '离婚了，现金与共同财产对半分割，元气大伤。', true);
   };
 
   /* ==========================================================
@@ -2613,6 +3423,8 @@
       pi.party = '群众';
     }
     if (pi.branch == null) pi.branch = null;
+    if (!('application' in pi)) pi.application = null; /* v7 入党申请进度 {key,stage,sinceYear,stageSinceYear} */
+    if (pi.application && !G.partyByKey(pi.application.key)) pi.application = null;
     if (!pi.role) pi.role = '';
     ['branchScore', 'support', 'activities', 'lastActivityYear', 'lastLobbyYear', 'partyPos', 'regionYears'].forEach(function (k) {
       if (typeof pi[k] !== 'number') pi[k] = k === 'partyPos' ? -1 : 0;
@@ -2651,7 +3463,10 @@
   G.ensurePartyData = ensurePartyData;
 
   function partyNameOf(s) {
-    if (!s.partyInfo || s.partyInfo.party === '群众') return '群众';
+    if (!s.partyInfo) return '群众';
+    var app0 = s.partyInfo.application;
+    if (app0 && app0.stage === 'probationary' && G.partyByKey(app0.key)) return G.partyByKey(app0.key).n + '预备党员';
+    if (s.partyInfo.party === '群众') return app0 ? '群众（入党积极分子）' : '群众';
     if (s.partyInfo.party === 'youth' || s.partyInfo.party === '共青团') {
       var y = G.youthByKey(s.partyInfo.youthKey || 'cyl');
       if (y && y.k === 'cyl') return '共青团员';
@@ -2684,7 +3499,9 @@
     var r = (info && info.req) || {};
     var unmet = [];
     if (!s || !info || !info.party) return { ok: false, unmet: ['党派不存在'], chance: 0 };
-    if (s.age < (r.ageMin || 18)) unmet.push('年龄需满' + (r.ageMin || 18) + '岁');
+    /* v7 用户规则：党员18岁以后都可以申请，只要条件符合。各党派年龄下限统一18岁。 */
+    if (s.age < 18) unmet.push('年龄需满18岁（当前' + s.age + '岁，还差' + (18 - s.age) + '年；满18岁后条件符合即可申请）');
+    if (s.job && s.job.cat === 'military' && key !== 'ccp') unmet.push('现役军人政治面貌锁定，只能加入中国共产党（转业退役后可申请民主党派）');
     var edu = effectiveEduRank(s);
     var eduOk = edu >= (r.edu || 0);
     if (!eduOk) {
@@ -2698,22 +3515,16 @@
     if (!eduOk && (r.edu || 0) > 0) {
       var needName = { 3: '高中/中专', 4: '大专', 5: '本科' }[r.edu] || '相应学历';
       var alt = { mge: '（或声誉≥10）', mml: '（或智力≥55）', mjd: '（或现金≥8万/在营企业）', mj: '（或智力≥52）', ngd: '（或体质≥52）', jss: '（或智力≥62）' }[key] || '';
-      unmet.push('学历需' + needName + '及以上' + alt);
+      unmet.push('学历需' + needName + '及以上' + alt + '（可通过升学、自考成人大学、专升本补齐）');
     }
     var LBL = { mor: '品德', int: '智力', eq: '情商', cha: '魅力', con: '体质', luck: '运气' };
+    var HOW = { mor: '可通过志愿服务、诚信选择、支部活动提升', int: '可通过学习、读书、培训提升', eq: '可通过社交、经营关系提升', cha: '可通过形象管理、社交历练提升', con: '可通过锻炼、体能训练提升', luck: '可通过日常积累与机遇提升' };
     ['mor', 'int', 'eq', 'cha', 'con', 'luck'].forEach(function (k) {
-      if (r[k] && s.attrs[k] < r[k]) unmet.push(LBL[k] + '需≥' + r[k] + '（当前' + Math.round(s.attrs[k]) + '）');
+      if (r[k] && s.attrs[k] < r[k]) unmet.push(LBL[k] + '需≥' + r[k] + '（当前' + Math.round(s.attrs[k]) + '，还差' + Math.ceil(r[k] - s.attrs[k]) + '点，' + HOW[k] + '）');
     });
-    if (r.repMin != null && (s.st.rep || 0) < r.repMin) unmet.push('声誉需≥' + r.repMin);
-    var chance = 0;
-    if (!unmet.length) {
-      chance = (r.baseChance || 0.5) + (s.attrs.mor || 0) / 500 + (s.attrs.int || 0) / 900 + (s.attrs.eq || 0) / 900 + U.clamp((s.st.rep || 0) / 500, -0.1, 0.12);
-      if (isYouthMember(s)) {
-        chance += 0.05;
-        if (s.partyInfo.youthParent === key) chance += 0.12;
-      }
-      chance = U.clamp(chance, 0.08, 0.95);
-    }
+    if (r.repMin != null && (s.st.rep || 0) < r.repMin) unmet.push('声誉需≥' + r.repMin + '（当前' + Math.round(s.st.rep || 0) + '，可通过公益、支部活动、诚信履职提升）');
+    /* v7：条件符合即受理，不再掷通过率。流程为积极分子考察1年→预备党员1年→转正。 */
+    var chance = unmet.length ? 0 : 1;
     return { ok: !unmet.length, unmet: unmet, chance: chance, req: r, party: info.party, cred: info.cred, approval: info.approval, ideology: info.ideology };
   }
   G.partyJoinCheck = partyJoinCheck;
@@ -2735,7 +3546,7 @@
       if (y.req && y.req[k] && s.attrs[k] < y.req[k]) unmet.push(LBL[k] + '需≥' + y.req[k] + '（当前' + Math.round(s.attrs[k]) + '）');
     });
     var chance = 0;
-    if (!unmet.length) chance = U.clamp(0.66 + s.attrs.mor / 500 + s.attrs.eq / 600 + (s.attrs.int + s.attrs.cha) / 1200, 0.35, 0.95);
+    if (!unmet.length) chance = U.clamp(0.78 + s.attrs.mor / 500 /* v9 青年团通过率上调 */ + s.attrs.eq / 600 + (s.attrs.int + s.attrs.cha) / 1200, 0.35, 0.95);
     return { ok: !unmet.length, unmet: unmet, chance: chance };
   }
   G.openYouthLeagues = function (s) {
@@ -2762,8 +3573,8 @@
         var y = G.youthByKey(opt.yKey), c = evalYouth(s, y);
         if (!c.ok) {
           if (G.toast) G.toast('不符合条件：' + c.unmet.join('、'), 'bad');
-          G.openYouthLeagues(s);
-          return;
+          addLog(s, 'edu', '青年团申请条件未达标：' + c.unmet.join('、') + '。补齐条件后再申请。');
+          return; /* C3 不重开弹窗，避免死循环 */
         }
         attemptYouthJoin(s, y);
       }
@@ -2798,34 +3609,78 @@
     attemptYouthJoin(s, G.youthByKey('cyl'));
   };
 
-  /* ---------- 申请加入所有党派 ---------- */
+  /* ---------- 申请加入所有党派（v7：18岁后条件符合即可申请） ----------
+     流程：递交申请 → 入党积极分子考察1年 → 预备党员1年 → 转正。
+     条件符合即受理，不再掷通过率、失败不积累的旧机制已取消；
+     考察期内条件倒退只延长考察并明确提示缺什么，不无理由驳回。 */
+  function partyAppStageText(s) {
+    var app = s && s.partyInfo && s.partyInfo.application;
+    if (!app) return '';
+    var p = G.partyByKey(app.key);
+    var nm = p ? p.short : '党派';
+    if (app.stage === 'activist') return '已向' + nm + '递交入党申请，现为入党积极分子考察期（' + app.sinceYear + '年申请，预计' + (app.stageSinceYear + 1) + '年列为预备党员）';
+    if (app.stage === 'probationary') return nm + '预备党员预备期（' + app.stageSinceYear + '年入党，预计' + (app.stageSinceYear + 1) + '年转正）';
+    return '';
+  }
+  G.partyAppStageText = partyAppStageText;
+
+  /* 当前可申请状态摘要，供行动按钮/档案标注：可申请几个党派，或最接近的还差什么 */
+  G.partyApplyStatus = function (s) {
+    s = s || G.state;
+    if (!s) return { state: 'none', text: '' };
+    ensurePartyData(s);
+    if (isPartyMember(s)) {
+      var app = s.partyInfo.application;
+      if (app && app.stage === 'probationary') return { state: 'probationary', text: partyAppStageText(s) };
+      return { state: 'member', text: '已是' + partyNameOf(s) };
+    }
+    if (s.partyInfo.application) return { state: 'activist', text: partyAppStageText(s) };
+    if (s.age < 18) return { state: 'young', text: '年满18岁可申请入党（还差' + (18 - s.age) + '年），条件符合即可' };
+    var okList = [], best = null;
+    G.PARTIES.forEach(function (pp) {
+      var c = partyJoinCheck(s, pp.k);
+      if (c.ok) okList.push(pp.short);
+      else if (!best || c.unmet.length < best.c.unmet.length) best = { p: pp, c: c };
+    });
+    if (okList.length) return { state: 'ready', okList: okList, text: '年满18岁 · 条件符合：' + okList.join('、') + '可直接申请（考察1年→预备1年→转正）' };
+    return { state: 'unmet', best: best, text: '年满18岁可申请 · 暂无党派条件全符合，最接近的' + (best ? best.p.short : '') + '还差：' + (best ? best.c.unmet.join('；') : '') };
+  };
+
   G.applyParty = function (s) {
     s = s || G.state;
     if (!s) return;
-    if (isPartyMember(s)) { return G.openSwitchParty(s); }
-    if (s.age < 18) { if (G.toast) G.toast('年满18岁才可申请加入各党派；初中阶段可先加入青年团组织。', 'bad'); return; }
-    if (s.flags.partyTriedYear === s.date.y) { if (G.toast) G.toast('今年已经递交过入党/入派申请。'); return; }
+    ensurePartyData(s);
+    if (isPartyMember(s) && !(s.partyInfo.application && s.partyInfo.application.stage === 'probationary')) { return G.openSwitchParty(s); }
+    if (s.partyInfo.application) {
+      if (G.toast) G.toast(partyAppStageText(s));
+      addLog(s, 'edu', '入党申请进度：' + partyAppStageText(s) + '。考察期内保持条件符合即可按期推进，不需要重复申请。');
+      return;
+    }
+    if (s.age < 18) {
+      if (G.toast) G.toast('年满18岁才可申请入党（还差' + (18 - s.age) + '年）；满18岁后只要条件符合即可申请。', 'bad');
+      addLog(s, 'edu', '入党申请需年满18岁，你现在' + s.age + '岁，还差' + (18 - s.age) + '年。' + (s.age >= 13 && s.age <= 15 ? '初中阶段可先申请青年团组织。' : '可以先提升品德、学历等条件，满18岁后条件符合即可申请。'));
+      return;
+    }
     var opts = G.PARTIES.map(function (p) {
       var c = partyJoinCheck(s, p.k);
       return {
         t: p.n + '（' + p.short + '）',
-        d: (p.ideology || '') + ' ｜ 条件：' + (p.joinReq.desc || '') + ' ｜ ' + (c.ok ? '符合条件（通过率约 ' + Math.round(c.chance * 100) + '%）' : '不符合：' + c.unmet.join('、')),
-        note: c.ok ? '可申请' : '不符合', partyKey: p.k
+        d: (p.ideology || '') + ' ｜ 条件：' + (p.joinReq.desc || '') + ' ｜ ' + (c.ok ? '条件符合，可直接申请：积极分子考察1年→预备党员1年→转正' : '还差：' + c.unmet.join('；')),
+        note: c.ok ? '可申请' : '还差条件', partyKey: p.k
       };
     });
     opts.push({ t: '← 暂不加入', d: '保持当前政治面貌', back: true });
     s.pending = {
-      kind: 'choice', eyebrow: '加 入 党 派', title: '选择要申请加入的党派（共' + G.PARTIES.length + '个）',
-      desc: '所有党派均开放申请，但各有不同的学历、能力、品德、声誉条件（条件自主生成，可逐项对照）。当前政治面貌：' + partyNameOf(s) + '。青年团成员申请对应党派有通过率加成。',
+      kind: 'choice', eyebrow: '申 请 入 党', title: '选择要申请加入的党派（共' + G.PARTIES.length + '个）',
+      desc: '年满18岁、条件符合即可申请，受理后按流程推进：入党积极分子考察1年 → 预备党员1年 → 转正，不再有随机驳回。当前政治面貌：' + partyNameOf(s) + '。条件不符合的党派会逐项写明还差什么、怎么补。',
       options: opts,
       onPick: function (i, opt) {
         if (opt.back) return;
         var c = partyJoinCheck(s, opt.partyKey);
         if (!c.ok) {
-          if (G.toast) G.toast('不符合条件：' + c.unmet.join('、'), 'bad');
-          addLog(s, 'edu', '你向' + G.partyByKey(opt.partyKey).n + '递交申请，但条件未达标：' + c.unmet.join('、') + '。');
-          if (s.flags.partyTriedYear !== s.date.y) G.applyParty(s);
-          return;
+          if (G.toast) G.toast('还差：' + c.unmet.join('；'), 'bad');
+          addLog(s, 'edu', '你想申请加入' + G.partyByKey(opt.partyKey).n + '，目前还差：' + c.unmet.join('；') + '。补齐后满18岁即可申请，本次不消耗任何次数。');
+          return; /* C3 关闭弹窗，不无限重开 */
         }
         attemptPartyJoinFull(s, opt.partyKey);
       }
@@ -2841,36 +3696,72 @@
     };
   }
 
+  /* 条件符合即受理：进入积极分子考察期 */
   function attemptPartyJoinFull(s, key) {
-    if (s.flags.partyTriedYear === s.date.y) { if (G.toast) G.toast('今年已经递交过申请了。'); return; }
+    ensurePartyData(s);
+    if (s.partyInfo.application) { if (G.toast) G.toast(partyAppStageText(s)); return; }
     var c = partyJoinCheck(s, key);
-    if (!c.ok) { if (G.toast) G.toast('不符合条件：' + c.unmet.join('、'), 'bad'); return; }
-    s.flags.partyTriedYear = s.date.y;
+    if (!c.ok) { if (G.toast) G.toast('还差：' + c.unmet.join('；'), 'bad'); return; }
     var p = G.partyByKey(key);
-    var youthParent = isYouthMember(s) ? s.partyInfo.youthParent : '';
-    var prevYouthKey = s.partyInfo.youthKey || null;
-    if (U.chance(c.chance)) {
+    s.partyInfo.application = { key: key, stage: 'activist', sinceYear: s.date.y, stageSinceYear: s.date.y, appliedAge: s.age };
+    addLog(s, 'edu', '你向' + p.n + '递交了入党申请书，组织审查确认你年满18岁且条件符合，申请已受理。你被列为入党积极分子，进入为期1年的考察期；考察期满、条件保持符合，即列为预备党员。', true);
+    if (G.toast) G.toast('申请已受理：入党积极分子考察期', 'good');
+  }
+  G.attemptPartyJoin = attemptPartyJoinFull;
+
+  /* 年度推进申请流程：考察1年→预备，预备1年→转正。条件倒退只延长并提示。 */
+  G.partyApplicationYearly = function (s) {
+    if (!s || s.dead || !s.partyInfo) return;
+    ensurePartyData(s);
+    var app = s.partyInfo.application;
+    if (!app) return;
+    if (s.date.y <= app.stageSinceYear) return;
+    var p = G.partyByKey(app.key);
+    if (!p) { s.partyInfo.application = null; return; }
+    if (app.stage === 'activist') {
+      var c = partyJoinCheck(s, app.key);
+      /* 年龄条件此时必然满足；军旅锁定变化时给出明确出路 */
+      var hard = c.unmet.filter(function (u) { return /现役军人/.test(u); });
+      if (hard.length) {
+        if (app.key !== 'ccp') {
+          app.key = 'ccp';
+          addLog(s, 'edu', '你已入伍，现役军人政治面貌锁定，你的入党申请已转入中国共产党继续考察，进度保留。', true);
+          return;
+        }
+      }
+      if (!c.ok) {
+        app.stageSinceYear = s.date.y;
+        addLog(s, 'edu', '入党积极分子考察期延长1年：目前还差' + c.unmet.join('；') + '。补齐并保持条件符合，下一年即可列为预备党员，不需要重新申请。', true);
+        return;
+      }
       var pi = s.partyInfo;
-      pi.party = key; pi.youth = false; pi.joinedYear = s.date.y;
-      pi.support = key === 'ccp' ? 12 : 15; pi.lastLobbyYear = 0; pi.lastActivityYear = 0; pi.activities = 0;
-      pi.branch = partyBranchFor(s, key); pi.branchScore = 10; pi.role = '';
+      var youthParent = isYouthMember(s) ? pi.youthParent : '';
+      var prevYouthKey = pi.youthKey || null;
+      app.stage = 'probationary'; app.stageSinceYear = s.date.y;
+      pi.party = app.key; pi.youth = false; pi.joinedYear = s.date.y;
+      pi.support = app.key === 'ccp' ? 12 : 15; pi.lastLobbyYear = 0; pi.lastActivityYear = 0; pi.activities = 0;
+      pi.branch = partyBranchFor(s, app.key); pi.branchScore = 10; pi.role = '';
       pi.partyPos = -1; pi.region = null; pi.regionSince = null; pi.regionTitle = ''; pi.delegate = false; pi.regionHistory = [];
       if (prevYouthKey) pi.prevYouthKey = prevYouthKey;
-      s.st.rep = U.clamp(s.st.rep + (key === 'ccp' ? 4 : 2), -50, 100);
-      addLog(s, 'edu', '经组织考察通过，你光荣加入' + p.n + '，成为一名' + p.short + '党员，编入「' + pi.branch.name + '」。' + (youthParent === key ? '（青年团组织经历获得加分）' : ''), true);
-      if (G.toast) G.toast('已加入' + p.short, 'good');
-    } else {
-      addLog(s, 'edu', '你向' + p.n + '递交了申请，但经过考察这一批未被列为发展对象，来年可以继续申请。');
-      if (G.toast) G.toast(p.short + '申请暂未通过', 'bad');
+      s.st.rep = U.clamp(s.st.rep + (app.key === 'ccp' ? 4 : 2), -50, 100);
+      addLog(s, 'edu', '考察期满，组织确认你条件符合，你光荣加入' + p.n + '，成为一名' + p.short + '预备党员，编入「' + pi.branch.name + '」，预备期1年，期满转正。' + (youthParent === app.key ? '（青年团组织经历获得认可）' : ''), true);
+      if (G.toast) G.toast('已成为' + p.short + '预备党员', 'good');
+    } else if (app.stage === 'probationary') {
+      var key = app.key;
+      s.partyInfo.application = null;
+      s.partyInfo.fullYear = s.date.y;
+      addLog(s, 'edu', '预备期满，你按期转为' + p.n + '正式党员。', true);
+      if (G.toast) G.toast('已转正：' + p.short + '正式党员', 'good');
+      if (G.checkAchievements) G.checkAchievements(s);
     }
-  }
+  };
 
   /* ---------- 退党 ---------- */
   G.leaveParty = function (s) {
     s = s || G.state;
-    if (!s || !s.partyInfo || s.partyInfo.party === '群众') { if (G.toast) G.toast('你目前没有党派或青年团身份。', 'bad'); return; }
+    if (!s || !s.partyInfo || (s.partyInfo.party === '群众' && !s.partyInfo.application)) { if (G.toast) G.toast('你目前没有党派、青年团身份或进行中的入党申请。', 'bad'); return; }
     var pi = s.partyInfo;
-    var wasFull = isPartyMember(s), key = pi.party, oldLabel = partyNameOf(s);
+    var wasFull = isPartyMember(s), key = pi.party, oldLabel = pi.application && pi.application.stage === 'activist' ? '入党申请（积极分子考察期）' : partyNameOf(s);
     var oldP = G.partyByKey(key);
     s.pending = {
       kind: 'choice', eyebrow: '退 党 / 退 团', title: '确认退出' + oldLabel + '？',
@@ -2887,7 +3778,7 @@
           s.politics.history.push({ year: s.date.y, party: key, change: 0, text: s.name + '宣布退出' + oldP.n + '，引发舆论关注' });
         }
         s.st.rep = U.clamp(s.st.rep - (wasFull ? 2 : 1), -50, 100);
-        pi.party = '群众'; pi.youth = false; pi.youthKey = null; pi.youthName = ''; pi.youthParent = '';
+        pi.party = '群众'; pi.youth = false; pi.youthKey = null; pi.youthName = ''; pi.youthParent = ''; pi.application = null;
         pi.joinedYear = 0; pi.branch = null; pi.role = ''; pi.branchScore = 0; pi.support = 0; pi.activities = 0;
         pi.partyPos = -1; pi.region = null; pi.regionSince = null; pi.regionTitle = ''; pi.delegate = false; pi.regionHistory = [];
         addLog(s, 'edu', '你宣布退出' + oldLabel + '，重新成为群众。', true);
@@ -2922,8 +3813,8 @@
         var c = partyJoinCheck(s, opt.targetKey);
         if (!c.ok) {
           if (G.toast) G.toast('不符合条件：' + c.unmet.join('、'), 'bad');
-          G.openSwitchParty(s);
-          return;
+          addLog(s, 'edu', '转党条件未达标：' + c.unmet.join('、') + '。');
+          return; /* C3 关闭弹窗 */
         }
         openSwitchLoyalty(s, opt.targetKey);
       }
@@ -2978,7 +3869,7 @@
     pi.support = U.clamp(10 + b.loyalty, 0, 100); pi.lastLobbyYear = 0; pi.lastActivityYear = 0; pi.activities = 0;
     pi.branch = partyBranchFor(s, targetKey); pi.branchScore = 8; pi.role = '';
     pi.partyPos = -1; pi.region = null; pi.regionSince = null; pi.regionTitle = ''; pi.delegate = false; pi.regionHistory = [];
-    pi.prevParty = prevParty;
+    pi.prevParty = prevParty; pi.application = null;
     s.st.rep = U.clamp((s.st.rep || 0) + b.rep, -50, 100);
     addLog(s, 'edu', '你公开向' + newP.n + '表达忠心，并' + b.t + '，出卖原党派' + oldP.n + '的丑事。' + oldP.short + '公信力下降 ' + b.credDrop + ' 点（现为 ' + Math.round(pol.cred[oldKey]) + '）。你正式转入' + newP.n + '，新党支持度 ' + Math.round(pi.support) + '。', true);
     if (pol.ruling === oldKey) {
@@ -3441,7 +4332,7 @@
     if (k === (pol.ruling || 'ccp') && cred < G.POLITICS.credElectionThreshold) {
       score *= 0.55 + (cred / G.POLITICS.credElectionThreshold) * 0.2;
     }
-    return score;
+    return U.clamp(score, 0, 100);
   }
 
   function holdNationalElection(s, reason) {
@@ -3539,6 +4430,9 @@
       s.finance.houses = [];
       s.finance.cars = [];
       s.finance.stocks = {};
+      trackPeak(s);
+      ensureV4(s).divorces++;
+      ensureV4(s).lastSpouseName = spouseName;
       s.marriage = null;
       s.affair = null;
       s.st.stress = U.clamp(s.st.stress + 30, 0, 100);
@@ -3547,7 +4441,20 @@
       addLog(s, 'family', '你婚内出轨被' + spouseName + '发现！对方提出离婚并要求你净身出户。你失去了全部房产、车辆、股票与存款，婚姻结束。', true);
       if (G.toast) G.toast('出轨被发现，你净身出户！', 'bad');
     } else {
-      /* 配偶出轨被发现：配偶净身出户，财产全部保留在玩家名下 */
+      /* 配偶出轨被发现：感情深厚时可能原谅一次，否则离婚且对方净身出户 */
+      var v4e = ensureV4(s);
+      if ((s.marriage.rel || 0) >= 55 && v4e.forgivenCheat < 1 && U.chance(0.40)) { /* v10 */
+        v4e.forgivenCheat++;
+        s.marriage.cheat = null;
+        s.marriage.rel = U.clamp(s.marriage.rel - 26, 0, 100);
+        s.st.stress = U.clamp(s.st.stress + 14, 0, 100);
+        addLog(s, 'family', '你发现' + spouseName + '在外面有人。对方痛哭流涕、断绝了往来。看在多年感情的份上，你选择原谅这一次，但信任的裂痕需要很久才能愈合。', true);
+        if (G.toast) G.toast('你原谅了配偶这一次，感情大受打击', 'bad');
+        return;
+      }
+      trackPeak(s);
+      v4e.divorces++;
+      v4e.lastSpouseName = spouseName;
       s.marriage = null;
       s.st.stress = U.clamp(s.st.stress + 12, 0, 100);
       s.flags.divorced = true;
@@ -3617,8 +4524,20 @@
     ns.fam.siblings = []; ns.fam.missing = null;
     ns.fam.father.alive = prev.gender !== '男';
     ns.fam.mother.alive = prev.gender !== '女';
-    /* 继承遗产并缴纳继承税 */
-    var estate = Math.max(0, G.netWorth(prev));
+    /* 继承遗产并缴纳继承税：有遗嘱按遗嘱分配（捐赠/配偶份额不归子女），
+       无遗嘱多子女均分；被选中的孩子只拿到自己那一份 */
+    var estateAll = Math.max(0, G.netWorth(prev));
+    var pv = ensureV4(prev);
+    var nKids = Math.max(1, prev.children.length);
+    var shareRatio;
+    if (pv.will) {
+      if (pv.will.favoredIdx === idx) shareRatio = 0.50;
+      else if (pv.will.favoredIdx >= 0) shareRatio = Math.max(0, (pv.will.children - 50) / 100) / Math.max(1, nKids - 1);
+      else shareRatio = (pv.will.children / 100) / nKids;
+    } else {
+      shareRatio = 1 / nKids;
+    }
+    var estate = Math.round(estateAll * shareRatio);
     var tax = G.inheritanceTax(estate);
     var net = estate - tax;
     ns.st.money = net;
@@ -3651,7 +4570,9 @@
     ns.attrs.eq = U.clamp(ns.attrs.eq + Math.round(bonus / 2), 1, 100);
     ns.pending = null;
     ns.dead = false;
-    addLog(ns, 'family', '你以' + c.name + '（' + ns.age + '岁）的身份继续' + prev.name + '未能走完的人生。' + prev.name + '享年' + prev.age + '岁，留下遗产约 ' + U.money(estate) + ' 元，缴纳继承税 ' + U.money(tax) + ' 元后，你实际继承了 ' + U.money(net) + ' 元。', true);
+    addLog(ns, 'family', '你以' + c.name + '（' + ns.age + '岁）的身份继续' + prev.name + '未能走完的人生。' + prev.name + '享年' + prev.age + '岁，留下遗产约 ' + U.money(estateAll) + ' 元' +
+      (pv.will ? '，按遗嘱「' + pv.will.label + '」分配（捐赠' + pv.will.donate + '%、配偶' + pv.will.spouse + '%、子女共' + pv.will.children + '%）' : (nKids > 1 ? '，由' + nKids + '名子女均分' : '')) +
+      '，你分得约 ' + U.money(estate) + ' 元，缴纳继承税 ' + U.money(tax) + ' 元后实际继承 ' + U.money(net) + ' 元。', true);
     ns.honors.push({ name: '第' + ns.generation + '代 · 继承' + prev.name + '家业', year: ns.date.y, age: ns.age });
     G.state = ns;
     return ns;
@@ -3934,6 +4855,8 @@
   G.consume = function (key) {
     var s = G.state; if (!s) return;
     var r = fin.consume(s, key);
+    if (r.ok && key === 'checkup') ensureV4(s).lastCheckupYear = s.date.y;
+    if (r.ok && key === 'gift' && s.marriage) ensureV4(s).coupleBoost = Math.min(6, /* v10 */ (ensureV4(s).coupleBoost || 0) + 3);
     G.toast(r.ok ? '已消费 ' + U.money(r.cost) + ' 元' : r.msg, r.ok ? 'good' : 'bad');
   };
 
@@ -3948,7 +4871,7 @@
     f.houses.forEach(function (h) { v += h.value; });
     f.cars.forEach(function (c) { v += c.value; });
     f.loans.forEach(function (l) { v -= l.balance; });
-    if (s.social) v += (s.social.pension || 0) + (s.social.fund || 0) + (s.social.medical || 0);
+    if (s.social) v += (s.social.fund || 0); /* 养老/医疗个人账户不计入可支配净资产，住房公积金计入 */
     return Math.round(v);
   };
 
@@ -3965,13 +4888,45 @@
     if (job.rankI >= ladder.length - 1) return;
     var cur = ladder[job.rankI];
     var needMonths = (cur.y || 2) * 12;
-    if (job.months < needMonths) return;
+    if (job.months < needMonths) {
+      /* v8 重大任务破格晋升:上校以上、差2年满年限、军功卓著,极低概率触发,一生一次 */
+      if (job.cat === 'military' && job.special === 'officer' && job.rankI >= 5 && !job.milBreakUsed &&
+          job.months >= needMonths - 24 && job.months >= 24 && (ensureV4(s).milHonors || 0) >= 5 &&
+          !s.pending && job.lastMilBreakYear !== s.date.y) {
+        job.lastMilBreakYear = s.date.y; /* 每年只掷一次,v9 年触发率5% */
+        if (U.chance(0.05)) {
+        var breakNext = ladder[job.rankI + 1];
+        var taskP = U.clamp(0.35 + ((job.perf || 60) / 600) + (s.attrs.con / 1500), 0.1, 0.8);
+        s.pending = { kind: 'choice', eyebrow: '重 大 任 务', title: '临危受命',
+          desc: '边境突发重大险情/抢险救灾一线急需指挥员，上级点名由你带队处置。任务艰巨危险，但若圆满完成，将破格晋升' + breakNext.n + '，跳过任满年限。',
+          options: [
+            { t: '临危受命，带队处置', d: '成则破格晋升，败则负伤记过', mode: 'accept' },
+            { t: '婉拒，推荐他人', d: '稳妥为上，机会保留', mode: 'decline' } ],
+          onPick: function (i, opt) {
+            if (opt.mode !== 'accept') { addLog(s, 'work', '你婉拒了重大任务，推荐了更合适的同志。', true); return; }
+            job.milBreakUsed = true;
+            if (U.chance(taskP)) {
+              ensureV4(s).milBreakPromoted++;
+              s.honors.push({ name: '一等功', year: s.date.y, age: s.age });
+              ensureV4(s).milHonors = (ensureV4(s).milHonors || 0) + 3;
+              addLog(s, 'work', '【重大任务】你临危受命、处置得当，荣立一等功，军委批准破格晋升！', true);
+              doPromote(s, job, breakNext);
+            } else {
+              s.st.hp = U.clamp(s.st.hp - 12, 1, 100);
+              addLog(s, 'work', '【重大任务】处置中你负伤，任务虽完成但破格晋升未获批准，组织记嘉奖一次。', true);
+              s.honors.push({ name: '嘉奖', year: s.date.y, age: s.age });
+            }
+          } };
+        }
+      }
+      return;
+    }
     if (job.lastPromoYear === s.date.y) return;
     job.lastPromoYear = s.date.y;
 
     var next = ladder[job.rankI + 1];
     if (cur.mode === 'auto') {
-      if (U.chance(0.9)) doPromote(s, job, next);
+      if (U.chance(((job.perf || 70) >= 55 && s.age < 45) ? 0.94 : 0.35)) doPromote(s, job, next); /* v10 躺平/高龄晋升停滞 */
     } else if (cur.mode === 'exam') {
       job.examPending = true;
       beginQuiz(s, {
@@ -3989,9 +4944,18 @@
         if (job.milTrack === 'cmd') p += 0.05;
         if (job.milTrack === 'pol') p += 0.025;
         if (job.milTrack === 'insp' && s.st.corr < 20) p += 0.03;
+        p += ((job.perf || 60) - 60) / 300 + Math.min(0.06, (ensureV4(s).milHonors || 0) * 0.008);
+        /* v9 军衔名额乘数全线+顶端上调(100万次蒙特卡洛校准,最优培养口径):校官以下名额乘数上调约1.3-1.5倍,
+           少将约11.8%/中将约2.0%/上将约0.16%;士兵线同步上调 */
+        var quota = job.special === 'officer' ? [1, 0.95, 0.75, 0.60, 0.45, 0.24, 0.14, 0.09, 0.11][job.rankI]
+          : [1, 0.97, 0.90, 0.80, 0.62, 0.45, 0.30, 0.16][job.rankI];
+        p *= quota != null ? quota : 0.05;
       }
+      if (job.cat !== 'military') p *= 1.6; /* v9 企业职场晋升上调 */
       p *= Math.max(0.12, 1 - job.rankI * 0.055);
-      if (U.chance(U.clamp(p, 0.03, 0.55))) doPromote(s, job, next);
+      /* v8 高级军衔取消3%概率下限,否则上将概率被下限灌水 */
+      var pFloor = (job.cat === 'military' && job.special === 'officer' && job.rankI >= 6) ? 0.001 : 0.03;
+      if (U.chance(U.clamp(p, pFloor, 0.65))) doPromote(s, job, next);
     }
   }
 
@@ -4013,8 +4977,11 @@
     job.leader = isLeaderTitle(next.n);
     addLog(s, 'work', '你晋升为' + job.rankName + '，月薪 ' + U.money(job.salary) + ' 元。', true);
     s.jobHistory.push({ year: s.date.y, text: '晋升：' + job.rankName });
-    if (job.cat === 'military' && job.special === 'officer' && job.rankI >= 8) {
-      addLog(s, 'work', '你已步入高级将领行列。', true);
+    if (job.cat === 'military' && job.special === 'officer') {
+      ensureV4(s).maxMilRankI = Math.max(ensureV4(s).maxMilRankI, job.rankI);
+      if (job.rankI >= 9) addLog(s, 'work', '【共和国上将】中央军委授予你上将军衔，任军委副主席——将星之巅，退休年龄延至68岁。', true);
+      else if (job.rankI >= 8) addLog(s, 'work', '【中将】你晋升中将，任战区正职，步入高级将领行列，退休年龄延至63岁。', true);
+      else if (job.rankI >= 7) addLog(s, 'work', '【将军】你晋升少将，肩扛将星，成为共和国将军，退休年龄延至60岁。', true);
     }
   }
 
@@ -4036,7 +5003,12 @@
     var cost = G.livingCost(s.loc.tier);
     if (!s.social) s.social = newSocial();
     var income = s.pension || 0;
+    if (s.flags.retired && s.social && s.social.fund > 0) { /* v10 公积金退休后按月提取摊销,不再只进不出 */
+      var fundDraw = Math.min(s.social.fund, Math.round(s.social.fund / 360) + 1);
+      s.social.fund -= fundDraw; income += fundDraw;
+    }
     if (s.job) {
+      G.snapshotJob(s); /* v10 */
       if (s.job.special !== 'biz') {
         var gross = s.job.salary || 0;
         if (gross > 0) {
@@ -4071,7 +5043,7 @@
     }
     /* ---- 夫妻共同财产：婚后配偶收入并入家庭账户 ---- */
     if (s.marriage) {
-      var spInc = Math.max(0, Math.round(s.marriage.income || 0));
+      var spInc = Math.max(0, Math.round((s.marriage.income || 0) * 0.65)); /* v10 配偶并入下调,家庭储蓄率校准 */ /* 配偶收入扣社保个税后并入 */
       if (spInc > 0) {
         income += spInc;
         s.marriage.jointTotal = (s.marriage.jointTotal || 0) + spInc;
@@ -4079,7 +5051,24 @@
     }
     /* 在校家庭支持并入当月收入 */
     income += G.studentSupport(s);
-    var interest = Math.round(Math.max(0, s.st.money) * G.FIN.depositRate / 12);
+    /* B2 转业差额补贴：3年逐年递减（100%/70%/40%） */
+    if (s.job && s.job.transferSubsidy && s.job.transferSubsidyMonths > 0) {
+      var subYear = 3 - Math.ceil(s.job.transferSubsidyMonths / 12);
+      var subF = subYear <= 0 ? 1 : subYear === 1 ? 0.7 : 0.4;
+      income += Math.round(s.job.transferSubsidy * subF);
+      s.job.transferSubsidyMonths--;
+      if (s.job.transferSubsidyMonths === 0) addLog(s, 'work', '转业差额补贴三年期满，今后按地方工资标准领取。');
+    }
+    if (s.transferPension && s.transferPensionMonths > 0) {
+      income += s.transferPension;
+      s.transferPensionMonths--;
+      if (s.transferPensionMonths === 0) addLog(s, 'work', '自主择业退役金五年期满。');
+    }
+    /* 存款边际收益递减：100万内1.5%，100万-1000万0.8%，1000万以上0.3%（年化） */
+    var cashPos = Math.max(0, s.st.money);
+    var interest = Math.round((Math.min(cashPos, 1000000) * 0.015 +
+      Math.min(Math.max(cashPos - 1000000, 0), 9000000) * 0.008 +
+      Math.max(cashPos - 10000000, 0) * 0.003) / 12);
     s.st.money += income + interest;
 
     /* ---- 创业经营 ---- */
@@ -4099,12 +5088,31 @@
       }
     }
 
-    /* ---- 股票市场波动 ---- */
-    var mktRet = U.rand(-0.045, 0.06);
+    /* ---- 股票市场：牛熊/股灾周期 + 长期均值回归 ----
+       长期均值约年化 2%-4%（含个股漂移），不再单边暴富；
+       股灾期连续数月大跌，价格远高于长期锚点时被向下拉回。 */
+    var v4m = ensureV4(s);
+    v4m.regimeMonths++;
+    if (v4m.regime === 'crash') {
+      if (v4m.regimeMonths >= 3) { v4m.regime = 'bear'; v4m.regimeMonths = 0; }
+    } else if (v4m.regime === 'bull' || v4m.regime === 'bear') {
+      if (v4m.regimeMonths >= 12 && U.chance(0.10)) { v4m.regime = 'normal'; v4m.regimeMonths = 0; }
+      else if (U.chance(0.003)) { v4m.regime = 'crash'; v4m.regimeMonths = 0; v4m.crashes++; if (s.age >= 18) addLog(s, 'event', '【股灾】市场恐慌蔓延，指数连续暴跌，持仓市值大幅缩水。', true); }
+    } else {
+      var roll = Math.random();
+      if (roll < 0.0045) { v4m.regime = 'crash'; v4m.regimeMonths = 0; v4m.crashes++; if (s.age >= 18) addLog(s, 'event', '【股灾】黑天鹅事件冲击市场，股市连续大跌，散户哀鸿遍野。', true); }
+      else if (roll < 0.0245) { v4m.regime = 'bull'; v4m.regimeMonths = 0; if (s.age >= 18 && stockValue(s) > 0) addLog(s, 'event', '股市走出一波牛市行情，持仓市值水涨船高。'); }
+      else if (roll < 0.0445) { v4m.regime = 'bear'; v4m.regimeMonths = 0; if (s.age >= 18 && stockValue(s) > 0) addLog(s, 'event', '股市进入熊市阴跌，账户绿油油一片。'); }
+    }
+    var regimeMean = v4m.regime === 'crash' ? -0.085 : v4m.regime === 'bull' ? 0.013 : v4m.regime === 'bear' ? -0.010 : -0.0012;
+    var mktRet = regimeMean + (U.rand(-0.055, 0.055) + U.rand(-0.055, 0.055)) / 2;
     G.STOCKS.forEach(function (st) {
       var price = s.finance.mkt[st.code] || st.price;
-      var ret = mktRet * (0.7 + st.vol * 2) + U.rand(-1, 1) * st.vol * 0.7 + st.drift / 12;
-      ret = U.clamp(ret, -0.35, 0.45);
+      /* 均值回归锚点：初始价按年化2%增长，偏离越远拉力越强 */
+      var anchor = st.price * Math.pow(1.02, Math.max(0, s.age - 22));
+      var revert = U.clamp(-0.005 * Math.log(Math.max(0.05, price / anchor)), -0.022, 0.022);
+      var ret = mktRet * (0.7 + st.vol * 2) + U.rand(-1, 1) * st.vol * 0.65 + st.drift / 24 + revert;
+      ret = U.clamp(ret, -0.38, 0.40);
       price = Math.max(0.5, Math.round(price * (1 + ret) * 100) / 100);
       s.finance.mkt[st.code] = price;
       s.finance.mktChg[st.code] = ret;
@@ -4121,8 +5129,15 @@
     s.finance.cars.forEach(function (c) { s.st.money -= Math.round(c.upkeep / 12); });
 
     /* ---- 生活开支 ---- */
-    var familyCost = s.marriage ? cost * 0.55 : 0;
-    var childCost = (s.children || []).length * cost * 0.45;
+    if (s.job && s.job.cat === 'military') cost = Math.round(cost * (s.job.id === 'soldier' ? 0.25 : 0.55)); /* 部队包吃住 */
+    var familyCost = s.marriage ? cost * 0.65 : 0;
+    var childCost = (s.children || []).filter(function (c) { return c.age < 22; }).length * cost * 0.58; /* v10 子女成本真实化 */
+    /* 无房成年人的房租（有房则免租，买房的长期价值在此体现） */
+    if (s.age >= 22 && !(s.finance.houses && s.finance.houses.length) && !(s.job && s.job.cat === 'military')) childCost += cost * ({ 1: 1.35, 2: 1.1, 3: 0.92, 4: 0.75, 5: 0.6 }[s.loc.tier] || 0.85); /* v10 房租按城市分档 */
+    /* 富裕家庭生活方式成本：资产越大日常开销越高（边际收益递减的一部分） */
+    if (s.age >= 18 && s.st.money > 1900000) childCost += Math.min(80000, (s.st.money - 1900000) * 0.0035); /* v10 中位守恒 */
+    /* v7 消费升级:家庭支出随收入增长,储蓄率不再结构性过高 */
+    if (s.age >= 22 && income > 0) childCost += Math.max(0, income * 0.34 - (cost + familyCost + childCost)) * 0.85; /* v10 中位守恒 */
     if (s.age < 18 && !s.job && !s.biz && !s.marriage) {
       /* 未成年：生活开支由家庭账户承担，个人现金不扣成负数（年度明细见 growYear 日志） */
       s.fam.childCostTotal = (s.fam.childCostTotal || 0) + cost;
@@ -4143,10 +5158,11 @@
     /* 压力越高自我调节越强，避免单调冲到 100 把人压垮 */
     if (s.st.stress > 60) stressDelta -= (s.st.stress - 60) * 0.02;
     s.st.stress = U.clamp(s.st.stress + stressDelta, 0, 100);
-    var hpHit = age > 50 ? (age - 50) * 0.006 : 0;
-    if (s.st.stress > 70) hpHit += (s.st.stress - 70) * 0.006;
-    if (s.attrs.con < 35) hpHit += 0.05;
-    var hpGain = (s.st.stress < 40 ? 0.5 : s.st.stress < 70 ? 0.32 : 0.15) * (age < 45 ? 1.2 : 0.8);
+    var hpHit = age > 50 ? (age - 50) * 0.011 : 0;
+    if (s.st.stress > 70) hpHit += (s.st.stress - 70) * 0.009;
+    if (s.attrs.con < 35) hpHit += 0.06;
+    if (s.attrs.con > 72) hpHit *= 0.7;
+    var hpGain = (s.st.stress < 40 ? 0.5 : s.st.stress < 70 ? 0.32 : 0.15) * (age < 45 ? 1.2 : age < 65 ? 0.8 : 0.5);
     s.st.hp = U.clamp(s.st.hp - hpHit + hpGain, 0, 100);
 
     /* ---- 婚外情风险 ---- */
@@ -4157,22 +5173,38 @@
     }
     /* ---- 婚姻关系 ---- */
     if (s.marriage) {
-      s.marriage.rel = U.clamp(s.marriage.rel + U.rand(-1.5, 0.8), 0, 100);
-      /* 配偶出轨与暴露 */
-      if (!s.marriage.cheat && U.chance(0.010 + (s.marriage.rel < 40 ? 0.022 : 0) + ((s.marriage.cha || 50) > 78 ? 0.012 : 0))) {
+      /* 感情均值回归：长期相处有惯性，经营（陪伴/旅行/沟通）可把均衡点抬高 */
+      var mYears = marriageYears(s);
+      var relEq = 50 + /* v10 均衡点拉开:优质配偶稳,差配偶有真实波折 */ ((s.marriage.mor || 55) - 50) * 0.28 + ((s.marriage.eq || 55) - 50) * 0.18 +
+        Math.min(6, mYears * 0.22) - Math.max(0, s.st.stress - 55) * 0.16 + (s.marriage.compat || 0) + (ensureV4(s).coupleBoost || 0);
+      s.marriage.rel = U.clamp(s.marriage.rel + (relEq - s.marriage.rel) * 0.045 + U.rand(-2.2, 2.2), 0, 100);
+      if (ensureV4(s).coupleBoost) ensureV4(s).coupleBoost = Math.max(0, ensureV4(s).coupleBoost - 0.15); /* v10 经营婚姻降噪 */
+      /* 配偶出轨：概率大幅降低，且与感情/年龄/品德强挂钩（感情好时近乎不会发生） */
+      var spAge = s.marriage.age || s.age;
+      var cheatP = s.marriage.rel >= 70 ? 0.0004 : s.marriage.rel >= 55 ? 0.0012 :
+        s.marriage.rel >= 40 ? 0.004 : s.marriage.rel >= 25 ? 0.010 : 0.020; /* v10 */
+      cheatP *= spAge < 30 ? 1.2 : spAge < 45 ? 1 : spAge < 60 ? 0.55 : spAge < 75 ? 0.22 : 0.08;
+      cheatP *= (s.marriage.mor || 55) >= 75 ? 0.45 : (s.marriage.mor || 55) < 40 ? 1.9 : 1;
+      if ((s.marriage.cha || 50) > 86) cheatP *= 1.35;
+      if (!s.marriage.cheat && U.chance(cheatP)) {
         s.marriage.cheat = { startYear: s.date.y, months: 0 };
         addLog(s, 'family', '你隐约感觉' + s.marriage.name + '最近行踪有些反常，但还没有确凿证据。');
       }
       if (s.marriage && s.marriage.cheat) {
         s.marriage.cheat.months++;
-        if (U.chance(0.065)) exposeAffair(s, false);
+        if (s.marriage.cheat.months > 6 && U.chance(0.09)) {
+          /* 对方悄悄结束了关系，你始终被蒙在鼓里，只是感情淡了一点 */
+          s.marriage.cheat = null;
+          s.marriage.rel = U.clamp(s.marriage.rel - 5, 0, 100);
+        } else if (U.chance(0.065)) exposeAffair(s, false);
       }
-      if (s.marriage && s.marriage.rel < 15 && U.chance(0.08)) {
+      if (s.marriage && s.marriage.rel < 32 && !s.pending && (ensureV4(s).lastCrisisYear || 0) <= s.date.y - 2 && U.chance(0.03)) { /* v10 */
+        ensureV4(s).lastCrisisYear = s.date.y;
         s.pending = {
           kind: 'choice', eyebrow: '婚 姻 危 机', title: '走到尽头了吗',
           desc: '你们已经很久没有好好说过话了。',
           options: [
-            { t: '努力挽回', d: '再试一次', fx: { rel: 18, stress: 8, mor: 1 }, res: '你们认真地谈了一晚上，决定再试试。' },
+            { t: '努力挽回', d: '再试一次', fx: { rel: 12, stress: 8, mor: 1 }, res: '你们认真地谈了一晚上，决定再试试。' },
             { t: '离婚', d: '财产对半分', res: '你们办理了离婚手续。', special: 'divorce' }
           ],
           onPick: function (i, opt) { if (opt.special === 'divorce') G.divorce(); }
@@ -4200,9 +5232,28 @@
     if (s.job && !s.pending) tryPromote(s);
 
     /* ---- 债务 ---- */
+    if (s.st.money < 0) s.st.money = Math.round(s.st.money * 1.004); /* v10 负现金计息,负债有代价 */
+    if (s.st.money < -500000) s.st.money = -500000; /* v10 个人债务下限(创业者个人账户同样封底,公司现金独立) */
     if (s.st.money < -200000) {
       s.st.stress = U.clamp(s.st.stress + 10, 0, 100);
     }
+    trackPeak(s);
+    if (s.date.m === 1) G.checkAchievements(s);
+  }
+
+  /* 各行业月营收天花板（市场规模上限）：上市后放宽到 3 倍 */
+  var BIZ_REV_CAP = { /* v10 抬高低赛道天花板，多数行业头部可达上市营收门槛 */
+    catering: 650000, tea: 550000, ecom: 1100000, mcn: 1000000, software: 1800000,
+    training: 700000, fitness: 450000, design: 600000, farm: 550000, logistics: 1100000,
+    homestay: 550000, cafe: 450000, tech: 2500000
+  };
+  function bizRevCap(b) {
+    var cap = BIZ_REV_CAP[b.typeKey] || 500000;
+    return b.listed ? cap * 3 : cap;
+  }
+  G.bizRevCap = bizRevCap;
+  function bizSaturation(b) {
+    return U.clamp(1 - b.rev / bizRevCap(b), 0, 1);
   }
 
   function settleBiz(s) {
@@ -4229,15 +5280,42 @@
     b.payrollMonth = payroll;
     b.socialMonth = corpSocial;
 
+    /* 增长随市场饱和衰减 + 竞争侵蚀：营收越接近行业天花板，增长越慢甚至倒退 */
+    var sat = bizSaturation(b);
     var growthM = (t.growth + (b.growthBoost || 0) + staffGrowth + attr * 0.12 + eqb * 0.08) / 12;
-    var shock = U.rand(-t.risk, t.risk) * 0.35;
-    b.rev = Math.max(3000, b.rev * (1 + growthM + shock));
-    var marginNow = Math.max(0.05, t.margin + (b.marginBonus || 0) + staffMargin + U.rand(-0.10, 0.10));
+    growthM *= 1.18 * (0.18 + 0.82 * Math.pow(sat, 1.15)); /* v10 饱和衰减放缓,头部仍能增长 */
+    var decayM = 0.0016 + (b.stage || 0) * 0.0006 + Math.min(0.004, Math.max(0, b.months - 120) * 0.00004);
+    var shock = U.rand(-t.risk, t.risk) * 0.28; /* v10 月度冲击收窄,存活率上调 */
+    b.rev = Math.max(3000, b.rev * (1 + growthM - decayM + shock));
+    /* 超过天花板的部分会被竞争迅速蚕食 */
+    var capNow = bizRevCap(b);
+    if (b.rev > capNow) b.rev = capNow + (b.rev - capNow) * 0.45;
+    /* 年度经营逆风：行业下行/大客户流失/政策变化，规模越大概率越高 */
+    if (b.months % 12 === 0 && b.months > 0) {
+      var downP = 0.07 + (b.stage || 0) * 0.015; /* v10 经营逆风再下调 */
+      if (U.chance(0.02)) { /* v10 经营危机再下调 */
+        var crisisDrop = U.rand(0.30, 0.45);
+        b.rev = Math.max(3000, b.rev * (1 - crisisDrop));
+        b.cash -= Math.round(b.rev * U.rand(0.3, 0.7));
+        addLog(s, 'work', '【经营危机】行业寒冬叠加核心客户流失，' + b.typeName + '营收暴跌约 ' + Math.round(crisisDrop * 100) + '%，现金流吃紧。', true);
+        s.st.stress = U.clamp(s.st.stress + 12, 0, 100);
+      } else if (U.chance(downP)) {
+        var drop = U.rand(0.10, 0.28);
+        b.rev = Math.max(3000, b.rev * (1 - drop));
+        addLog(s, 'work', '今年市场竞争加剧，' + b.typeName + '营收下滑约 ' + Math.round(drop * 100) + '%，你不得不收缩战线。', true);
+      }
+    }
+    /* 规模越大管理成本越高，毛利率被摊薄 */
+    var scaleDrag = b.rev > 100000 ? Math.log(b.rev / 100000) / Math.LN10 * 0.022 : 0;
+    var marginNow = U.clamp(t.margin + (b.marginBonus || 0) + staffMargin - scaleDrag + U.rand(-0.10, 0.10), 0.04, 0.52);
     var profit = Math.round(b.rev * marginNow - payroll - corpSocial);
     b.totalProfit += profit;
     if (profit >= 0) {
-      var personal = Math.round(profit * 0.45);
-      var bizTax = Math.round(personal * 0.20); /* 创始人分红/经营所得按 20% 计税 */
+      /* 创始人分红比例与累进税：利润越大，个人到手边际比例越低 */
+      var personal = Math.round(profit * (b.listed ? 0.22 : 0.28)); /* v7 分红校准 */
+      var bizTax = Math.round(Math.min(personal, 100000) * 0.20 +
+        Math.min(Math.max(personal - 100000, 0), 200000) * 0.35 +
+        Math.max(personal - 300000, 0) * 0.45);
       b.cash += profit - personal;
       s.st.money += personal - bizTax;
       b.ownerIncomeMonth = personal - bizTax;
@@ -4248,7 +5326,7 @@
       b.ownerTaxMonth = 0;
     }
     var ar = b.rev * 12;
-    var newStage = b.listed ? 4 : (ar < 1200000 ? 0 : ar < 6000000 ? 1 : ar < 30000000 ? 2 : 3);
+    var newStage = b.listed ? 4 : (ar < 1200000 ? 0 : ar < 3000000 ? 1 : ar < 6000000 ? 2 : 3); /* v10 阶段与上市门槛对齐 */
     if (newStage > b.stage) {
       b.stage = newStage;
       addLog(s, 'work', '你的公司进入' + G.BIZ_STAGE_NAMES[newStage] + '，年营收约 ' + U.money(ar) + ' 元，估值约 ' + U.money(b.val) + ' 元。', true);
@@ -4257,7 +5335,12 @@
         addLog(s, 'work', '公司年营收已达到上市门槛（' + U.money(G.BIZ_IPO.minArr) + ' 元），可在「公司模块」中申请上市。', true);
       }
     }
-    b.val = Math.max(Math.round(Math.max(0, b.cash)), Math.round(b.rev * 12 * Math.max(0.08, t.margin + (b.marginBonus || 0)) * (1 + b.stage * 0.4) * (1 + (b.brand || 0) * 0.004 + (b.tech || 0) * 0.004)));
+    if (!b.listed && !b.ipoNearHinted && ar >= G.BIZ_IPO.minArr * 0.8) {
+      b.ipoNearHinted = true;
+      addLog(s, 'work', '公司年营收已达上市门槛的八成（约 ' + U.money(ar) + ' / ' + U.money(G.BIZ_IPO.minArr) + ' 元），再冲一把就能申请上市。记得提前扩充团队、保持累计盈利。', true);
+    }
+    b.val = Math.min(Math.round(b.rev * 12 * 3.2),
+      Math.max(Math.round(Math.max(0, b.cash)), Math.round(b.rev * 12 * Math.max(0.08, t.margin + (b.marginBonus || 0)) * (1 + b.stage * 0.4) * (1 + (b.brand || 0) * 0.004 + (b.tech || 0) * 0.004))));
     if (s.job && s.job.special === 'biz') {
       s.job.rankName = b.listed ? '上市公司董事长' : ['创业起步', '小店老板', '公司创始人', '集团董事长', '上市公司董事长'][Math.min(4, b.stage)];
       s.job.salary = 0;
@@ -4266,14 +5349,175 @@
       var quitter = b.employees.pop();
       addLog(s, 'work', '公司账上现金为负，' + quitter.name + '（' + quitter.deptName + '）选择了离职。', true);
     }
-    if (b.cash < -200000) {
+    b.negMonths = b.cash < 0 ? (b.negMonths || 0) + 1 : 0;
+    if (b.cash < -300000 || b.negMonths >= 10) { /* v10 破产容忍度提高,给融资自救留时间 */
       addLog(s, 'work', '资金链彻底断裂，' + b.typeName + '破产清算，' + (b.employees.length ? '员工全部遣散，' : '') + '你背上了债务。', true);
-      s.st.money -= Math.min(300000, -b.cash);
+      s.st.money -= Math.min(300000, Math.max(0, -b.cash));
       s.st.stress = U.clamp(s.st.stress + 25, 0, 100);
       s.flags.bizFail = true;
+      s.flags.bizFailCount = (s.flags.bizFailCount || 0) + 1; /* v10 东山再起经验 */
+      addLog(s, 'work', '这次创业失败成了宝贵经验：再次创业可享小额担保贷款（启动资金打七折），且经营增长有经验加成。');
       s.biz = null;
       if (s.job && s.job.special === 'biz') s.job = null;
     }
+  }
+
+  /* v4 年度：配偶老去/纪念日/孙辈/疾病意外/财富侵蚀/退休事件。返回 true 表示已死亡 */
+  function yearlyV4(s) {
+    var v = ensureV4(s);
+    /* ---- 配偶：年龄、退休、纪念日、丧偶 ---- */
+    if (s.marriage) {
+      var m = s.marriage;
+      if (typeof m.age !== 'number') m.age = s.age;
+      else m.age++;
+      if (m.age >= 60 && !m.retiredSp) {
+        m.retiredSp = true;
+        m.income = Math.round((m.income || 0) * 0.55);
+        addLog(s, 'family', m.name + '办理了退休，今后每月养老金约 ' + U.money(m.income) + ' 元并入家庭账户。');
+      }
+      var yrs = marriageYears(s);
+      if (yrs > v.maxMarriageYears) v.maxMarriageYears = yrs;
+      var milestones = { 10: '锡婚', 20: '瓷婚', 25: '银婚', 30: '珍珠婚', 40: '红宝石婚', 50: '金婚', 60: '钻石婚' };
+      m.annivSeen = m.annivSeen || {};
+      if (milestones[yrs] && !m.annivSeen[yrs]) {
+        m.annivSeen[yrs] = true;
+        m.rel = U.clamp(m.rel + 6, 0, 100);
+        addLog(s, 'family', '你和' + m.name + '结婚 ' + yrs + ' 周年——' + milestones[yrs] + '。一家人拍了张全家福，感情又深了一层。', true);
+        if (yrs === 25 || yrs === 50) s.honors.push({ name: milestones[yrs] + '（与' + m.name + '结婚' + yrs + '年）', year: s.date.y, age: s.age });
+        if (yrs >= 50) v.goldenWedding = true;
+        if (G.toast) G.toast(milestones[yrs] + '快乐！', 'good');
+      }
+      var spDeathP = m.age < 55 ? 0.0012 : m.age < 65 ? 0.004 : m.age < 75 ? 0.012 : m.age < 85 ? 0.035 : m.age < 95 ? 0.09 : 0.18;
+      if ((m.mor || 55) > 70) spDeathP *= 0.85;
+      if (U.chance(spDeathP)) {
+        var spName = m.name, spYrs = yrs;
+        trackPeak(s);
+        v.widowed++;
+        v.lastSpouseName = spName;
+        s.marriage = null;
+        s.affair = null;
+        s.st.stress = U.clamp(s.st.stress + 18, 0, 100);
+        s.st.hp = U.clamp(s.st.hp - 4, 0, 100);
+        var legacy = spYrs >= 10 ? U.int(30000, 150000) : 0;
+        if (legacy) s.st.money += legacy;
+        addLog(s, 'family', '相伴 ' + spYrs + ' 年的' + spName + '去世了。' + (legacy ? '对方留下的积蓄约 ' + U.money(legacy) + ' 元并入你的账户。' : '') + '家里一下子安静了下来。', true);
+        if (G.toast) G.toast(spName + '去世了', 'bad');
+      }
+    }
+    /* ---- 孙辈 ---- */
+    if (s.children && s.children.length && v.grandchildren < s.children.length * 2) {
+      var adultKids = s.children.filter(function (c) { return c.age >= 26; });
+      if (adultKids.length && U.chance(0.16)) {
+        v.grandchildren++;
+        var pk = U.pick(adultKids);
+        addLog(s, 'family', pk.name + '有了孩子，你升级当了' + (s.gender === '男' ? '爷爷/外公' : '奶奶/外婆') + '，家里添了第 ' + v.grandchildren + ' 个孙辈。', true);
+      }
+    }
+    /* ---- 疾病：与年龄/压力/体质/职业/体检相关 ---- */
+    if (s.age >= 35 && !s.dead) {
+      var disP = s.age < 50 ? 0.028 : s.age < 65 ? 0.055 : s.age < 80 ? 0.095 : 0.13;
+      if (s.st.stress > 70) disP *= 1.5;
+      if (s.st.hp < 50) disP *= 1.4;
+      if (s.attrs.con < 40) disP *= 1.3;
+      if (s.attrs.con > 72) disP *= 0.7;
+      if (s.job && /construction|driver|sailor|rider|courier|factory|miner/.test(s.job.id || '')) disP *= 1.25;
+      if (v.lastCheckupYear && s.date.y - v.lastCheckupYear <= 2) disP *= 0.75;
+      if (U.chance(disP)) {
+        var pool = s.age < 55 ? ['高血压', '腰椎间盘突出', '脂肪肝', '糖尿病', '胃溃疡']
+          : s.age < 70 ? ['高血压', '糖尿病', '冠心病', '脑梗塞', '慢性支气管炎', '骨关节炎']
+          : ['冠心病', '脑卒中', '恶性肿瘤', '肺炎', '帕金森病', '髋部骨折', '阿尔茨海默病'];
+        var dName = U.pick(pool);
+        var sevRoll = Math.random();
+        var sev = sevRoll < 0.58 ? 1 : sevRoll < 0.90 ? 2 : 3;
+        var cost = sev === 1 ? U.int(5000, 30000) : sev === 2 ? U.int(30000, 120000) : U.int(100000, 420000);
+        var hpLoss = sev === 1 ? U.int(4, 8) : sev === 2 ? U.int(10, 18) : U.int(20, 36);
+        cost = Math.min(cost, Math.max(0, s.st.money) + 200000); /* v10 重病可因病返贫 */
+        s.st.money -= cost;
+        s.st.hp = U.clamp(s.st.hp - hpLoss, 0, 100);
+        s.st.stress = U.clamp(s.st.stress + sev * 4, 0, 100);
+        v.diseases.push({ name: dName, year: s.date.y, age: s.age, sev: sev });
+        addLog(s, 'health', '你被确诊' + dName + (sev === 3 ? '，病情较重，住院治疗了很久' : sev === 2 ? '，住院治疗了一段时间' : '，门诊调理中') +
+          '，医疗支出约 ' + U.money(cost) + ' 元，健康下降。', sev >= 2);
+        if (s.st.hp <= 0) { die(s, (sev >= 3 && !/骨关节炎|腰椎|高血压|脂肪肝|胃溃疡|支气管炎/.test(dName)) ? '因' + dName + '去世' : '因病去世'); return true; }
+      }
+    }
+    /* ---- 意外 ---- */
+    if (s.age >= 16 && !s.dead) {
+      var accP = 0.0035;
+      if (s.job && /construction|driver|sailor|rider|courier|factory/.test(s.job.id || '')) accP += 0.007;
+      if (s.st.stress > 82) accP += 0.0025;
+      if (s.age > 76) accP += 0.008;
+      if (U.chance(accP)) {
+        var accName = s.age > 76 ? U.pick(['在家中跌倒骨折', '外出时摔伤']) :
+          U.pick(['交通事故受伤', '工作中意外受伤', '运动时韧带撕裂', '高处坠落受伤']);
+        if (U.chance(0.07)) { die(s, '意外事故（' + accName.replace(/受伤|骨折|摔伤|撕裂/g, '') + '）'); return true; }
+        var accCost = U.int(8000, 90000);
+        s.st.money -= Math.min(accCost, Math.max(0, s.st.money) + 30000);
+        s.st.hp = U.clamp(s.st.hp - U.int(8, 20), 0, 100);
+        addLog(s, 'health', '你' + accName + '，治疗康复花了约 ' + U.money(accCost) + ' 元，健康受损。', true);
+        if (s.st.hp <= 0) { die(s, '因意外重伤去世'); return true; }
+      }
+    }
+    /* v10 晚年照护费:78岁后逐年上升,有配偶/成年子女分担 */
+    if (s.age >= 78 && !s.dead) {
+      var care = 10000 + (s.age - 78) * 2500;
+      if (s.marriage) care *= 0.6;
+      if ((s.children || []).some(function (c) { return c.age >= 26; })) care *= 0.8;
+      care = Math.round(care);
+      s.st.money -= care;
+      if (s.age % 3 === 0) addLog(s, 'health', '年纪大了，护工、康复与日常照护一年花了约 ' + U.money(care) + ' 元。');
+    }
+    /* ---- 巨额资产年度侵蚀：管理费/通胀/慈善与人情往来，边际收益递减 ---- */
+    var nwNow = G.netWorth(s);
+    if (nwNow > 10000000 && s.st.money > 0) {
+      var erosion = Math.round(Math.min(Math.max(nwNow - 10000000, 0), 40000000) * 0.005 +
+        Math.min(Math.max(nwNow - 50000000, 0), 450000000) * 0.010 +
+        Math.max(nwNow - 500000000, 0) * 0.02);
+      erosion = Math.min(erosion, Math.max(0, s.st.money));
+      if (erosion > 0) {
+        s.st.money -= erosion;
+        if (erosion >= 100000) addLog(s, 'event', '资产规模庞大，今年的资产管理、通胀侵蚀与人情往来支出约 ' + U.money(erosion) + ' 元。');
+      }
+    }
+    /* ---- 养老金逐年上调 ---- */
+    if (s.flags.retired && s.pension) s.pension = Math.round(s.pension * 1.02);
+    /* ---- 退休年度事件 ---- */
+    if (s.flags.retired && !s.pending && U.chance(0.20)) { /* v10 弹窗减负(自动汇总) */
+      var retireEvents = [
+        { title: '老友聚会', desc: '几位老同事约你去茶馆叙旧，聊起当年一起奋斗的日子。', opts: [
+          { t: '欣然赴约', d: '心情舒畅', fx: { stress: -10, hp: 2 }, res: '你们聊了一下午，笑声不断。' },
+          { t: '婉拒，在家休息', d: '清净自在', fx: { stress: -4 }, res: '你在家听了一下午戏。' } ] },
+        { title: '社区活动', desc: '社区邀请你参加老年书画展/合唱团。', opts: [
+          { t: '报名参加', d: '结识新朋友', fx: { stress: -8, rep: 3, eq: 1 }, res: '你的作品/歌声得到了大家的称赞。' },
+          { t: '算了，看看电视', d: '省力', fx: { stress: -3 }, res: '平平淡淡的一天。' } ] },
+        { title: '子女回家', desc: '孩子带着家人回来看你，家里一下子热闹起来。', opts: [
+          { t: '亲自下厨做一桌菜', d: '天伦之乐', fx: { stress: -12, hp: 2, money: -2000 }, res: '一家人吃得热热闹闹。' },
+          { t: '给孙辈包个红包', d: '破费一点', fx: { stress: -8, money: -5000 }, res: '孩子们笑开了花。' } ] },
+        { title: '体检报告', desc: '年度体检报告出来了，医生叮嘱你注意血压和作息。', opts: [
+          { t: '认真遵医嘱调理', d: '健康优先', fx: { hp: 5, money: -3000 }, res: '你开始规律作息、清淡饮食。' },
+          { t: '没当回事', d: '老样子', fx: { hp: -2 }, res: '你把报告塞进了抽屉。' } ] },
+        { title: '旅游邀约', desc: '老年旅行团推出一条山水线路，价格实惠。', opts: [
+          { t: '报名出发', d: '花费约1万元', fx: { stress: -16, hp: 3, money: -10000 }, res: '山清水秀，你拍了很多照片。' },
+          { t: '在家门口转转', d: '不花钱', fx: { stress: -6, hp: 1 }, res: '公园里的花开得正好。' } ] }
+      ];
+      var ev = U.pick(retireEvents);
+      s.pending = {
+        kind: 'choice', eyebrow: '退 休 生 活', title: ev.title, desc: ev.desc,
+        options: ev.opts,
+        onPick: function (i, opt) {
+          if (opt.fx) G.applyFx(s, opt.fx);
+          v.retireActs++;
+          addLog(s, 'family', '退休生活 · ' + ev.title + '：' + (opt.res || opt.t), false);
+        }
+      };
+    }
+    /* ---- 创业者高龄提醒交棒 ---- */
+    if (s.biz && s.age >= 68 && s.age % 3 === 0) {
+      addLog(s, 'work', '你已年过古稀仍在经营公司。可以在「主动行动」中选择「交棒退休」，出售股权安享晚年。');
+    }
+    trackPeak(s);
+    G.checkAchievements(s);
+    return false;
   }
 
   /* ---------------- 年度结算 ---------------- */
@@ -4294,17 +5538,30 @@
     (s.children || []).forEach(function (c) { c.age = s.date.y - c.birthYear; });
 
     if (s.job) {
-      var perf = 55 + s.attrs.int * 0.2 + s.attrs.eq * 0.15 + U.rand(-15, 20);
-      s.job.perf = Math.round(U.clamp(perf, 0, 100));
+      var perfRaw = 55 + s.attrs.int * 0.2 + s.attrs.eq * 0.15 + U.rand(-15, 20);
+      s.job.perf = Math.round(U.clamp((s.job.perf || perfRaw) * 0.7 + perfRaw * 0.3, 0, 100)); /* v7 考核惯性 */
       if (s.job.perf < 45 && U.chance(0.25)) {
         addLog(s, 'work', '年度考核不合格，被通报批评。');
         s.st.rep = U.clamp(s.st.rep - 3, -50, 100);
+      }
+      /* v10 裁员/停滞通道:基层与企业有真实失业风险,体制内基本稳定 */
+      if (s.job.special !== 'civil' && s.job.special !== 'biz' && s.job.cat !== 'military' && !s.flags.retired && s.age < 60) {
+        var layP = s.job.cat === 'skill' || s.job.cat === 'free' ? 0.028 : s.job.cat === 'enterprise' ? 0.012 : 0.002;
+        if (s.age >= 45) layP *= 1.8;
+        if ((s.job.perf || 70) < 50) layP *= 2;
+        if (U.chance(layP)) {
+          G.snapshotJob(s);
+          addLog(s, 'work', '公司经营调整，你被裁员了。' + (s.age >= 45 ? '这个年纪再找工作，明显比年轻时难。' : '你收拾东西离开，准备重新找工作。'), true);
+          s.job = null; s.phase = 'work';
+          s.flags.laidOff = (s.flags.laidOff || 0) + 1;
+          s.st.stress = U.clamp(s.st.stress + 12, 0, 100);
+        }
       }
     }
 
     /* 资产年度变化：房价、车价 */
     s.finance.houses.forEach(function (h) {
-      h.value = Math.round(h.value * (1 + U.rand(-0.02, 0.06)));
+      h.value = Math.round(h.value * (1 + U.rand(-0.035, 0.04)));
     });
     s.finance.cars.forEach(function (c) {
       c.value = Math.round(c.value * (1 - G.FIN.carDepreciation));
@@ -4324,7 +5581,7 @@
       addLog(s, 'event', U.pick(['这一年顺顺当当，运气悄悄攒下了一点。', '今年遇到的贵人不少，事事有人搭把手。', '这一年没什么大风浪，平平安安就是福。', '今年几次化险为夷，你觉得自己的运气在变好。']) + ' 【变化】运气+' + luckGain + '。');
     }
     /* 随机年度事件（含职业专属事件，加权抽取） */
-    if (s.age >= 16 && U.chance(0.5)) {
+    if (s.age >= 16 && U.chance(0.26)) { /* v10 弹窗减负 */
       var ev = pickEvent(s, false);
       if (ev) openEventPending(s, ev, '人 生 事 件');
     }
@@ -4348,12 +5605,23 @@
     /* 党派势力博弈：其他党派可能发起夺权 */
     if (!s.pending && s.age >= 18 && U.chance(0.16)) politicsCoup(s);
 
-    /* 退休 */
-    var retireAge = s.gender === '女' ? 55 : 60;
+    if (yearlyV4(s)) return;
+    v5Yearly(s);
+    if (s.dead) return;
+    /* 退休：B7 军衔对应退休年龄；A8 处级以上女干部60岁 */
+    var retireAge = G.retireAgeOf(s);
     if (s.age >= retireAge && s.job && !s.flags.retired && s.job.special !== 'biz') {
       s.flags.retired = true;
-      var pension = Math.round(s.job.salary * (s.job.cat === 'gov' ? 0.62 : 0.55));
-      s.retireJob = { name: s.job.name, rankName: s.job.rankName, cat: s.job.cat, concurrent: (s.job.concurrent || []).slice() };
+      if (s.job.cat === 'military') finishMilService(s, s.job);
+      var payYears = (s.social && s.social.months || 0) / 12;
+      var baseRate = s.job.cat === 'gov' ? 0.55 : s.job.cat === 'military' ? 0.65 : 0.45;
+      var rate = (s.job.cat === 'gov' || s.job.cat === 'military')
+        ? baseRate * Math.min(1, 0.55 + payYears / 30 * 0.45)
+        : Math.min(baseRate, 0.25 + payYears * 0.007); /* v10 养老金与缴费年限挂钩,短缴/未参保明显更低 */
+      var pension = payYears < 5 && s.job.cat !== 'gov' && s.job.cat !== 'military'
+        ? Math.round(G.livingCost(s.loc.tier) * 0.55) /* 居民养老金 */
+        : Math.round(s.job.salary * rate);
+      s.retireJob = { name: s.job.name, rankName: s.job.rankName, cat: s.job.cat, posI: s.job.posI || 0, rankI: s.job.rankI || 0, special: s.job.special || '', concurrent: (s.job.concurrent || []).slice() };
       s.job = null;
       s.phase = 'retired';
       s.pension = pension;
@@ -4361,10 +5629,29 @@
     }
 
     if (s.age >= 100) return die(s, '寿终正寝');
-    if (s.st.hp <= 0) return die(s, '因病去世');
-    if (s.age > 70) {
-      var p = (s.age - 70) * 0.008 + (s.st.hp < 45 ? 0.03 : 0);
-      if (U.chance(p)) return die(s, '自然衰老');
+    if (s.st.hp <= 0) {
+      var lastDis = ensureV4(s).diseases.slice(-1)[0];
+      return die(s, (lastDis && lastDis.sev >= 3 && !/骨关节炎|腰椎|高血压|脂肪肝|胃溃疡|支气管炎/.test(lastDis.name)) ? '因' + lastDis.name + '去世' : '因病去世');
+    }
+    /* 死亡率曲线：60岁后逐年上升，健康/压力/体质/婚姻状态显著影响，享年拉开但不劝退 */
+    if (s.age >= 60) {
+      var mp = s.age < 70 ? 0.0035 + (s.age - 60) * 0.0011
+        : s.age < 80 ? 0.015 + (s.age - 70) * 0.0034
+        : s.age < 90 ? 0.049 + (s.age - 80) * 0.0088
+        : 0.137 + (s.age - 90) * 0.030;
+      if (s.st.hp < 40) mp *= 1.8; else if (s.st.hp > 80) mp *= 0.6; else if (s.st.hp > 65) mp *= 0.82;
+      if (s.st.stress > 75) mp *= 1.3;
+      if (s.attrs.con > 72) mp *= 0.8; else if (s.attrs.con < 38) mp *= 1.25;
+      if (s.marriage && s.marriage.rel > 60) mp *= 0.85;
+      if (ensureV4(s).diseases.some(function (d) { return d.sev >= 3; })) mp *= 1.25;
+      if (U.chance(mp)) {
+        var causes = s.age >= 88 ? ['寿终正寝', '寿终正寝', '自然衰老', '因肺炎并发症去世']
+          : s.age >= 78 ? ['自然衰老', '因冠心病去世', '因脑卒中去世', '因肺炎并发症去世', '寿终正寝']
+          : ['因冠心病去世', '因脑卒中去世', '因恶性肿瘤去世', '因心肌梗死去世'];
+        var disHist = ensureV4(s).diseases.slice(-1)[0];
+        if (disHist && disHist.sev >= 3 && !/骨关节炎|腰椎|高血压|脂肪肝|胃溃疡|支气管炎/.test(disHist.name) && U.chance(0.4)) return die(s, '因' + disHist.name + '去世');
+        return die(s, U.pick(causes));
+      }
     }
   }
 
@@ -4412,38 +5699,64 @@
   }
 
   function die(s, reason) {
+    if (s.dead && s.pending && s.pending.kind === 'death') return;
     s.dead = true;
     s.phase = 'dead';
     s.deathYear = s.date.y;
     s.deathCause = reason;
-    var finalJob = s.job ? s.job.rankName : (s.flags.retired ? '退休' : (s.biz ? '经营' + s.biz.typeName : (s.age < 16 ? '未成年' : (G.isStudent(s) ? '在校学生' : '无'))));
+    var v = ensureV4(s);
+    trackPeak(s);
+    var fj = G.finalJobOf(s);
+    var finalJob = s.job ? s.job.rankName : (s.biz ? '经营' + s.biz.typeName : (fj ? ((s.flags.retired ? '退休' : '曾任') + '（' + fj.rankName + '）') : (s.age < 16 ? '未成年' : (G.isStudent(s) ? '在校学生' : '无')))); /* v10 */
     addLog(s, 'family', '你在' + s.age + '岁这年' + reason + '，人生落幕。', true);
     var nw = G.netWorth(s);
     var gl = s.generation || 1;
-    /* 人生总结评分 */
-    var score = 0;
-    score += Math.min(30, Math.round(nw / 1000000 * 3));
-    score += Math.min(15, s.honors.length * 3);
-    score += Math.min(15, (s.marriage ? 8 : 0) + s.children.length * 3);
-    score += Math.min(15, Math.round((s.edu.degree ? (G.eduRank(s) * 2) : 0)));
-    score += Math.min(15, Math.round(s.st.rep / 8));
-    score += Math.min(10, Math.round((s.stat.promotions || 0) + (s.certs || []).length));
-    score = U.clamp(score, 0, 100);
-    var title = score >= 85 ? '传奇人生' : score >= 70 ? '功成名就' : score >= 55 ? '安稳一生' : score >= 38 ? '平凡岁月' : '风雨飘摇';
+    /* 遗嘱捐赠结算（评语与继承金额受影响） */
+    var donateAmt = 0;
+    if (v.will && nw > 0 && v.will.donate > 0) {
+      donateAmt = Math.round(nw * v.will.donate / 100);
+      v.donated += donateAmt;
+      if (v.will.donate >= 20) s.honors.push({ name: '遗爱人间（捐赠' + U.money(donateAmt) + '元）', year: s.date.y, age: s.age });
+      addLog(s, 'family', '按遗嘱，你的遗产中约 ' + U.money(donateAmt) + ' 元（' + v.will.donate + '%）捐赠给社会公益事业。', true);
+    }
+    /* 五维 + 幸福评分 */
+    var sc = G.lifeScore(s);
+    v.scoreCache = sc;
+    var epitaph = G.epitaph(s, sc);
+    addLog(s, 'family', '【墓志铭】' + epitaph, true);
+    var my = Math.max(marriageYears(s), v.maxMarriageYears || 0);
     var places = [];
-    if (s.marriage) places.push('与' + s.marriage.name + '成婚');
+    if (my >= 25) places.push('与' + (s.marriage ? s.marriage.name : v.lastSpouseName) + '相伴' + my + '年' + (my >= 50 ? '（金婚）' : ''));
+    else if (s.marriage) places.push('与' + s.marriage.name + '相伴到老');
+    else if (v.widowed > 0) places.push('与' + v.lastSpouseName + '相伴' + my + '年后丧偶');
     if (s.children.length) places.push('养育子女 ' + s.children.map(function (c) { return c.name; }).join('、'));
+    if (v.grandchildren) places.push('孙辈 ' + v.grandchildren + ' 人');
     if (s.biz) places.push('创办/经营' + s.biz.typeName + (s.biz.listed ? '（已上市）' : ''));
     if (s.job) places.push('职业：' + (s.job.rankName || s.job.name));
-    else if (s.flags.retired) places.push('退休生活');
+    else if (s.retireJob) places.push('以' + s.retireJob.rankName + '退休');
+    if (v.peakNetWorth >= 10000000) places.push('净资产峰值 ¥' + U.money(v.peakNetWorth));
+    if (v.memoir >= 3) places.push('晚年完成回忆录');
+    if (donateAmt > 0) places.push('身后捐赠 ¥' + U.money(donateAmt));
+    (s.honors || []).slice(0, 3).forEach(function (h) { places.push(h.name); });
+    G.checkAchievements(s);
+    var achNames = (v.achievements || []).map(function (id) {
+      var a = G.ACHIEVEMENTS.filter(function (x) { return x.id === id; })[0];
+      return a ? a.n : id;
+    });
     s.pending = {
       kind: 'death', eyebrow: '人 生 终 章', title: s.name + ' · 享年 ' + s.age + ' 岁',
       summary: {
-        reason: reason, age: s.age, birthYear: s.born.y, deathYear: s.date.y,
+        name: s.name, reason: reason, age: s.age, birthYear: s.born.y, deathYear: s.date.y,
         place: G.locName(s),
         degree: s.edu.degree || '无', finalJob: finalJob,
-        netWorth: nw, honors: s.honors.length, marriage: s.marriage ? s.marriage.name : '',
-        children: s.children.length, score: score, title: title,
+        netWorth: nw, peakNetWorth: v.peakNetWorth, honors: s.honors.length,
+        marriage: s.marriage ? s.marriage.name : (v.widowed > 0 ? v.lastSpouseName + '（已故）' : ''),
+        marriageYears: my, marriages: v.marriages, divorces: v.divorces, widowed: v.widowed,
+        children: s.children.length, grandchildren: v.grandchildren,
+        score: sc.score, title: sc.title, happiness: sc.happiness, dims: sc.dims,
+        epitaph: epitaph, achievements: achNames,
+        will: v.will ? { label: v.will.label, children: v.will.children, spouse: v.will.spouse, donate: v.will.donate, donateAmt: donateAmt } : null,
+        diseases: (v.diseases || []).map(function (d) { return d.name; }),
         generation: gl, highlights: places,
         party: partyNameOf(s)
       },
@@ -4504,9 +5817,7 @@
       onPick: function (i, opt) {
         if (opt.quit) {
           var cls = s.fam.clsKey;
-          var id = cls === 'poor' || cls === 'worker' ? 'factory_worker' : 'sales_clerk';
-          s.job = makeJob(s, id, 0);
-          s.job.company = s.loc.city + (id === 'factory_worker' ? '电子厂' : '连锁超市');
+          s.job = entryJobFor(s, cls === 'poor' || cls === 'worker');
           s.phase = 'work';
           s.edu.stage = 'none';
           addLog(s, 'work', '16 岁的你辍学打工，第一份工作：' + s.job.name + '。', true);
@@ -4540,12 +5851,31 @@
       if (s.dead) break;
       if (s.pending) break;
       /* 今日事件：随机触发，不是每天都有 */
-      if (interactive && s.age >= 16 && !s.dead && U.chance(0.16)) {
+      if (interactive && s.age >= 16 && !s.dead && U.chance(0.10)) { /* v7 弹窗减负 */
         openDaily(s);
       }
       if (s.pending) break;
     }
     return s;
+  };
+
+  /* 推进到下一个重要事件：逐月推进，遇到待处理弹窗/抉择/死亡立即停下，
+     最多推进 24 个月（2 年）防死循环。逐月推进不触发随机今日事件，
+     只停在升学、考试、年度事件等重要节点。 */
+  G.advanceToEvent = function (maxMonths) {
+    var s = G.state;
+    if (!s || s.dead || s.pending) return { months: 0, stopped: 'blocked' };
+    var limit = Math.min(maxMonths || 24, 24);
+    var startAge = s.age, months = 0;
+    while (months < limit && !s.dead && !s.pending) {
+      G.advance('month');
+      months++;
+    }
+    return {
+      months: months,
+      stopped: s.dead ? 'dead' : (s.pending ? 'event' : 'limit'),
+      ageFrom: startAge, ageTo: s.age
+    };
   };
 
   function onSeptFirst(s) {
@@ -4596,6 +5926,27 @@
     }
   }
 
+  /* v7 基层职业分流:按属性/专业/家庭分流,不再清一色商超督导 */
+  function entryJobFor(s, isTech) {
+    var pool = [];
+    function add(id, w, company) { pool.push({ id: id, w: Math.max(0.2, w), company: company }); }
+    add('factory_worker', 2 + s.attrs.con / 25 + (isTech ? 3 : 0), s.loc.city + '机械厂');
+    add('sales_clerk', 2 + s.attrs.cha / 30 + s.attrs.eq / 40, s.loc.city + '商贸公司');
+    add('sales', 1 + s.attrs.eq / 22 + s.attrs.cha / 30, s.loc.city + '贸易公司');
+    add('driver', 1 + s.attrs.con / 35, s.loc.city + '物流公司');
+    add('chef', 1 + s.attrs.luck / 45, s.loc.city + '餐饮集团');
+    add('construction_worker', 1 + s.attrs.con / 22, s.loc.city + '建筑公司');
+    add('self_employed', 0.8 + s.attrs.luck / 30 + (s.fam && /经商|创业/.test(s.fam.clsName || '') ? 2 : 0), '自营小店');
+    add('tour_guide', 0.6 + s.attrs.cha / 28, s.loc.city + '旅行社');
+    add('social_worker', 0.6 + s.attrs.mor / 30 + s.attrs.eq / 40, s.loc.city + '社区服务中心');
+    var tot = pool.reduce(function (a, x) { return a + x.w; }, 0), roll = Math.random() * tot, pick = pool[0];
+    for (var i = 0; i < pool.length; i++) { roll -= pool[i].w; if (roll <= 0) { pick = pool[i]; break; } }
+    var j = makeJob(s, pick.id, 0);
+    j.company = pick.company;
+    return j;
+  }
+  G.entryJobFor = entryJobFor;
+
   /* 中专/技校毕业出路 */
   function vocationalGrad(s) {
     var isTech = s.edu.stage === 'tech';
@@ -4606,8 +5957,7 @@
         {
           t: '直接就业', d: '进厂/进店，先赚钱', res: '你开始工作。',
           onPick: function () {
-            s.job = makeJob(s, isTech ? 'factory_worker' : 'sales_clerk', 0);
-            s.job.company = s.loc.city + (isTech ? '机械厂' : '商贸公司');
+            s.job = entryJobFor(s, isTech);
             s.phase = 'work';
             addLog(s, 'work', '你入职' + s.job.company + '，' + s.job.name + '。', true);
           }
@@ -4620,7 +5970,7 @@
               desc: '文化素质 + 职业技能测试，答对 1/3 可被高职录取（难度已下调三分之一）。',
               onDone: function (r) {
                 if (r.ok) {
-                  s.edu.stage = 'college'; s.edu.uni = s.loc.province + '职业技术学院';
+                  s.edu.stage = 'college'; s.edu.uni = (s.loc.prov || s.loc.city || '本地') + '职业技术学院';
                   s.edu.uniTier = 6; s.edu.degree = '大专'; s.edu.level = '大专';
                   s.edu.semIndex = 0; s.edu.totalSem = 6; s.edu.credits = 0;
                   s.edu.major = '机电一体化技术'; s.edu.majorCat = '工学';
@@ -4628,7 +5978,7 @@
                   s.edu.thesis = false;
                   addLog(s, 'edu', '你被' + s.edu.uni + '录取，读' + s.edu.major + '。', true);
                 } else {
-                  s.job = makeJob(s, isTech ? 'factory_worker' : 'sales_clerk', 0);
+                  s.job = entryJobFor(s, isTech);
                   s.phase = 'work';
                   addLog(s, 'work', '升学没成功，你先进厂上班。', true);
                 }
@@ -4643,8 +5993,7 @@
         {
           t: '自考成人大学（半工半读）', d: '没考上大专也能读 · 毕业颁发大专毕业证书', res: '你报名了自考成人大学。',
           onPick: function () {
-            s.job = makeJob(s, isTech ? 'factory_worker' : 'sales_clerk', 0);
-            s.job.company = s.loc.city + (isTech ? '机械厂' : '商贸公司');
+            s.job = entryJobFor(s, isTech);
             s.phase = 'work';
             addLog(s, 'work', '你先找了一份工作，同时报名自考成人大学。', true);
             s.pending = null;
@@ -4711,6 +6060,160 @@
     };
   }
 
+  /* ==========================================================
+     v4 主动行动：经营婚姻 / 退休生活 / 立遗嘱 / 创业交棒
+     ========================================================== */
+  G.openCouple = function (s) {
+    s = s || G.state;
+    if (!s || !s.marriage) { if (G.toast) G.toast('还没有结婚。'); return; }
+    var v = ensureV4(s);
+    var monthKey = s.date.y * 12 + s.date.m;
+    if (monthKey - v.lastCoupleMonth < 3) { if (G.toast) G.toast('最近刚一起活动过，过几个月再安排吧。'); return; }
+    var travelCost = Math.min(30000, Math.max(6000, Math.round(Math.max(0, s.st.money) * 0.02)));
+    s.pending = {
+      kind: 'choice', eyebrow: '经 营 婚 姻', title: '和' + s.marriage.name + '一起做点什么',
+      desc: '当前感情 ' + Math.round(s.marriage.rel) + '/100，已结婚 ' + marriageYears(s) + ' 年。感情需要经营，陪伴是最好的保鲜剂。（每 3 个月可安排一次）',
+      options: [
+        { t: '饭后散步谈心', d: '免费 · 感情+4，压力下降', k: 'walk' },
+        { t: '认真沟通一次', d: '免费 · 情商越高效果越好', k: 'talk' },
+        { t: '培养共同爱好', d: '花费 ¥2,000 · 感情+6', k: 'hobby', cost: 2000 },
+        { t: '纪念日旅行', d: '花费 ¥' + U.money(travelCost) + ' · 感情+10', k: 'travel', cost: travelCost },
+        { t: '准备一份惊喜礼物', d: '花费 ¥3,000 · 感情+7', k: 'gift', cost: 3000 }
+      ],
+      onPick: function (i, opt) {
+        if (opt.cost && s.st.money < opt.cost) { if (G.toast) G.toast('现金不足。', 'bad'); return; }
+        if (opt.cost) s.st.money -= opt.cost;
+        v.lastCoupleMonth = monthKey;
+        var gain = opt.k === 'walk' ? 4 : opt.k === 'talk' ? (s.attrs.eq >= 55 ? 7 : 3) :
+          opt.k === 'hobby' ? 6 : opt.k === 'travel' ? 10 : 7;
+        s.marriage.rel = U.clamp(s.marriage.rel + gain, 0, 100);
+        v.coupleBoost = Math.min(6, /* v10 */ (v.coupleBoost || 0) + gain * 0.35);
+        s.st.stress = U.clamp(s.st.stress - (opt.k === 'travel' ? 14 : 6), 0, 100);
+        if (opt.k === 'walk' || opt.k === 'travel') s.st.hp = U.clamp(s.st.hp + 2, 0, 100);
+        addLog(s, 'family', '你和' + s.marriage.name + opt.t.replace(/^(饭后|认真|培养|纪念日|准备一份)/, function (x) { return x; }) +
+          '，感情升温至 ' + Math.round(s.marriage.rel) + '/100。', opt.k === 'travel');
+        if (G.toast) G.toast('感情 +' + gain, 'good');
+      }
+    };
+  };
+
+  G.openRetireLife = function (s) {
+    s = s || G.state;
+    if (!s) return;
+    var v = ensureV4(s);
+    var monthKey = s.date.y * 12 + s.date.m;
+    if (monthKey - v.lastRetireMonth < 2) { if (G.toast) G.toast('刚活动过，休息两个月再安排。'); return; }
+    var hasGrand = v.grandchildren > 0 || (s.children || []).some(function (c) { return c.age >= 24; });
+    var opts = [];
+    if (hasGrand) opts.push({ t: '带孙子/孙女', d: '天伦之乐 · 花费 ¥3,000，亲子关系提升', k: 'grand', cost: 3000 });
+    opts.push({ t: '广场舞 / 太极晨练', d: '免费 · 健康+4，压力下降', k: 'dance' });
+    opts.push({ t: '跟团旅游', d: '花费 ¥12,000 · 压力大减' + (s.marriage ? '，与配偶感情升温' : ''), k: 'travel', cost: 12000 });
+    if (s.retireJob || s.biz || (s.stat && s.stat.yearsWorked > 15)) {
+      opts.push({ t: '返聘做顾问', d: v.rehireYear === s.date.y ? '今年已返聘过' : '发挥余热 · 一次性收入 3万-8万，略增压力', k: 'rehire' });
+    }
+    opts.push({ t: '写回忆录', d: '已完成 ' + v.memoir + '/3 个阶段 · 声誉提升', k: 'memoir' });
+    opts.push({ t: '老年大学', d: '花费 ¥4,000 · 学新东西，结识朋友', k: 'school', cost: 4000 });
+    opts.push({ t: '全面体检与养生', d: '花费 ¥3,000 · 健康+5，降低患病风险', k: 'checkup', cost: 3000 });
+    opts.push({ t: '社区志愿服务', d: '免费 · 声誉+4', k: 'volunteer' });
+    s.pending = {
+      kind: 'choice', eyebrow: '退 休 生 活', title: '退休后想做点什么',
+      desc: '退休不是人生的终点。已累计退休活动 ' + v.retireActs + ' 次' + (v.grandchildren ? '，有 ' + v.grandchildren + ' 个孙辈' : '') + '。（每 2 个月可安排一次）',
+      options: opts,
+      onPick: function (i, opt) {
+        if (opt.k === 'rehire' && v.rehireYear === s.date.y) { if (G.toast) G.toast('今年已经返聘过了。'); return; }
+        if (opt.cost && s.st.money < opt.cost) { if (G.toast) G.toast('现金不足。', 'bad'); return; }
+        if (opt.cost) s.st.money -= opt.cost;
+        v.lastRetireMonth = monthKey;
+        v.retireActs++;
+        if (opt.k === 'grand') {
+          s.st.stress = U.clamp(s.st.stress - 10, 0, 100); s.st.hp = U.clamp(s.st.hp + 1, 0, 100);
+          (s.children || []).forEach(function (c) { c.bond = U.clamp((c.bond || 60) + 3, 0, 100); });
+          addLog(s, 'family', '你帮着带孙辈，含饴弄孙，其乐融融，子女也更感激你了。', true);
+        } else if (opt.k === 'dance') {
+          s.st.hp = U.clamp(s.st.hp + 4, 0, 100); s.st.stress = U.clamp(s.st.stress - 8, 0, 100);
+          addLog(s, 'health', '你加入了广场舞/太极队伍，晨练晚舞，身体硬朗了不少。');
+        } else if (opt.k === 'travel') {
+          s.st.stress = U.clamp(s.st.stress - 18, 0, 100); s.st.hp = U.clamp(s.st.hp + 3, 0, 100);
+          if (s.marriage) s.marriage.rel = U.clamp(s.marriage.rel + 5, 0, 100);
+          addLog(s, 'family', '你跟团出去旅游了一趟，山清水秀，心情大好。', true);
+        } else if (opt.k === 'rehire') {
+          v.rehireYear = s.date.y;
+          var pay = U.int(30000, 80000);
+          s.st.money += pay; s.st.stress = U.clamp(s.st.stress + 6, 0, 100);
+          s.st.rep = U.clamp(s.st.rep + 2, -50, 100);
+          addLog(s, 'work', '你被返聘为顾问，发挥余热，获得报酬 ' + U.money(pay) + ' 元。', true);
+        } else if (opt.k === 'memoir') {
+          v.memoir = Math.min(3, v.memoir + 1);
+          s.st.rep = U.clamp(s.st.rep + 3, -50, 100); s.st.stress = U.clamp(s.st.stress - 5, 0, 100);
+          if (v.memoir >= 3) {
+            s.honors.push({ name: '回忆录《浮生' + s.age + '年》完稿', year: s.date.y, age: s.age });
+            addLog(s, 'event', '你的回忆录《浮生' + s.age + '年》终于写完了。这一生的故事，有了安放之处。', true);
+          } else addLog(s, 'event', '你伏案写回忆录，完成了第 ' + v.memoir + '/3 个阶段。往事一幕幕浮现。');
+        } else if (opt.k === 'school') {
+          s.attrs.int = U.clamp(s.attrs.int + 1, 1, 100); s.attrs.eq = U.clamp(s.attrs.eq + 1, 1, 100);
+          s.st.stress = U.clamp(s.st.stress - 6, 0, 100);
+          addLog(s, 'edu', '你在老年大学报了书法/摄影班，活到老学到老。');
+        } else if (opt.k === 'checkup') {
+          v.lastCheckupYear = s.date.y;
+          s.st.hp = U.clamp(s.st.hp + 5, 0, 100);
+          addLog(s, 'health', '你做了全面体检并按医嘱养生调理，健康状况改善。');
+        } else if (opt.k === 'volunteer') {
+          s.st.rep = U.clamp(s.st.rep + 4, -50, 100); s.st.stress = U.clamp(s.st.stress - 5, 0, 100);
+          addLog(s, 'event', '你参加社区志愿服务，邻里都夸你热心肠。');
+        }
+        G.checkAchievements(s);
+      }
+    };
+  };
+
+  G.openWill = function (s) {
+    s = s || G.state;
+    if (!s) return;
+    var v = ensureV4(s);
+    var nw = Math.max(0, G.netWorth(s));
+    var kids = (s.children || []).length;
+    var favIdx = -1, favBond = -1;
+    (s.children || []).forEach(function (c, i) { if ((c.bond || 0) > favBond) { favBond = c.bond || 0; favIdx = i; } });
+    var opts = [];
+    if (kids) opts.push({ t: '子女均分', d: '子女共80% · 配偶10% · 捐赠10%', will: { children: 80, spouse: 10, donate: 10, label: '子女均分' } });
+    if (kids > 1 && favIdx >= 0) opts.push({ t: '偏爱最孝顺的' + s.children[favIdx].name, d: s.children[favIdx].name + '独得50% · 其余子女共30% · 捐赠20%', will: { children: 80, spouse: 0, donate: 20, favoredIdx: favIdx, label: '偏爱' + s.children[favIdx].name } });
+    if (s.marriage) opts.push({ t: '主要留给配偶', d: '配偶70% · 子女20% · 捐赠10%', will: { children: 20, spouse: 70, donate: 10, label: '主要留给配偶' } });
+    opts.push({ t: '多做慈善', d: '捐赠40% · 子女50% · 配偶10%', will: { children: 50, spouse: 10, donate: 40, label: '多做慈善' } });
+    opts.push({ t: '全部捐赠社会', d: '捐赠90% · 子女10%，遗爱人间', will: { children: 10, spouse: 0, donate: 90, label: '全部捐赠社会' } });
+    s.pending = {
+      kind: 'choice', eyebrow: '遗 愿 与 遗 产', title: '立一份遗嘱',
+      desc: '当前净资产约 ¥' + U.money(nw) + '。' + (v.will ? '现有遗嘱：「' + v.will.label + '」（' + v.will.year + '年立），可重新订立。' : '生前安排好身后事，免得子女争产、亲情受伤。') +
+        '遗嘱将影响人生评语与下一代实际继承金额。',
+      options: opts,
+      onPick: function (i, opt) {
+        v.will = { children: opt.will.children, spouse: opt.will.spouse, donate: opt.will.donate,
+          favoredIdx: opt.will.favoredIdx != null ? opt.will.favoredIdx : -1, label: opt.will.label, year: s.date.y };
+        addLog(s, 'family', '你在公证处立下遗嘱：「' + opt.will.label + '」——子女' + opt.will.children + '%、配偶' + opt.will.spouse + '%、捐赠' + opt.will.donate + '%。心里踏实了许多。', true);
+        if (G.toast) G.toast('遗嘱已订立：' + opt.will.label, 'good');
+        G.checkAchievements(s);
+      }
+    };
+  };
+
+  G.bizRetire = function (s) {
+    s = s || G.state;
+    if (!s || !s.biz) return;
+    var b = s.biz;
+    var stake = Math.round(Math.min(50000000, b.val * (b.equity / 100) * 0.45)); /* v7 套现校准 */
+    var tax = Math.round(stake * 0.20);
+    s.st.money += stake - tax;
+    addLog(s, 'work', '你将' + b.typeName + '的股权交棒/出售，套现约 ' + U.money(stake) + ' 元（缴税 ' + U.money(tax) + ' 元后到账 ' + U.money(stake - tax) + ' 元），正式退休安享晚年。', true);
+    s.jobHistory.push({ year: s.date.y, text: '交棒退休，出售' + b.typeName + '股权' });
+    s.biz = null;
+    if (s.job && s.job.special === 'biz') s.job = null;
+    s.flags.retired = true;
+    s.phase = 'retired';
+    if (!s.pension) s.pension = Math.round(3000 + Math.min(5000, (s.social ? s.social.months : 0) * 8));
+    s.retireJob = s.retireJob || { name: b.typeName, rankName: b.listed ? '上市公司董事长' : '公司创始人', cat: 'biz', concurrent: [] };
+    trackPeak(s);
+    G.checkAchievements(s);
+  };
+
   /* ---------------- 玩家主动行为 ---------------- */
   G.actions = function () {
     var s = G.state;
@@ -4734,13 +6237,21 @@
     }
     if (s.age >= G.marryAge(s) && !s.marriage) list.push({ k: 'date', n: '相亲市场', d: s.gender === '女' ? '查看男性对象 · 车房家庭 · 男方按习俗给彩礼' : '查看女性对象 · 车房家庭 · 按女方省份习俗付彩礼' });
     if (s.marriage && s.children.length < 3) list.push({ k: 'child', n: '生育子女', d: '家庭支出会增加' });
+    if (s.marriage) list.push({ k: 'couple', n: '经营婚姻', d: '陪伴/沟通/旅行 · 感情可回升（当前 ' + Math.round(s.marriage.rel) + '/100）' });
+    if (s.flags.retired || s.age >= 60) list.push({ k: 'retire_life', n: '退休生活', d: '带孙辈/广场舞/旅游/返聘/写回忆录' });
+    if (s.age >= 60 || (s.age >= 40 && s.st.hp < 35)) list.push({ k: 'will', n: ensureV4(s).will ? '修订遗嘱' : '立遗嘱', d: '分配遗产给子女/配偶/捐赠 · 影响评语与继承' });
+    if (s.biz && s.age >= 60) list.push({ k: 'biz_retire', n: '交棒退休', d: '出售公司股权，安享晚年' });
     if (s.children.length) list.push({ k: 'child_train', n: '培养子女', d: '发掘天赋 · 提升亲子关系 · 子女大事征求意见' });
     if (s.marriage && !s.affair) list.push({ k: 'affair', n: '婚外情', d: '危险：一旦被发现将净身出户' });
     if (s.affair) list.push({ k: 'end_affair', n: '结束婚外情', d: '及时止损，有 12% 概率被对方闹大' });
     if (s.partyInfo.party === '群众' && s.age >= 13 && s.age <= 15 && (s.phase === 'junior' || G.isStudent(s)) && s.flags.youthTriedYear !== s.date.y) {
       list.push({ k: 'join_league', n: '申请青年团组织', d: '共青团及各党派青年团共 ' + G.YOUTH_LEAGUES.length + ' 个 · 条件各不相同' });
     }
-    if (s.age >= 18 && !G.isPartyMember(s)) list.push({ k: 'apply_party', n: s.partyInfo.party === 'youth' ? '申请加入党派（青年团成员）' : '申请加入党派', d: '所有党派均可申请 · 学历/能力/品德/声誉条件各异' });
+    if (s.age >= 16 && (!G.isPartyMember(s) || (s.partyInfo.application && s.partyInfo.application.stage === 'probationary'))) {
+      var pas = G.partyApplyStatus(s);
+      list.push({ k: 'apply_party', n: s.partyInfo.application ? '入党申请进度' : (s.partyInfo.party === 'youth' ? '申请入党（青年团成员）' : '申请入党'), d: pas.text });
+      if (s.partyInfo.application && s.partyInfo.application.stage === 'activist') list.push({ k: 'leave_party', n: '撤回入党申请', d: '放弃积极分子考察进度' });
+    }
     if (G.isPartyMember(s)) {
       if (s.age >= 18 && s.flags.partySwitchYear !== s.date.y) list.push({ k: 'switch_party', n: '转到其他党派', d: '需表达忠心并出卖原党派丑事 · 旧党公信力下降' });
       if (s.age >= 18 && s.flags.partyElectionYear !== s.date.y) {
@@ -4758,12 +6269,13 @@
       list.push({ k: 'mil_track', n: '选择军旅发展路径', d: '指挥 / 技术 / 政工 / 后勤 / 纪检' });
       if (s.job.lastDrillYear !== s.date.y) list.push({ k: 'mil_drill', n: '参加演训比武', d: '争取军功与嘉奖，提升晋升考核' });
     }
-    if (!s.job && G.canCivilExam(s)) list.push({ k: 'civil', n: '报考公务员', d: '国考/省考 · 限毕业后 · 大专以上' });
-    if (!s.job && s.age >= 18 && s.age <= 24) list.push({ k: 'enlist', n: '应征入伍', d: '18—24岁 · 体质≥40 · 可直招军官' });
+    if (!s.job && G.canCivilExam(s)) list.push({ k: 'civil', n: '报考公务员', d: '国考竞争85:1/县乡12:1 · 已报' + ensureV4(s).civilAttempts + '次 · 备考积累' + ensureV4(s).civilPrep + '点' });
+    if (s.job && s.job.special === 'civil') list.push({ k: 'integrity', n: '廉政自查', d: '当前廉政风险 ' + Math.round(s.st.corr) + '/100 · 主动说明问题可降风险' });
+    if (!s.job && s.age >= 18 && s.age <= 26) list.push({ k: 'enlist', n: '应征入伍', d: '18—26岁 · 义务兵体质≥35（当前' + Math.round(s.attrs.con) + '）· 高中/中专学历可报' + (s.attrs.con < 35 ? ' · 未达标可体能训练后复检' : (G.eduRank(s) >= 5 && s.attrs.con >= 40 ? ' · 可直招军官' : ' · 义务兵通道')) }); /* v10 */
     if (!s.job && s.age >= 18 && !s.biz) {
-      var canGrad = G.eduRank(s) >= 4 && s.edu.thesis && !s.flags.gradBizUsed;
+      var canGrad = G.eduRank(s) >= 4 && s.edu.thesis && !s.flags.gradBizUsed && !s.flags.bizFailCount;
       if (canGrad) list.push({ k: 'startbiz', n: '大学生自主创业', d: '可申请 50 万元创业扶持基金' });
-      else if (s.st.money >= 80000) list.push({ k: 'startbiz', n: '自主创业', d: '用自有资金创业（≥8万元）' });
+      else if (s.st.money >= (s.flags.bizFailCount ? 50000 : 80000)) list.push({ k: 'startbiz', n: s.flags.bizFailCount ? '东山再起（再次创业）' : '自主创业', d: s.flags.bizFailCount ? '失败经验加成 · 小额担保贷款启动资金打七折' : '用自有资金创业（≥8万元）' });
     }
     if (s.age >= 18 && !G.hasCert(s, '驾驶证')) list.push({ k: 'license', n: '考驾照', d: 'C1 驾驶证 · 需年满18岁' });
     if (s.job && s.job.special === 'civil' && s.job.posI >= 0) list.push({ k: 'transfer', n: '申请平级调任', d: '换一个单位积累履历' });
@@ -4775,9 +6287,9 @@
     if (s.biz) {
       list.push({ k: 'biz_ops', n: '经营公司业务', d: '跑业务 / 研发 / 市场投放 / 申请补贴' });
       list.push({ k: 'biz_recruit', n: '招聘员工', d: '查看简历 · HR 自动招聘 · 为员工缴五险一金' });
-      if (!s.biz.listed && s.biz.stage >= 2) list.push({ k: 'biz_ipo', n: '申请公司上市（IPO）', d: '年营收≥3000万 · 成立≥24个月 · 团队≥3人 · 累计盈利' });
+      if (!s.biz.listed && s.biz.stage >= 1) list.push({ k: 'biz_ipo', n: '申请公司上市（IPO）', d: '年营收≥' + U.money(G.BIZ_IPO.minArr) + ' · 成立≥' + G.BIZ_IPO.minMonths + '个月 · 团队≥' + G.BIZ_IPO.minEmp + '人 · 累计盈利（当前年营收约' + U.money(s.biz.rev * 12) + '）' }); /* v10 进度可见 */
     }
-    if (s.biz && s.biz.stage >= 1 && s.biz.equity > 30) list.push({ k: 'biz_finance', n: '公司融资', d: '出让 12% 股权，获取投资' });
+    if (s.biz && (s.biz.stage >= 1 || s.biz.months >= 6) && s.biz.equity > 30) list.push({ k: 'biz_finance', n: '公司融资', d: '出让 12% 股权，获取投资' + (s.biz.cash < 0 ? ' · 现金为负，融资可自救' : '') });
     if (s.biz) list.push({ k: 'biz_close', n: '关闭公司', d: '结清账款，回归个人' });
     if (s.job && s.age >= 20 && s.job.special !== 'biz') list.push({ k: 'resign', n: '辞职', d: '离开现在的岗位' });
     if (!s.job && s.age >= 18 && !G.isStudent(s)) list.push({ k: 'jobhunt', n: '找工作', d: '社会招聘' });
@@ -4786,7 +6298,9 @@
         if (s.certs.some(function (c) { return c.name === cn; })) return;
         var def = G.CERTS[cn];
         if (G.eduRank(s) >= (G.EDU_RANK[def.need] || 0)) {
-          list.push({ k: 'cert', n: '考「' + cn + '」', d: '难度' + '★'.repeat(def.diff) + ' · 需18岁以上 · 职业分类题', cert: cn });
+          var relv = G.certRelevance(s, cn);
+          if (relv.level === 'blocked') return;
+          list.push({ k: 'cert', n: '考「' + cn + '」', d: '难度' + '★'.repeat(def.diff) + ' · ' + relv.label, cert: cn });
         }
       });
     }
@@ -4798,7 +6312,19 @@
     if (!s || s.pending || s.dead) return;
     if (k === 'date') return G.openMarket();
     if (k === 'child') return G.haveChild();
+    if (k === 'couple') return G.openCouple(s);
+    if (k === 'retire_life') return G.openRetireLife(s);
+    if (k === 'will') return G.openWill(s);
+    if (k === 'biz_retire') return G.bizRetire(s);
     if (k === 'civil') return startCivilExam(s);
+    if (k === 'integrity') {
+      if (s.flags.integrityYear === s.date.y) { G.toast('今年已经自查过了'); return; }
+      s.flags.integrityYear = s.date.y;
+      s.st.corr = U.clamp(s.st.corr - 8, 0, 100);
+      s.st.rep = U.clamp(s.st.rep + 2, -50, 100);
+      addLog(s, 'corruption', '你主动向组织说明情况、退缴了以往收受的礼品礼金，廉政风险降至 ' + Math.round(s.st.corr) + '/100。', true);
+      return;
+    }
     if (k === 'enlist') return enlist(s);
     if (k === 'license') return G.takeCert('驾驶证');
     if (k === 'startbiz') {
@@ -4875,6 +6401,56 @@
     if (k === 'cert') return G.takeCert(arg);
   };
 
+
+  /* 证书与专业/职业相关性：执业类证书非相关专业不可考，跨专业大幅提高难度 */
+  var CERT_RULES = {
+    '医师资格证': { major: /临床医学|麻醉|医学影像|口腔|中医学|中西医|针灸|精神医学|眼视光/, careers: ['doctor'], hard: true },
+    '护士执业证': { major: /护理/, careers: ['nurse'], hard: true },
+    '执业药师证': { major: /药学|中药学|制药/, careers: ['pharmacist'], hard: true },
+    '执业兽医资格证': { major: /动物医学/, careers: ['vet'], hard: true },
+    '法律职业资格证': { major: /法学|知识产权|监狱学/, careers: ['lawyer', 'judge', 'prosecutor'], adjacentCats: ['gov', 'public'] },
+    '民航飞行员执照': { major: /航空|飞行/, careers: ['pilot'], hard: true },
+    '注册建筑师': { major: /建筑学|城乡规划/, careers: ['architect'], hard: true },
+    '一级建造师': { major: /土木|建筑|水利|给排水|工程管理/, careers: ['civil_engineer', 'construction_worker'], adjacentMajor: /工学|机械|电气/ },
+    '二级建造师': { major: /土木|建筑|水利|给排水|工程/, careers: ['civil_engineer', 'construction_worker'], adjacentMajor: /工学|机械|电气/ },
+    '注册会计师CPA': { major: /会计|财务|审计|金融|经济/, careers: ['accountant', 'auditor', 'banker'], adjacentMajor: /管理|工商|市场营销/ },
+    '初级会计职称': { major: /会计|财务|审计|金融|经济/, careers: ['accountant', 'auditor', 'banker'], open: true },
+    '教师资格证': { major: /教育|师范|汉语言|数学|英语|物理|化学|历史|地理|生物|体育|音乐|美术/, careers: ['teacher_primary', 'teacher_junior', 'teacher_senior', 'teacher_college'] },
+    '电工证': { major: /电气|自动化|电子/, careers: ['elec_engineer', 'factory_worker', 'construction_worker', 'power_grid'], open: true },
+    '导游证': { major: /旅游|酒店|历史|地理|外语|英语/, careers: ['tour_guide'], open: true },
+    '新闻记者证': { major: /新闻|传播|广播电视|广告|汉语言/, careers: ['journalist', 'writer'] },
+    '社会工作者职业资格': { major: /社会工作|社会学|心理学|公共事业/, careers: ['social_worker'], open: true },
+    '中式烹调师': { major: /烹饪|食品|营养/, careers: ['chef', 'self_employed'], open: true },
+    '计算机等级证书': { major: /计算机|软件|信息|数据/, careers: ['programmer', 'algorithm_engineer'], open: true },
+    '普通话水平证书': { major: /汉语言|教育|新闻|播音/, careers: ['teacher_primary', 'journalist', 'actor'], open: true },
+    '驾驶证': { major: /./, careers: ['driver'], open: true }
+  };
+  G.certRelevance = function (s, name, ignoreCap) { /* v10 */
+    var rule = CERT_RULES[name];
+    if (!rule) return { level: 'adjacent', label: '职业分类题', count: 4, passAdd: 0 };
+    var major = (s.edu && s.edu.major) || '';
+    var majorCat = (s.edu && s.edu.majorCat) || '';
+    var jobId = s.job ? s.job.id : '';
+    var jobCat = s.job ? s.job.cat : '';
+    var related = (major && rule.major.test(major)) || (jobId && rule.careers.indexOf(jobId) >= 0) ||
+      (s.biz && name === '中式烹调师' && s.biz.typeKey === 'catering');
+    if (related) return { level: 'related', label: '与你的专业/职业相关', count: 4, passAdd: 0 };
+    if (rule.hard) return { level: 'blocked', label: '需相关专业学历/从业背景，非相关不可报考', count: 0, passAdd: 0 };
+    if (s.age > 55 && G.CERTS[name] && G.CERTS[name].diff >= 4) {
+      return { level: 'blocked', label: '55岁后跨专业报考高难度证书精力不济，不予受理', count: 0, passAdd: 0 };
+    }
+    if (s.age > 72 && G.CERTS[name] && G.CERTS[name].diff >= 3) {
+      return { level: 'blocked', label: '高龄跨专业报考难度过高，不予受理', count: 0, passAdd: 0 };
+    }
+    if (!ignoreCap && (s.certs || []).length >= 6 && !(s.certs || []).some(function(c){return c.name===name;})) return { level: 'blocked', label: '已有6张证书，精力有限，请专精本职相关证书', count: 0, passAdd: 0 }; /* v10 集邮上限(相关证书豁免) */
+    var adjacent = (rule.adjacentMajor /* v10 开放类证书非相关也按无关处理,抑制集邮 */ && (rule.adjacentMajor.test(major) || rule.adjacentMajor.test(majorCat))) ||
+      (rule.adjacentCats && rule.adjacentCats.indexOf(jobCat) >= 0) ||
+      (name === '教师资格证' && G.eduRank(s) >= 5);
+    if (adjacent) return { level: 'adjacent', label: '跨专业报考 · 难度提高（5题）', count: 5, passAdd: 0.10 }; /* v10 跨专业更难 */
+    if (G.CERTS[name] && G.CERTS[name].diff >= 3) return { level: 'blocked', label: '与专业/职业无关的高难度证书不予受理，先从事相关工作再报考', count: 0, passAdd: 0 };
+    return { level: 'unrelated', label: '与专业/职业无关 · 难度大幅提高（6题）· 无红利只有维护成本', count: 6, passAdd: 0.20 }; /* v10 无关证书收紧 */
+  };
+
   G.takeCert = function (name) {
     var s = G.state;
     var def = G.CERTS[name];
@@ -4885,17 +6461,29 @@
       addLog(s, 'edu', '「' + name + '」报考条件不满足：需年满18周岁。');
       return;
     }
-    var pass = def.diff <= 2 ? 0.5 : def.diff === 3 ? 0.66 : 0.75;
+    var relv = G.certRelevance(s, name);
+    if (relv.level === 'blocked') {
+      if (G.toast) G.toast('「' + name + '」' + relv.label, 'bad');
+      addLog(s, 'edu', '你想报考「' + name + '」，但' + relv.label + '（你的专业：' + (s.edu.major || '无') + '）。');
+      return;
+    }
+    var certFee = relv.level === 'related' ? 800 : relv.level === 'adjacent' ? 3000 : 8000; /* v10 无关证书报考成本高 */
+    if (s.st.money < certFee) { if (G.toast) G.toast('报考「' + name + '」需培训考试费约 ' + certFee + ' 元，现金不足。', 'bad'); return; }
+    s.st.money -= certFee;
+    var pass = Math.min(0.92, (def.diff <= 2 ? 0.42 : def.diff === 3 ? 0.58 : 0.68) + relv.passAdd);
     beginQuiz(s, {
-      title: '「' + name + '」资格考试', eyebrow: '资 格 考 试', cat: def.exam, count: 4, pass: pass,
-      desc: def.desc + ' 共 4 题，答对比例需达到 ' + Math.round(G.easedPass(pass) * 100) + '% 方可通过。',
+      title: '「' + name + '」资格考试', eyebrow: '资 格 考 试', cat: def.exam, count: relv.count, pass: pass,
+      desc: def.desc + ' 共 ' + relv.count + ' 题（' + relv.label + '），答对比例需达到 ' + Math.round(G.easedPass(pass) * 100) + '% 方可通过。',
       onDone: function (r) {
         if (r.ok) {
           s.certs.push({ name: name, year: s.date.y, age: s.age });
-          s.st.rep = U.clamp(s.st.rep + 2, -50, 100);
+          var repGain = relv.level === 'related' ? 3 : relv.level === 'adjacent' ? 2 : 1;
+          if (s.certs.length > 5) repGain = Math.max(1, Math.round(repGain / 2));
+          s.st.rep = U.clamp(s.st.rep + repGain, -50, 100);
           addLog(s, 'edu', '你通过了「' + name + '」考试（答对 ' + r.right + '/' + r.total + '），取得资格。', true);
+          G.checkAchievements(s);
         } else {
-          addLog(s, 'edu', '「' + name + '」考试未通过（答对 ' + r.right + '/' + r.total + '）。');
+          addLog(s, 'edu', '「' + name + '」考试未通过（答对 ' + r.right + '/' + r.total + '）' + (relv.level === 'unrelated' ? '。跨专业考试果然很难。' : '。'));
         }
       }
     });
@@ -5003,9 +6591,28 @@
         fin.buyStock(s, code, 2);
       } else if (s.marriage && s.children.length < 2 && s.age < 45 && U.chance(0.02)) {
         G.haveChild();
-      } else if (s.age >= 23 && !s.marriage && s.st.money > 50000 && U.chance(0.06)) {
+      } else if (s.age >= 23 && s.age <= 62 && !s.marriage && s.st.money > 50000 && U.chance(0.06)) {
         G.openMarket();
         continue;
+      } else if (s.marriage && U.chance(0.012)) {
+        G.openCouple(s);
+        if (s.pending) continue;
+      } else if ((s.flags.retired || s.age >= 62) && U.chance(0.035)) {
+        G.openRetireLife(s);
+        if (s.pending) continue;
+      } else if (s.age >= 65 && !ensureV4(s).will && U.chance(0.03)) {
+        G.openWill(s);
+        if (s.pending) continue;
+      } else if (s.biz && s.age >= 70 && U.chance(0.05)) {
+        G.bizRetire(s);
+      } else if (s.biz && !s.biz.listed && s.biz.stage >= 2 && U.chance(0.03)) {
+        G.bizIPO(s);
+      } else if (s.biz && (s.biz.employees || []).length < 4 && U.chance(0.02)) {
+        G.bizRecruitOpen();
+        if (s.pending && s.pending.kind === 'recruit') { G.bizRecruitHire(0); s.pending = null; }
+      } else if (s.biz && U.chance(0.025)) {
+        G.bizOpsOpen();
+        if (s.pending) continue;
       }
       G.advance('month');
     }

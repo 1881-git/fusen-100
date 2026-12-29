@@ -2,27 +2,29 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="theme-color" content="#ede3d0" />
 <title>浮生百年 · 人生模拟器</title>
 <meta name="description" content="从出生到百岁的中文人生模拟器：出身家庭、省市县出生地、文理分科、高考志愿、本科大专、自考成人大学、考公参军、职级晋升、婚育养老。" />
-<link rel="stylesheet" href="css/style.css?v=19" />
-<link rel="stylesheet" href="css/theme-v18.css?v=19" />
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%231f3a33'/%3E%3Ctext x='50' y='70' font-size='54' text-anchor='middle' fill='%23e6c88b'%3E%E7%94%9F%3C/text%3E%3C/svg%3E" />
+<link rel="stylesheet" href="css/style.css?v=23" />
+<link rel="stylesheet" href="css/theme-v18.css?v=23" />
+<link rel="stylesheet" href="css/mobile-v20.css?v=23" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%23e2d5bc'/%3E%3Ctext x='50' y='70' font-size='54' text-anchor='middle' fill='%235c4a36'%3E%E7%94%9F%3C/text%3E%3C/svg%3E" />
 </head>
 <body>
 <noscript><div class="fatal-note">当前浏览器禁用了 JavaScript，游戏无法运行。请开启后刷新。</div></noscript>
 <div id="fatal" style="display:none;position:fixed;left:0;top:0;right:0;z-index:99;background:#8c4438;color:#fff5ec;font-size:13px;line-height:1.7;padding:10px 16px;text-align:center;"></div>
-<div id="boot" style="position:fixed;left:0;top:0;right:0;bottom:0;z-index:50;display:flex;align-items:center;justify-content:center;background:#f2ebdd;background-image:radial-gradient(900px 500px at 50% 18%,#fdf8ee 0%,rgba(253,248,238,0) 70%),linear-gradient(180deg,#f4eee2 0%,#e9dfcb 100%);">
-  <div style="text-align:center;max-width:580px;padding:0 24px;color:#243530;font-family:'Noto Serif SC','Songti SC',serif;">
-    <div style="width:66px;height:66px;margin:0 auto 18px;border-radius:18px;display:grid;place-items:center;background:linear-gradient(160deg,#31584b,#1d372f);color:#ecd6a2;font-size:32px;box-shadow:0 14px 32px rgba(31,58,51,.28),inset 0 0 0 1px rgba(255,255,255,.18);">生</div>
-    <h1 style="margin:0 0 10px;font-size:54px;letter-spacing:.32em;text-indent:.32em;font-weight:600;color:#22332f;">浮生百年</h1>
-    <p style="margin:0 0 12px;font-size:13px;letter-spacing:.24em;color:#8b7b65;font-family:'PingFang SC','Microsoft YaHei',sans-serif;">从一声啼哭，到百年回望</p>
-    <p style="margin:0 0 34px;font-size:12.5px;letter-spacing:.12em;color:#9d8d75;font-family:'PingFang SC','Microsoft YaHei',sans-serif;">人生模拟 · 学业事业 · 家庭财富 · 党派风云</p>
+<div id="boot" style="position:fixed;left:0;top:0;right:0;bottom:0;z-index:50;display:flex;align-items:center;justify-content:center;background:#fbf8f1;background-image:radial-gradient(900px 500px at 50% 18%,#fdfaf3 0%,rgba(252, 249, 244, 0) 70%),linear-gradient(180deg,#fdfaf3 0%,#ede3d0 100%);">
+  <div style="text-align:center;max-width:580px;padding:0 24px;color:#3b3128;font-family:'Noto Serif SC','Songti SC',serif;">
+    <div style="width:66px;height:66px;margin:0 auto 18px;border-radius:18px;display:grid;place-items:center;background:linear-gradient(160deg,#9a7a52,#75552f);color:#fff8ea;font-size:32px;box-shadow:0 14px 32px rgba(122, 98, 64, 0.234),inset 0 0 0 1px rgba(255, 255, 255, 0.18);">生</div>
+    <h1 style="margin:0 0 10px;font-size:54px;letter-spacing:.32em;text-indent:.32em;font-weight:600;color:#3b3128;">浮生百年</h1>
+    <p style="margin:0 0 12px;font-size:13px;letter-spacing:.24em;color:#66563f;font-family:'PingFang SC','Microsoft YaHei',sans-serif;">从一声啼哭，到百年回望</p>
+    <p style="margin:0 0 34px;font-size:12.5px;letter-spacing:.12em;color:#66563f;font-family:'PingFang SC','Microsoft YaHei',sans-serif;">人生模拟 · 学业事业 · 家庭财富 · 党派风云</p>
     <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;">
-      <button id="btn-boot-new" style="border:1px solid #1d372f;background:linear-gradient(180deg,#31584b,#1f3a33);color:#fdf8ee;padding:11px 26px;border-radius:999px;font-size:14px;letter-spacing:.08em;cursor:pointer;box-shadow:0 10px 24px rgba(31,58,51,.24);">开 启 新 人 生</button>
-      <button id="btn-boot-continue" style="border:1px solid #cdbfa3;background:rgba(255,253,247,.65);color:#4e5c54;padding:11px 26px;border-radius:999px;font-size:14px;letter-spacing:.08em;cursor:pointer;">继续上次的人生</button>
+      <button id="btn-boot-new" style="border:1px solid #6e5636;background:linear-gradient(180deg,#9a7a52,#75552f);color:#fff8ea;padding:11px 26px;border-radius:999px;font-size:14px;letter-spacing:.08em;cursor:pointer;box-shadow:0 10px 24px rgba(122, 98, 64, 0.218);">开 启 新 人 生</button>
+      <button id="btn-boot-continue" style="border:1px solid #ddd3c0;background:rgba(255, 254, 250, 0.65);color:#5c5042;padding:11px 26px;border-radius:999px;font-size:14px;letter-spacing:.08em;cursor:pointer;">继续上次的人生</button>
     </div>
-    <p style="margin:38px 0 0;font-size:12px;line-height:1.9;color:#a4977f;font-family:'PingFang SC','Microsoft YaHei',sans-serif;">提示：本作所有升学、考试、职级、政务体系均按现实规则建模，内容以游戏化方式呈现。</p>
+    <p style="margin:38px 0 0;font-size:12px;line-height:1.9;color:#66563f;font-family:'PingFang SC','Microsoft YaHei',sans-serif;">提示：本作所有升学、考试、职级、政务体系均按现实规则建模，内容以游戏化方式呈现。</p>
   </div>
 </div>
 
@@ -71,8 +73,11 @@
           <div class="card log-card">
             <div class="card-head">
               <h3>人生纪事</h3>
-              <div class="card-tools">
-                <button class="chip active" data-logfilter="all">全部</button>
+              <div class="card-tools log-tools">
+                <input id="log-search" class="log-search" type="search" placeholder="搜索纪事…" aria-label="搜索纪事" />
+                <button class="chip active" data-logfilter="personal">个人</button>
+                <button class="chip" data-logfilter="macro">宏观<span id="log-macro-count"></span></button>
+                <button class="chip" data-logfilter="all">全部</button>
                 <button class="chip" data-logfilter="edu">学业</button>
                 <button class="chip" data-logfilter="work">事业</button>
                 <button class="chip" data-logfilter="family">家庭</button>
@@ -125,19 +130,20 @@
 <div id="modal-layer" class="modal-layer hidden"></div>
 <div id="toast-layer" class="toast-layer"></div>
 
-<script src="js/data-regions.js?v=19"></script>
-<script src="js/data-family.js?v=19"></script>
-<script src="js/data-politics.js?v=19"></script>
-<script src="js/data-edu.js?v=19"></script>
-<script src="js/data-exam.js?v=19"></script>
-<script src="js/data-career.js?v=19"></script>
-<script src="js/data-finance.js?v=19"></script>
-<script src="js/data-events.js?v=19"></script>
-<script src="js/data-job-events.js?v=19"></script>
-<script src="js/data-events-more.js?v=19"></script>
-<script src="js/engine.js?v=19"></script>
-<script src="js/fix-promo-exam.js?v=19"></script>
-<script src="js/ui.js?v=19"></script>
-<script src="js/main.js?v=19"></script>
+<script src="js/data-regions.js?v=23"></script>
+<script src="js/data-family.js?v=23"></script>
+<script src="js/data-politics.js?v=23"></script>
+<script src="js/data-edu.js?v=23"></script>
+<script src="js/data-exam.js?v=23"></script>
+<script src="js/data-career.js?v=23"></script>
+<script src="js/data-finance.js?v=23"></script>
+<script src="js/data-events.js?v=23"></script>
+<script src="js/data-job-events.js?v=23"></script>
+<script src="js/data-events-more.js?v=23"></script>
+<script src="js/engine.js?v=23"></script>
+<script src="js/fix-promo-exam.js?v=23"></script>
+<script src="js/ui.js?v=23"></script>
+<script src="js/v6.js?v=23"></script>
+<script src="js/main.js?v=23"></script>
 </body>
 </html>
