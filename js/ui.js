@@ -273,6 +273,7 @@
       '<div class="kv"><span class="k">中考成绩</span><span class="v">' + (s.flags.zhongkaoScore ? s.flags.zhongkaoScore + ' 分（答对 ' + (s.flags.zhongkaoRight || 0) + '/' + (s.flags.zhongkaoTotal || 8) + '）' : '—') + '</span></div>' +
       '<div class="kv"><span class="k">高考成绩</span><span class="v">' + (s.flags.gaokaoScore ? s.flags.gaokaoScore + ' 分（答对 ' + (s.flags.gaokaoRight || 0) + '/' + (s.flags.gaokaoTotal || 10) + '）' : '—') + '</span></div>' +
       '<div class="kv"><span class="k">挂科次数</span><span class="v">' + e.failCount + '</span></div>' +
+      '<div class="kv"><span class="k">当前阶段</span><span class="v">' + esc(G.phaseName(s)) + (s.phase === 'high' ? ' · 复读 ' + G.repeatCountOf(s) + '/2 次' : '') + '</span></div>' +
       '</div>';
 
     if (e.uni) {
@@ -603,15 +604,21 @@
       kv('月薪（应发）', '¥' + U.money(j.salary) + (isProb && j.salaryBase ? ' <small>（转正后 ¥' + U.money(j.salaryBase) + '）</small>' : '')) +
       kv('五险一金', insured ? '<span class="tag green">单位缴纳</span> 个人扣 ¥' + U.money(pay.employee.total) + ' · 单位缴 ¥' + U.money(pay.employer.total) : '<span class="tag">未缴纳</span>') +
       kv('个税 / 实发', '¥' + U.money(pay.tax) + ' / <b>¥' + U.money(pay.net) + '</b>') +
-      kv('任职时间', Math.floor(j.months / 12) + ' 年 ' + (j.months % 12) + ' 个月') +
+      kv('任职时间', Math.floor((j.totalMonths != null ? j.totalMonths : j.months) / 12) + ' 年 ' + ((j.totalMonths != null ? j.totalMonths : j.months) % 12) + ' 个月（本公司累计）') +
       (j.needEdu ? kv('岗位学历要求', esc(j.needEdu)) : '') +
+      (G.isCompanyJob && G.isCompanyJob(j) && !isProb && G.severanceCompensation ? (function () { var c = G.severanceCompensation(j); return kv('辞退补偿（2n+1）', 'n=' + c.n + ' 年 · 若被辞退约 ¥' + U.money(c.amount)); })() : '') +
       (j.concurrent && j.concurrent.length ? kv('兼任', esc(j.concurrent.join('、'))) : '') +
       '</div>';
     if (isProb) {
       h += '<div class="note" style="margin-top:8px">试用期/实习期考核：已进行 ' + probMonths + ' / ' + probTotal + ' 个月 · 平均考核分 <b>' + probAvg + '</b>（需 ≥62 分）。试用期工资为转正工资的 80%（转正后 ¥' + U.money(j.salaryBase) + '），试用期内不参与晋升。' +
         (j.certNeed ? '<br>岗位证书要求：<b>' + esc(j.certNeed) + '</b> — ' + (certOk ? '<span class="tag green">已取得</span>' : '<span class="tag pink">未取得</span> ' + (j.campus ? '校招可先入职后考，须在转正前取得' : '社招须持证上岗')) : '') +
         (j.probationExtends ? '<br>已延长试用期 ' + j.probationExtends + ' 次（再次考核不通过将被解除劳动合同）。' : '') +
+        '<br>试用期解除不适用转正后辞退的 2n+1 补偿。' +
         '</div>';
+    }
+    if (j.pip) {
+      h += '<div class="note" style="margin-top:8px;border-color:#d9a0a0;background:#fff7f7">【绩效预警】你正处于绩效改进期：' + esc(j.pip.reason || '') +
+        '。剩余 ' + (j.pip.monthsLeft || 0) + ' 个月，改进期平均考核分 <b>' + (j.pipAvg || 0) + '</b>（需 ≥55 分）。达标解除预警；仍不达标公司将依法辞退并支付 2n+1 补偿。</div>';
     }
     var next = ladder[j.rankI + 1];
     if (next) {
@@ -677,8 +684,14 @@
       html += '</div>';
     }
     if (!s.job) {
+      var sev = s.flags.lastSeverance;
       html += '<div class="card"><div class="card-head"><h3>事业</h3></div>' +
-        '<div class="empty">' + (s.flags.retired ? '你已退休，颐养天年。' : G.isStudent(s) ? '你目前在校就读，毕业后可以在校招中选择工作、考公、参军或自主创业。' : '目前待业。可以在「人生」页使用「主动行动」找工作、考公、参军或自主创业。') + '</div></div>';
+        '<div class="empty">' + (s.flags.retired ? '你已退休，颐养天年。' : G.isStudent(s) ? '你目前在' + G.phaseName(s) + '就读，毕业后可以选择工作、考公、参军或自主创业。' :
+          '目前待业' + (G.unemployedMonthsOf && G.unemployedMonthsOf(s) ? '（已待业 ' + G.unemployedMonthsOf(s) + ' 个月）' : '') + '。可以在「人生」页使用「主动行动」找工作（按' + esc(s.edu.degree) + '学历匹配岗位）、考公、参军或自主创业。' +
+          (G.fallbackJobEligible && G.fallbackJobEligible(s) ? '基础就业渠道已开放：零工/劳务/社区岗位学历不限，可先就业。' : '') +
+          (G.eduUpgradeHint ? G.eduUpgradeHint(s) : '')) + '</div>' +
+        (sev ? '<div class="note" style="margin-top:8px">最近一次辞退补偿：' + esc(sev.company) + '·' + esc(sev.position) + '，本公司工作 ' + sev.months + ' 个月（n=' + sev.n + ' 年），月薪 ¥' + U.money(sev.monthly) + ' × (2×' + sev.n + '+1) = <b>¥' + U.money(sev.amount) + '</b>，已一次性到账。</div>' : '') +
+        '</div>';
       if (s.jobHistory.length) {
         html += '<div class="card"><div class="card-head"><h3>职业履历</h3></div><div class="timeline">';
         s.jobHistory.slice().reverse().forEach(function (h2) {
@@ -1241,14 +1254,25 @@
     }
   }
 
-  /* ---------------- 主动行动列表（分组 + 新解锁标记） ---------------- */
+  /* ---------------- 主动行动列表（分类导航 + 新解锁标记） ----------------
+     v18：主标题并列成标签页，点哪个展开哪个，不再长滑；
+     排序按常用程度，考证所在的「学习提升」沉到最后。 */
   var ACTION_CATS = [
-    { n: '学习提升', ks: ['upgrade_degree', 'self_study', 'cert', 'license', 'mil_exam'] },
-    { n: '工作事业', ks: ['claim_unemployment', 'civil', 'enlist', 'jobhunt', 'resign', 'transfer', 'civil_second', 'integrity', 'transfer_civil', 'startbiz', 'biz_ops', 'biz_recruit', 'biz_ipo', 'biz_finance', 'biz_close', 'mil_track', 'mil_drill'] },
-    { n: '家庭社交', ks: ['date', 'child', 'child_train', 'couple', 'affair', 'end_affair'] },
+    { n: '工作事业', ks: ['jobhunt', 'fallback_job', 'claim_unemployment', 'civil', 'enlist', 'startbiz', 'biz_ops', 'biz_recruit', 'biz_ipo', 'biz_finance', 'transfer', 'civil_second', 'integrity', 'transfer_civil', 'mil_track', 'mil_drill', 'resign', 'biz_close'] },
+    { n: '家庭社交', ks: ['date', 'couple', 'child', 'child_train', 'v6_kid_support', 'v6_mil_family', 'end_affair', 'affair'] },
+    { n: '党派组织', ks: ['apply_party', 'join_league', 'branch_act', 'party_lobby', 'branch_election', 'party_election', 'party_policy', 'party_vote', 'switch_party', 'leave_party'] },
     { n: '晚年安排', ks: ['retire_life', 'will', 'biz_retire'] },
-    { n: '党派组织', ks: ['join_league', 'apply_party', 'switch_party', 'leave_party', 'branch_act', 'branch_election', 'party_lobby', 'party_election', 'party_policy', 'party_vote'] }
+    { n: '其他', ks: ['v6_npc_maintain', 'v6_npc_help'] },
+    { n: '学习提升', ks: ['upgrade_degree', 'self_study', 'license', 'mil_exam', 'cert'] }
   ];
+  /* 分类内常用优先：按上面 ks 的顺序排，考证（cert）天然最后 */
+  function actionPriority(a) {
+    for (var i = 0; i < ACTION_CATS.length; i++) {
+      var idx = ACTION_CATS[i].ks.indexOf(a.k);
+      if (idx >= 0) return idx;
+    }
+    return 999;
+  }
   function actionCat(k) {
     for (var i = 0; i < ACTION_CATS.length; i++) {
       if (ACTION_CATS[i].ks.indexOf(k) >= 0) return ACTION_CATS[i].n;
@@ -1278,7 +1302,7 @@
     return !ensureSeen()[actionKey(a)];
   }
 
-  function openActions() {
+  function openActions(selectedCat) {
     var acts = G.actions();
     var s = G.state;
     var seen = ensureSeen();
@@ -1287,31 +1311,89 @@
       var c = actionCat(a.k);
       (groups[c] = groups[c] || []).push(a);
     });
-    var order = ACTION_CATS.map(function (c) { return c.n; }).concat(['其他']);
-    var body = '';
+    var order = ACTION_CATS.map(function (c) { return c.n; });
     order.forEach(function (cat) {
-      var list = groups[cat];
-      if (!list || !list.length) return;
-      body += '<div class="section-title action-cat">' + cat + '<span class="action-cat-count">' + list.length + ' 项</span></div>' +
-        '<div class="choice-cards action-cards">';
-      list.forEach(function (a) {
+      if (groups[cat]) groups[cat].sort(function (x, y) { return actionPriority(x) - actionPriority(y); });
+    });
+    var cats = order.filter(function (cat) { return groups[cat] && groups[cat].length; });
+    /* 默认展开最常用分类：待业先看找工作，退休先看晚年安排，否则第一个分类 */
+    var active = selectedCat && groups[selectedCat] && groups[selectedCat].length ? selectedCat : null;
+    if (!active) {
+      var hasJob = acts.some(function (a) { return a.k === 'jobhunt'; });
+      if (hasJob && groups['工作事业']) active = '工作事业';
+      else if (s && (s.flags.retired || s.age >= 60) && groups['晚年安排']) active = '晚年安排';
+      else if (acts.some(function (a) { return a.k === 'fallback_job'; }) && groups['工作事业']) active = '工作事业';
+      else active = cats[0] || null;
+    }
+    /* 各分类新行动数（在标记已见之前算，供标题徽标显示） */
+    var newCounts = {};
+    cats.forEach(function (cat) {
+      newCounts[cat] = groups[cat].filter(function (a) { return !seen[actionKey(a)]; }).length;
+    });
+    /* 当前分类的行动卡（切换分类时只换这一块，不重建弹窗） */
+    var cards = '';
+    if (!acts.length) {
+      cards = '<div class="empty">当前没有可选的主动行动</div>';
+    } else {
+      cards += '<div class="choice-cards action-cards">';
+      (groups[active] || []).forEach(function (a) {
         var isNew = !seen[actionKey(a)];
-        body += '<button class="choice-card' + (isNew ? ' is-new' : '') + '" data-act="do-action" data-k="' + a.k + '" data-arg="' + esc(a.cert || '') + '">' +
+        cards += '<button class="choice-card' + (isNew ? ' is-new' : '') + '" data-act="do-action" data-k="' + a.k + '" data-arg="' + esc(a.cert || '') + '">' +
           '<div class="c-name">' + esc(a.n) + (isNew ? '<span class="new-badge">新</span>' : '') + '</div>' +
           '<div class="c-sub">' + esc(a.d || '') + '</div></button>';
       });
-      body += '</div>';
-    });
-    if (!acts.length) body = '<div class="empty">当前没有可选的主动行动</div>';
-    /* 打开列表即视为已查看，清除「新」标记 */
-    acts.forEach(function (a) { seen[actionKey(a)] = 1; });
-    saveSeen();
+      cards += '</div>';
+    }
+    /* 只把当前展开分类视为已查看，未点开分类的新标记保留在标题上 */
+    if (active && groups[active]) {
+      groups[active].forEach(function (a) { seen[actionKey(a)] = 1; });
+      saveSeen();
+    }
     var layer = $('modal-layer');
+    /* v19：弹窗已打开时切分类，只更新标签选中态和列表内容，
+       不重建遮罩/弹窗、不重播入场动画，消除重影闪烁；
+       弹窗固定高度（见 .modal-actions），切换时高度不变。 */
+    var existing = selectedCat && !layer.classList.contains('hidden')
+      ? layer.querySelector('.modal-actions .action-list') : null;
+    if (existing) {
+      var tabs = layer.querySelectorAll('.action-tab');
+      for (var ti = 0; ti < tabs.length; ti++) {
+        var tabCat = tabs[ti].getAttribute('data-k');
+        var onTab = tabCat === active;
+        tabs[ti].classList.toggle('active', onTab);
+        tabs[ti].setAttribute('aria-selected', onTab ? 'true' : 'false');
+        if (onTab) {
+          var badge = tabs[ti].querySelector('.action-tab-new');
+          if (badge && badge.parentNode) badge.parentNode.removeChild(badge);
+        }
+      }
+      existing.innerHTML = cards;
+      existing.scrollTop = 0;
+      return active;
+    }
+    var body = '';
+    if (acts.length) {
+      /* 主标题并列：横向标签，点哪个展开哪个（固定在列表上方，不随列表滚动） */
+      body += '<div class="action-tabs" role="tablist" aria-label="主动行动分类">';
+      cats.forEach(function (cat) {
+        var on = cat === active;
+        body += '<button class="action-tab' + (on ? ' active' : '') + '" role="tab" aria-selected="' + on + '"' +
+          ' data-act="action-cat" data-k="' + esc(cat) + '">' + esc(cat) +
+          '<span class="action-tab-count">' + groups[cat].length + '</span>' +
+          (newCounts[cat] && !on ? '<span class="action-tab-new">新' + newCounts[cat] + '</span>' : '') +
+          '</button>';
+      });
+      body += '</div>';
+    }
+    body += '<div class="action-list">' + cards + '</div>';
     layer.classList.remove('hidden');
-    layer.innerHTML = '<div class="modal"><div class="modal-head"><div class="modal-eyebrow">主 动 行 动</div>' +
-      '<div class="modal-title">你想做什么</div></div><div class="modal-body">' + body + '</div>' +
+    layer.innerHTML = '<div class="modal modal-actions"><div class="modal-head"><div class="modal-eyebrow">主 动 行 动</div>' +
+      '<div class="modal-title">你想做什么</div></div><div class="modal-body action-body">' + body + '</div>' +
       '<div class="modal-foot"><button class="btn btn-ghost" data-act="close-sheet">关 闭</button></div></div>';
+    return active;
   }
+  UI.openActions = openActions;
+  UI.actionCats = function () { return ACTION_CATS.map(function (c) { return c.n; }); };
 
   /* ---------------- 新游戏设置 ---------------- */
   function openSetup() {
@@ -1501,6 +1583,7 @@
       kv('所属党派支持', '<b>' + support + '</b> / 100') +
       kv('党内职务', curPos ? esc(curPos.title) : (full ? '尚未任职' : '—')) +
       kv('入党申请进度', pi.application ? esc(G.partyAppStageText ? G.partyAppStageText(s) : '考察中') : (full ? '已转正' : (s.age >= 18 ? '未申请（条件符合即可申请）' : '年满18岁可申请'))) +
+      kv('户籍地（竞选地）', esc(G.partyHukou && G.partyHukou(s) ? G.partyHukou(s).path : '—')) +
       kv('管辖地区', curPos ? esc(pi.region ? pi.region.path : (curPos.regionLevel >= 4 ? '全国' : '—')) : '—') +
       kv('现职任职', curPos ? (G.partyServeYears ? G.partyServeYears(s) : 0) + ' 年' : '—') +
       '</div>';
@@ -1542,6 +1625,7 @@
     if (!full) {
       html += '<div class="note">只有正式党派成员才能参加党内地区选举。青年团成员需年满18岁申请加入党派；群众可先加入党派。入党后从街道/乡镇负责人开始，逐级竞选县区、地市、省级负责人，直至全国代表/中央委员与党的发言代表（党内领导人）。</div>';
     } else {
+      html += '<div class="note" style="margin-bottom:8px">党内领导按<b>户籍地</b>竞选（与工作地无关）：你的户籍地是 <b>' + esc(G.partyHukou && G.partyHukou(s) ? G.partyHukou(s).path : '—') + '</b>，逐级竞选户籍县区 → 户籍市 → 户籍省的对应层级职务，再到全国代表。</div>';
       html += '<div class="list-rows">';
       G.PARTY_POSITIONS.forEach(function (pos, idx) {
         var isCur = pi.partyPos === idx, done = pi.partyPos > idx;
@@ -1785,6 +1869,7 @@
         return;
       }
       if (act === 'open-actions') { openActions(); return; }
+      if (act === 'action-cat') { openActions(el.getAttribute('data-k')); return; }
       if (act === 'close-sheet') {
         if (s) s.pending = null;
         $('modal-layer').classList.add('hidden');

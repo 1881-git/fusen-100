@@ -679,6 +679,9 @@
     ensurePartyData(s);
     ensureV4(s);
     if (s.marriage && typeof s.marriage.age !== 'number') s.marriage.age = s.age || 30;
+    /* v17 旧存档学业卡死校正：如26岁仍高中/中专在校，读入自动毕业进职场，
+       在校巨额负现金核销、压力封顶，不清档；未超硬上限但毕业出路丢失则重开选择 */
+    if (G.checkEduStageGuard) G.checkEduStageGuard(s, { fromSave: true });
     return s;
   };
 
@@ -698,12 +701,121 @@
   /* ---------------- 阶段 ---------------- */
   G.phaseName = function (s) {
     if (s.dead) return '已故';
+    /* v17 中专/技校与高中共用 phase='high'，显示必须按 edu.stage 区分，
+       不再出现「学历中专、阶段高中」 */
+    if (s.phase === 'high' && s.edu) {
+      if (s.edu.stage === 'vocational') return '中专';
+      if (s.edu.stage === 'tech') return '技校';
+      return '高中';
+    }
+    if (s.phase === 'grad' && s.edu && s.edu.stage === 'phd') return '博士研究生';
     var map = {
       infant: '婴幼儿', preschool: '幼儿园', primary: '小学', junior: '初中',
       high: '高中', college: '大学', grad: '研究生', vocational: '中专', tech: '技校', work: '职场',
       retired: '退休', dropout: '辍学打工'
     };
     return map[s.phase] || '人生';
+  };
+
+  /* ==========================================================
+     v17 学业阶段年龄守卫：任何阶段都不能无限卡死
+     根因：中专毕业选「参军」后入伍子流程可取消，取消后 phase 仍为
+     high 且 gaokaoDone 已置位，毕业事件永不重触发；复读亦无上限。
+     规则：小学≤13岁、初中≤16岁、高中/中专/技校正常18岁毕业、
+     复读最多2次最晚20岁、21岁强制毕业；大学延期最多2次；
+     硕士/博士延期最多2次并设年龄硬上限。超限强制毕业/结业进职场。
+     ========================================================== */
+  G.EDU_STAGE_LIMITS = {
+    preschool: { maxAge: 7 }, primary: { maxAge: 14, maxYears: 8 },
+    junior: { maxAge: 17, forceAge: 19, maxYears: 4 },
+    high: { maxAge: 20, forceAge: 21, maxRepeat: 2 },
+    college: { maxAge: 29, maxExtend: 2 },
+    grad: { maxAge: 45, maxExtend: 2 }, phd: { maxAge: 50, maxExtend: 2 }
+  };
+  G.repeatCountOf = function (s) { return (s && s.flags && s.flags.repeatCount) || 0; };
+  G.canRepeatGaokao = function (s) {
+    return G.repeatCountOf(s) < G.EDU_STAGE_LIMITS.high.maxRepeat && s.age < G.EDU_STAGE_LIMITS.high.maxAge;
+  };
+  function basicDegreeOf(s) {
+    if (s.edu.stage === 'vocational') return '中专';
+    if (s.edu.stage === 'tech') return '技校';
+    if (s.phase === 'junior') return '初中';
+    if (s.phase === 'primary') return '小学';
+    return '高中';
+  }
+  /* 强制毕业/结业进职场：旧卡死存档校正时在校巨额负现金由家庭承担核销、压力封顶 */
+  function forceFinishEdu(s, reason) {
+    var deg = (s.phase === 'college' || s.phase === 'grad') ? (s.edu.degree || '本科') : basicDegreeOf(s);
+    var wasMoney = s.st.money;
+    s.edu.degree = deg; s.edu.level = deg; s.edu.stage = 'none';
+    s.edu.gradYear = s.date.y; s.phase = 'work';
+    s.flags.gaokaoDone = true; s.flags.decided16 = true; s.flags.eduForceGraduated = true;
+    if (s.age >= 18) s.flags.unemployedMonths = Math.max(s.flags.unemployedMonths || 0, 6);
+    if (wasMoney < 0) s.st.money = 0;
+    if (s.st.stress > 60) s.st.stress = 60;
+    addLog(s, 'edu', '【学业阶段校正】' + reason + '你已按' + deg + '学历毕业/结业，进入职场阶段，可在「主动行动」按学历匹配找工作' +
+      (wasMoney < 0 ? '；在校期间生活教育费用本应由家庭承担，个人账户负现金 ¥' + U.money(wasMoney) + ' 已核销清零' : '') + '。', true);
+    return true;
+  }
+  G.forceFinishEdu = forceFinishEdu;
+  /* 阶段守卫：推进时间与读档迁移时调用；有待处理弹窗时不覆盖弹窗 */
+  G.checkEduStageGuard = function (s, opt) {
+    if (!s || s.dead || s.pending || s.job || s.biz) return false;
+    if (!G.isStudent(s)) return false;
+    var dur = s.edu.stageStart ? s.date.y - s.edu.stageStart : 0;
+    if (s.phase === 'infant' && s.age >= 4) { s.phase = 'preschool'; s.edu.level = '幼儿园'; return true; }
+    if (s.phase === 'preschool' && s.age >= G.EDU_STAGE_LIMITS.preschool.maxAge) {
+      s.phase = 'primary'; s.edu.stage = 'primary'; s.edu.level = '小学'; s.edu.degree = '小学';
+      s.edu.stageStart = s.date.y - Math.max(0, s.age - 6); s.edu.tier = s.edu.tier || 2;
+      if (!s.edu.school) s.edu.school = G.makeSchoolName('primary', s.loc.county, s.edu.tier);
+      addLog(s, 'edu', '你进入小学读书。', true); return true;
+    }
+    if (s.phase === 'primary' && (s.age >= G.EDU_STAGE_LIMITS.primary.maxAge || dur >= G.EDU_STAGE_LIMITS.primary.maxYears)) {
+      if (s.age >= 17) return forceFinishEdu(s, '小学阶段已超龄，');
+      s.edu.stage = 'junior'; s.edu.level = '初中'; s.edu.degree = '初中';
+      s.edu.school = G.makeSchoolName('junior', s.loc.county, s.edu.tier || 2);
+      s.edu.stageStart = s.date.y - Math.max(0, Math.min(2, s.age - 12)); s.phase = 'junior';
+      s.flags.zhongkaoStarted = false;
+      addLog(s, 'edu', '小学毕业，你就读' + s.edu.school + '。', true); return true;
+    }
+    if (s.phase === 'junior') {
+      if (s.age >= G.EDU_STAGE_LIMITS.junior.forceAge) return forceFinishEdu(s, '初中阶段已超龄，');
+      if ((dur >= 3 && s.date.m >= 6) || s.age >= G.EDU_STAGE_LIMITS.junior.maxAge) {
+        /* 中考只在6月7日触发一次的旧逻辑会漏触发：超期未考立即补考 */
+        s.flags.zhongkaoStarted = true; startZhongkao(s); return true;
+      }
+      return false;
+    }
+    if (s.phase === 'high' || s.phase === 'vocational' || s.phase === 'tech') {
+      if (s.phase !== 'high') s.phase = 'high';
+      if (s.edu.stage === 'vocational') { s.edu.level = '中专'; if (G.eduRank(s) < 3) s.edu.degree = '中专'; }
+      if (s.edu.stage === 'tech') { s.edu.level = '技校'; if (G.eduRank(s) < 3) s.edu.degree = '技校'; }
+      if (s.age >= G.EDU_STAGE_LIMITS.high.forceAge) return forceFinishEdu(s, G.phaseName(s) + '阶段已超龄（' + s.age + '岁），');
+      if (!s.flags.gaokaoDone && ((dur >= 3 && s.date.m >= 6) || s.age >= G.EDU_STAGE_LIMITS.high.maxAge)) {
+        s.flags.gaokaoDone = true;
+        if (s.edu.stage === 'vocational' || s.edu.stage === 'tech') vocationalGrad(s);
+        else {
+          if (s.edu.track !== '文科' && s.edu.track !== '理科') { s.edu.track = '理科'; s.edu.trackName = '理科'; }
+          s.flags.gaokaoStarted = true; startGaokao(s);
+        }
+        return true;
+      }
+      if (s.flags.gaokaoDone && s.age >= 18) {
+        /* 已毕业却仍在校且无弹窗 = 毕业出路被取消/覆盖丢失，立即重开出路选择 */
+        if (s.edu.stage === 'vocational' || s.edu.stage === 'tech') { vocationalGrad(s); return true; }
+        if (s.flags.gaokaoScore) { chooseUniversity(s, s.flags.gaokaoScore); return true; }
+        return forceFinishEdu(s, '高中已毕业，');
+      }
+      return false;
+    }
+    if (s.phase === 'college' && s.age >= G.EDU_STAGE_LIMITS.college.maxAge) {
+      return forceFinishEdu(s, '大学阶段已超龄（' + s.age + '岁），');
+    }
+    if (s.phase === 'grad') {
+      var cap = s.edu.stage === 'phd' ? G.EDU_STAGE_LIMITS.phd.maxAge : G.EDU_STAGE_LIMITS.grad.maxAge;
+      if (s.age >= cap) return forceFinishEdu(s, '研究生阶段已超龄（' + s.age + '岁），');
+    }
+    return false;
   };
 
   /* ---------------- 考试（弹窗） ---------------- */
@@ -1196,6 +1308,15 @@ function growYear(s) {
     };
   }
 
+  /* v17 复读上限2次、最晚20岁：超限不再提供复读选项 */
+  function startRepeat(s) {
+    s.flags.repeatCount = G.repeatCountOf(s) + 1;
+    s.flags.repeat = true; s.edu.stage = 'high'; s.edu.level = '高中'; s.phase = 'high';
+    s.flags.gaokaoDone = false; s.flags.gaokaoStarted = false; s.edu.stageStart = s.date.y - 2;
+    addLog(s, 'edu', '你决定复读一年（第 ' + s.flags.repeatCount + ' 次复读，上限 2 次，最晚 20 岁毕业）。', true);
+  }
+  G.startRepeat = startRepeat;
+
   function chooseUniversity(s, score) {
     var pool = G.UNIVERSITIES.filter(function (u) { return u.min <= score + 5; });
     pool.sort(function (a, b) { return b.min - a.min; });
@@ -1215,23 +1336,20 @@ function growYear(s) {
     takeU(pool, 10);
     picks = picks.slice(0, 10);
     if (!picks.length) {
+      var failOpts = [];
+      if (G.canRepeatGaokao(s)) failOpts.push({ t: '复读一年', d: '再战高考 · 已复读 ' + G.repeatCountOf(s) + '/2 次', fx: { stress: 15 }, res: '你回到高三教室，开始了复读生活。', act: 'repeat' });
+      failOpts.push({ t: '参军入伍', d: '换一条路', fx: {}, res: '你报名参军，体检政审都过了。', act: 'enlist' });
+      failOpts.push({ t: '自考成人大学（半工半读）', d: '没考上大专也能读 · 自考大专 · 毕业颁发毕业证书', note: '推荐', fx: {}, res: '你报名了自考成人大学。', act: 'self' });
+      failOpts.push({ t: '直接打工', d: '先赚钱', fx: {}, res: '你收拾行李，进了城。', act: 'work' });
       s.pending = {
         kind: 'choice', eyebrow: '落 榜', title: '没有学校可以填报',
-        desc: '分数太低，普通高校都够不上。你可以选择复读、参军、自考成人大学或直接工作。',
-        options: [
-          { t: '复读一年', d: '再战高考', fx: { stress: 15 }, res: '你回到高三教室，开始了复读生活。' },
-          { t: '参军入伍', d: '换一条路', fx: {}, res: '你报名参军，体检政审都过了。' },
-          { t: '自考成人大学（半工半读）', d: '没考上大专也能读 · 自考大专 · 毕业颁发毕业证书', note: '推荐', fx: {}, res: '你报名了自考成人大学。' },
-          { t: '直接打工', d: '先赚钱', fx: {}, res: '你收拾行李，进了城。' }
-        ],
-        onPick: function (i) {
-          if (i === 0) {
-            s.flags.repeat = true; s.edu.stage = 'high'; s.phase = 'high';
-            s.flags.gaokaoDone = false; s.flags.gaokaoStarted = false; s.edu.stageStart = s.date.y - 2;
-          }
-          else if (i === 1) { enlist(s); }
-          else if (i === 2) { s.phase = 'work'; s.edu.degree = '高中'; s.edu.stage = 'none'; G.startSelfStudy(s); }
-          else { s.phase = 'work'; s.edu.degree = '高中'; s.job = entryJobFor(s, false); }
+        desc: '分数太低，普通高校都够不上。你可以选择' + (G.canRepeatGaokao(s) ? '复读（上限2次）、' : '（复读已达上限2次）') + '参军、自考成人大学或直接工作。',
+        options: failOpts,
+        onPick: function (i, opt) {
+          if (opt.act === 'repeat') startRepeat(s);
+          else if (opt.act === 'enlist') { enlist(s, function () { chooseUniversity(s, score); }); }
+          else if (opt.act === 'self') { s.phase = 'work'; s.edu.degree = '高中'; s.edu.stage = 'none'; G.startSelfStudy(s); }
+          else { s.phase = 'work'; s.edu.degree = '高中'; s.edu.stage = 'none'; s.job = entryJobFor(s, false); }
         }
       };
       return;
@@ -1244,9 +1362,9 @@ function growYear(s) {
         res: '你被' + u.name + '录取。'
       };
     });
-    opts.push({ t: '复读一年，明年再战', d: '不甘心', res: '你选择复读。', note: '风险与机会' });
-    opts.push({ t: '自考成人大学（半工半读）', d: '没考上大专也能读自考大专 · 2年4考期 · 毕业颁发毕业证书', res: '你选择边工作边自考成人大学。', note: '推荐' });
-    opts.push({ t: '不读了，直接工作', d: '早点赚钱', res: '你放弃了升学。', note: '' });
+    if (G.canRepeatGaokao(s)) opts.push({ t: '复读一年，明年再战', d: '不甘心 · 已复读 ' + G.repeatCountOf(s) + '/2 次', res: '你选择复读。', note: '风险与机会', act: 'repeat' });
+    opts.push({ t: '自考成人大学（半工半读）', d: '没考上大专也能读自考大专 · 2年4考期 · 毕业颁发毕业证书', res: '你选择边工作边自考成人大学。', note: '推荐', act: 'self' });
+    opts.push({ t: '不读了，直接工作', d: '早点赚钱' + (G.canRepeatGaokao(s) ? '' : ' · 复读已达上限2次'), res: '你放弃了升学。', note: '', act: 'work' });
 
     s.pending = {
       kind: 'choice', eyebrow: '志 愿 填 报', title: '选择你的大学',
@@ -1277,16 +1395,14 @@ function growYear(s) {
           s.flags.uniCity = u.city; s.flags.uniProv = u.province;
           addLog(s, 'edu', '你被' + u.name + '（' + u.tierName + '）录取，' + u.degree + '，学制 ' + u.years + ' 年。', true);
           chooseMajor(s, u);
-        } else if (i === picks.length) {
-          s.flags.repeat = true; s.edu.stage = 'high'; s.phase = 'high';
-          s.flags.gaokaoDone = false; s.flags.gaokaoStarted = false; s.edu.stageStart = s.date.y - 2;
-          addLog(s, 'edu', '你决定复读一年。', true);
-        } else if (i === picks.length + 1) {
+        } else if (opt.act === 'repeat') {
+          startRepeat(s);
+        } else if (opt.act === 'self') {
           s.phase = 'work'; s.edu.stage = 'none'; s.edu.degree = '高中';
           addLog(s, 'edu', '你没有被普通高校录取，决定边工作边自考成人大学。', true);
           G.startSelfStudy(s);
         } else {
-          s.phase = 'work'; s.edu.stage = 'none'; s.job = entryJobFor(s, false);
+          s.phase = 'work'; s.edu.stage = 'none'; s.edu.degree = '高中'; s.job = entryJobFor(s, false);
           addLog(s, 'work', '你放弃了上大学，进城打工。', true);
         }
       }
@@ -1382,7 +1498,16 @@ function growYear(s) {
     var required = s.edu.totalSem * 6;
     var ok = s.edu.credits >= required * 0.85 && s.edu.failCount <= 3;
     if (!ok) {
-      addLog(s, 'edu', '学分不足（' + s.edu.credits + '/' + required + '），你需要延期毕业。', true);
+      /* v17 延期毕业上限2次（每次1年）：超限按结业离校进职场，不无限延期 */
+      s.edu.gradExtensions = (s.edu.gradExtensions || 0) + 1;
+      if (s.edu.gradExtensions > 2) {
+        addLog(s, 'edu', '学分不足（' + s.edu.credits + '/' + required + '）且延期已达上限2次，学校按结业处理，你离校进入职场。', true);
+        s.phase = 'work'; s.edu.stage = 'none'; s.edu.gradYear = s.date.y;
+        s.flags.unemployedMonths = Math.max(s.flags.unemployedMonths || 0, 6);
+        initUnemployment(s);
+        return;
+      }
+      addLog(s, 'edu', '学分不足（' + s.edu.credits + '/' + required + '），你需要延期毕业（第 ' + s.edu.gradExtensions + ' 次延期，上限2次）。', true);
       s.edu.totalSem += 2;
       applyFx(s, { stress: 12 });
       return;
@@ -1620,18 +1745,16 @@ function growYear(s) {
   }
 
   function afterGraduate(s) {
-    var pool = G.COMPANIES.slice();
-    var comps = [];
-    for (var ci = 0; ci < 6; ci++) {
-      var co = pool.splice(U.int(0, pool.length - 1), 1)[0];
-      if (co) comps.push(co);
-    }
-    var opts = comps.map(function (c) {
+    /* v16 公司按与玩家学历的匹配度排序：有可投岗位、且有本学历层岗位的优先 */
+    var ranked = G.rankCompaniesForJobhunt(s, G.COMPANIES, true, 6);
+    var opts = ranked.map(function (r) {
+      var c = r.co;
       return {
         t: c.name + ' · 校园招聘',
-        d: c.industry + ' · ' + c.city + ' · 多部门多岗位（' + c.positions.length + ' 类岗位 + 职能岗位）· 多学历多专业在招',
-        note: '校招',
-        co: c
+        d: c.industry + ' · ' + c.city + ' · 可投 ' + r.okCount + ' 个岗位 · 与你学历匹配 ' + r.matchCount + ' 个' +
+          (r.bestMonthly ? ' · 匹配岗位预计月薪最高约 ¥' + U.money(r.bestMonthly) : ''),
+        note: r.matchCount ? '学历匹配' : '可投递',
+        co: c, match: r
       };
     });
     opts.push({ t: '报考公务员', d: '参加国考/省考（毕业后可报）', res: '你开始准备公务员考试。', action: 'civil' });
@@ -1642,7 +1765,7 @@ function growYear(s) {
 
     s.pending = {
       kind: 'choice', cancellable: true, cancelLabel: '暂不决定（稍后再选）', eyebrow: '校 园 招 聘', title: '选择要应聘的公司',
-      desc: '校招季，多家企业来学校宣讲。每家公司按自身业务设有多个部门与岗位，要求各不相同；校招对经验、年龄与证书放宽（证书可先入职再考），入职后需通过实习期/试用期考核才能转正；学历越高起薪越高。也可选择考公、考研、参军或自主创业（50 万基金）。',
+      desc: '校招季，多家企业来学校宣讲。公司已按你的' + s.edu.degree + '学历匹配度排序，岗位分基础/大专/本科/硕士/博士五层：低学历有基础岗位可投，高学历有高级岗位。校招对经验、年龄与证书放宽（证书可先入职再考），入职后需通过实习期/试用期考核才能转正。' + G.eduUpgradeHint(s) + '也可选择考公、考研、参军或自主创业（50 万基金）。',
       options: opts,
       onPick: function (i, opt) {
         if (opt.co) {
@@ -1679,6 +1802,55 @@ function growYear(s) {
     return 0.75;
   };
 
+  /* ===== v16 学历分层岗位匹配 =====
+     基础层(初中/中专/高中,学历不限或中专) → 大专基层专员/技术员 → 本科专员/管培/工程师
+     → 硕士高级专员/研究员 → 博士专家/首席/研发负责人。每个学历层都有可投岗位。 */
+  var JOB_TIERS = [
+    { k: 'basic', n: '基础岗位', rank: 3 },
+    { k: 'college', n: '大专岗位', rank: 4 },
+    { k: 'bachelor', n: '本科岗位', rank: 5 },
+    { k: 'master', n: '硕士岗位', rank: 6 },
+    { k: 'doctor', n: '博士岗位', rank: 7 }
+  ];
+  G.JOB_TIERS = JOB_TIERS;
+  function jobTierOfNeed(needEdu) {
+    var r = needEdu === '不限' ? 0 : (G.EDU_RANK[needEdu] || 5);
+    if (r <= 3) return JOB_TIERS[0];
+    return JOB_TIERS[Math.min(4, r - 3)];
+  }
+  /* 玩家学历对应的目标岗位层 */
+  G.jobTierForEdu = function (s) {
+    var r = G.eduRank(s);
+    if (r <= 3) return JOB_TIERS[0];
+    return JOB_TIERS[Math.min(4, r - 3)];
+  };
+  /* 薪资系数按岗位层封顶：高学历投低层岗位按岗位薪资走，不占便宜 */
+  G.openingSalaryFactor = function (s, op) {
+    var needRank = op.needEdu === '不限' ? 0 : (G.EDU_RANK[op.needEdu] || 5);
+    var capRank = Math.max(3, needRank);
+    return G.eduSalaryFactor(Math.min(G.eduRank(s), capRank));
+  };
+  G.openingMonthlyRange = function (s, op) {
+    var f = G.openingSalaryFactor(s, op);
+    return {
+      min: Math.max(2500, Math.round(op.payMin * 10000 * f / 12 / 100) * 100),
+      max: Math.max(2500, Math.round(op.payMax * 10000 * f / 12 / 100) * 100)
+    };
+  };
+  /* 学历提升路径提示（界面可见，解锁更高层岗位） */
+  G.eduUpgradeHint = function (s) {
+    var r = G.eduRank(s);
+    if (r < 4) return '提升路径：报「自考成人大学」半工半读取得大专学历后，可解锁大专层基层专员/技术员岗位；考电工证、驾驶证等证书也能拓宽基础岗位。';
+    if (r === 4) return '提升路径：大专可报「专升本」取得本科学历，解锁本科层专员/管培生/工程师岗位。';
+    if (r === 5) return '提升路径：本科可考研取得硕士学历，解锁硕士层高级专员/研究员岗位。';
+    if (r === 6) return '提升路径：硕士可考博取得博士学历，解锁博士层专家/首席/研发负责人岗位。';
+    return '你已是最高学历层，可投博士层专家/首席/研发负责人岗位。';
+  };
+  /* 待业月数（旧存档无字段时按 0 处理；金钱为负时兜底渠道直接开放） */
+  G.unemployedMonthsOf = function (s) {
+    return (s && s.flags && typeof s.flags.unemployedMonths === 'number') ? s.flags.unemployedMonths : 0;
+  };
+
   function classifyPosition(pos) {
     if (/财务|会计|审计|成本|资金|税务/.test(pos)) return { dept: '财务部', careerId: /审计/.test(pos) ? 'auditor' : 'accountant', cert: '初级会计职称', need: '大专', majors: ['会计学', '财务管理', '审计学', '金融学', '经济学', '工商管理'], exp: 0, factor: 0.90 };
     if (/人力资源|HR|招聘|薪酬|人事/.test(pos)) return { dept: '人力资源部', careerId: 'hr', cert: '', need: '大专', majors: ['人力资源管理', '心理学', '工商管理', '行政管理', '汉语言文学', '法学'], exp: 0, factor: 0.86 };
@@ -1709,18 +1881,26 @@ function growYear(s) {
       var info = override || classifyPosition(pos);
       var need = info.need || '大专';
       var factor = info.factor || 0.95;
-      var pmin = Math.max(5, Math.round(co.payMin * factor * 10) / 10);
-      var pmax = Math.max(pmin + 1, Math.round(co.payMax * factor * 10) / 10);
+      var pmin, pmax;
+      if (info.payAnnual) { /* v16 基础岗按城市定薪，不随公司高薪区间膨胀 */
+        pmin = info.payAnnual[0]; pmax = info.payAnnual[1];
+      } else {
+        pmin = Math.max(5, Math.round(co.payMin * factor * 10) / 10);
+        pmax = Math.max(pmin + 1, Math.round(co.payMax * factor * 10) / 10);
+      }
       var majors = info.majors || [];
       var exp = info.exp != null ? info.exp : 0;
       var cert = info.cert || '';
-      var headcount = 1 + (hashStr(co.name + pos) % 5);
-      var reqText = '学历' + need + (majors.length ? ' · ' + majors.slice(0, 3).join('/') + '等相关专业' : ' · 专业不限') +
+      var tier = jobTierOfNeed(need);
+      var headcount = info.headcount || (1 + (hashStr(co.name + pos) % 5));
+      var reqText = (need === '不限' ? '学历不限' : '学历' + need + '及以上') +
+        (majors.length ? ' · ' + majors.slice(0, 3).join('/') + '等相关专业' : ' · 专业不限') +
         (exp > 0 ? ' · ' + exp + '年以上经验' : ' · 应届可投') + (cert ? ' · 需持' + cert : '') + ' · 社招年龄45岁以下（硕士/博士50岁以下）';
       list.push({
         company: co.name, city: co.city, industry: co.industry,
         deptKey: info.dept, deptName: info.dept, position: pos, careerId: info.careerId,
         cert: cert, needEdu: need, majors: majors, minExp: exp,
+        tier: tier.k, tierName: tier.n, tierRank: tier.rank,
         payMin: pmin, payMax: pmax, headcount: headcount, reqText: reqText
       });
     }
@@ -1738,6 +1918,67 @@ function growYear(s) {
     add('管理培训生', { dept: '综合管理部', careerId: 'soe_staff', cert: '', need: '本科', majors: [], exp: 0, factor: 0.90 });
     if (co.payMax >= 22 || /金融|能源|汽车|地产|医药|通信/.test(co.industry)) add('法务专员', { dept: '法务部', careerId: 'lawyer', cert: '法律职业资格证', need: '本科', majors: ['法学', '知识产权', '社会工作', '行政管理'], exp: 0, factor: 0.95 });
     if (/互联网|游戏|消费电子|家电|汽车/.test(co.industry)) add('视觉设计师', { dept: '设计部', careerId: 'designer', cert: '', need: '大专', majors: ['视觉传达设计', '工业设计', '动画', '数字媒体艺术', '环境设计', '美术学'], exp: 0, factor: 0.90 });
+
+    /* ===== v16 基础层岗位：初中/中专/高中可投，每家公司都有，不再全不符合 =====
+       月薪按公司所在城市定档（约3—6千），专业不限、无证书门槛，晋升走对应职业阶梯。 */
+    var cityWage = G.wageFactor(G.cityTier('', co.city));
+    function basicPay(seedPos, lo, hi) {
+      var jitter = 0.94 + (hashStr(co.name + seedPos) % 13) / 100; /* 0.94—1.06 */
+      var mMin = Math.min(5200, Math.max(3000, Math.round(lo * cityWage * jitter / 100) * 100));
+      var mMax = Math.min(6000, Math.max(mMin + 500, Math.round(hi * cityWage * jitter / 100) * 100));
+      /* payMin/payMax 为系数前年薪(万)：入职按基础层系数0.82折算后月薪落在 mMin—mMax */
+      return [Math.round(mMin * 12 / 0.82 / 1000) / 10, Math.round(mMax * 12 / 0.82 / 1000) / 10];
+    }
+    function addBasic(pos, dept, careerId, need, lo, hi) {
+      add(pos, { dept: dept, careerId: careerId, cert: '', need: need, majors: [], exp: 0, payAnnual: basicPay(pos, lo, hi), headcount: 3 + (hashStr(co.name + pos) % 8) });
+    }
+    var ind = co.industry;
+    if (/物流/.test(ind)) {
+      addBasic('快递员', '配送部', 'courier', '不限', 4200, 5800);
+      addBasic('分拣员', '分拣中心', 'courier', '不限', 3600, 4800);
+      addBasic('仓管员', '仓储部', 'logistics', '中专', 3800, 5000);
+      addBasic('客服专员', '客户服务部', 'sales_clerk', '不限', 3400, 4600);
+    } else if (/金融|保险/.test(ind)) {
+      addBasic('客服代表', '客户服务部', 'sales_clerk', '不限', 3600, 5000);
+      addBasic('销售助理', '销售部', 'sales', '不限', 3400, 5200);
+      addBasic('业务助理', '综合业务部', 'soe_staff', '中专', 3800, 5000);
+      addBasic('后勤保障员', '综合管理部', 'security_guard', '不限', 3200, 4200);
+    } else if (/教育/.test(ind)) {
+      addBasic('课程顾问助理', '销售部', 'sales', '不限', 3400, 5200);
+      addBasic('教务助理', '教学部', 'soe_staff', '中专', 3600, 4800);
+      addBasic('客服专员', '客户服务部', 'sales_clerk', '不限', 3400, 4600);
+      addBasic('行政助理', '综合管理部', 'soe_staff', '不限', 3400, 4600);
+    } else if (/互联网|软件|IT|游戏|通信|消费电子/.test(ind)) {
+      addBasic('客服专员', '客户服务部', 'sales_clerk', '不限', 3800, 5400);
+      addBasic('运营助理', '运营部', 'marketing', '中专', 4000, 5600);
+      addBasic('销售助理', '销售部', 'sales', '不限', 3600, 5400);
+      addBasic('行政助理', '综合管理部', 'soe_staff', '不限', 3600, 5000);
+    } else if (/食品|快消|零售/.test(ind)) {
+      addBasic('销售助理', '销售部', 'sales', '不限', 3400, 5200);
+      addBasic('理货员', '运营部', 'sales_clerk', '不限', 3200, 4400);
+      addBasic('仓管员', '仓储部', 'logistics', '中专', 3600, 4800);
+      addBasic('客服专员', '客户服务部', 'sales_clerk', '不限', 3400, 4600);
+    } else { /* 制造/能源/建筑/汽车/医药/地产等：操作工、质检、仓管、学徒 */
+      addBasic('操作工', '生产部', 'factory_worker', '不限', 4000, 5600);
+      addBasic('质检员', '质量部', 'factory_worker', '中专', 4000, 5400);
+      addBasic('仓管员', '仓储部', 'logistics', '中专', 3600, 4800);
+      addBasic('维修学徒', '设备部', 'mechanic', '不限', 3400, 5000);
+      addBasic('保安', '综合管理部', 'security_guard', '不限', 3200, 4200);
+    }
+
+    /* ===== v16 硕士/博士层高级岗位：高学历有与之匹配的高级岗，不必降级刷基础岗 ===== */
+    var coreMajors = classifyPosition(co.positions[0] || '').majors || [];
+    var masterTitle, doctorTitle, seniorDept = '技术研发部', seniorCareer = 'researcher';
+    if (/金融|保险/.test(ind)) { masterTitle = /保险/.test(ind) ? '高级精算师' : '高级分析师'; doctorTitle = /保险/.test(ind) ? '首席精算师' : '首席经济师'; seniorDept = '金融业务部'; seniorCareer = 'accountant'; }
+    else if (/教育/.test(ind)) { masterTitle = '高级教研员'; doctorTitle = '学科带头人'; seniorDept = '教学部'; seniorCareer = 'teacher_college'; }
+    else if (/物流/.test(ind)) { masterTitle = '高级供应链经理'; doctorTitle = '首席供应链专家'; seniorDept = '供应链部'; seniorCareer = 'logistics'; }
+    else if (/医药|医疗/.test(ind)) { masterTitle = '高级研究员'; doctorTitle = '研发负责人'; seniorCareer = 'chemist'; }
+    else if (/互联网|软件|IT|游戏|通信|消费电子|半导体|显示/.test(ind)) { masterTitle = '高级工程师'; doctorTitle = '首席科学家'; seniorCareer = 'algorithm_engineer'; }
+    else if (/制造|汽车|家电|新能源|机械|航空|航天|能源|建筑|基建|地产/.test(ind)) { masterTitle = '高级工程师'; doctorTitle = '首席工程师'; seniorCareer = 'mech_engineer'; }
+    else { masterTitle = '高级专员'; doctorTitle = '专家顾问'; seniorDept = '综合管理部'; seniorCareer = 'soe_staff'; }
+    add(masterTitle, { dept: seniorDept, careerId: seniorCareer, cert: '', need: '硕士', majors: coreMajors, exp: 1, factor: 1.12, headcount: 1 + (hashStr(co.name + masterTitle) % 3) });
+    add('高级专员', { dept: '综合管理部', careerId: 'soe_staff', cert: '', need: '硕士', majors: [], exp: 1, factor: 1.05, headcount: 2 });
+    add(doctorTitle, { dept: seniorDept, careerId: seniorCareer, cert: '', need: '博士', majors: coreMajors, exp: 2, factor: 1.30, headcount: 1 });
     return list;
   }
 
@@ -1745,8 +1986,8 @@ function growYear(s) {
   function evalOpening(s, op, campus) {
     var unmet = [];
     var rank = G.eduRank(s);
-    var needRank = G.EDU_RANK[op.needEdu] || 5;
-    if (rank < needRank) unmet.push('学历需' + op.needEdu + '及以上');
+    var needRank = op.needEdu === '不限' ? 0 : (G.EDU_RANK[op.needEdu] || 5);
+    if (rank < needRank) unmet.push('学历需' + op.needEdu + '及以上（你目前' + s.edu.degree + '）');
     if (!campus) {
       var majorOk = !op.majors.length || op.majors.indexOf(s.edu.major) >= 0 || G.careersForMajor(s.edu.major).indexOf(op.careerId) >= 0;
       /* v7 硕博学历抵经验:硕士抵2年、博士抵4年,专业不对口也可凭学历入围 */
@@ -1757,8 +1998,50 @@ function growYear(s) {
       if (op.cert && !G.hasCert(s, op.cert) && rank < 6) unmet.push('需持' + op.cert);
       if (s.age > (rank >= 6 ? 50 : 45)) unmet.push('年龄超过' + (rank >= 6 ? 50 : 45) + '岁');
     }
-    return { ok: !unmet.length, unmet: unmet, certLater: (campus && op.cert && !G.hasCert(s, op.cert)) ? op.cert : '' };
+    var tier = op.tier ? { k: op.tier, rank: op.tierRank } : jobTierOfNeed(op.needEdu);
+    var myTier = G.jobTierForEdu(s);
+    return {
+      ok: !unmet.length, unmet: unmet,
+      certLater: (campus && op.cert && !G.hasCert(s, op.cert)) ? op.cert : '',
+      /* v16 匹配标记：本学历层=匹配；低于本层=大材小用（可投，薪资按岗位走） */
+      match: tier.k === myTier.k,
+      overqualified: tier.rank < myTier.rank,
+      needRank: needRank
+    };
   }
+
+  /* v16 公司匹配汇总：可投数 / 本学历层匹配数 / 匹配岗位最高预计月薪 */
+  G.companyMatchSummary = function (s, co, campus) {
+    var openings = genCompanyOpenings(s, co);
+    var okCount = 0, matchCount = 0, bestMonthly = 0, bestOkMonthly = 0;
+    openings.forEach(function (op) {
+      var ev = evalOpening(s, op, campus);
+      if (!ev.ok) return;
+      okCount++;
+      var m = G.openingMonthlyRange(s, op).max;
+      if (m > bestOkMonthly) bestOkMonthly = m;
+      if (ev.match) { matchCount++; if (m > bestMonthly) bestMonthly = m; }
+    });
+    return { co: co, openings: openings, okCount: okCount, matchCount: matchCount, bestMonthly: bestMonthly, bestOkMonthly: bestOkMonthly };
+  };
+
+  /* v16 公司排序：有匹配岗位优先 → 匹配数多 → 匹配月薪高 → 可投数多。
+     从前 12 名里随机抽 limit 家再按匹配度排序，兼顾匹配与每次刷新的多样性。 */
+  G.rankCompaniesForJobhunt = function (s, companies, campus, limit) {
+    var ranked = companies.map(function (co) { return G.companyMatchSummary(s, co, campus); });
+    function score(r) {
+      return (r.matchCount > 0 ? 1000000 : 0) + r.matchCount * 10000 + r.bestMonthly + r.okCount * 10;
+    }
+    ranked.sort(function (a, b) { return score(b) - score(a); });
+    limit = limit || 6;
+    if (ranked.length <= limit) return ranked;
+    var pool = ranked.slice(0, Math.max(limit, 12)), picked = [];
+    while (picked.length < limit && pool.length) {
+      picked.push(pool.splice(U.int(0, pool.length - 1), 1)[0]);
+    }
+    picked.sort(function (a, b) { return score(b) - score(a); });
+    return picked;
+  };
 
   function hireIntoJob(s, op, campus) {
     var j = makeJob(s, op.careerId, 0);
@@ -1766,7 +2049,9 @@ function growYear(s) {
     j.dept = op.deptName; j.deptKey = op.deptKey; j.position = op.position;
     j.rankName = op.position + ' · ' + op.deptName;
     j.campus = !!campus; j.needEdu = op.needEdu;
-    var factor = G.eduSalaryFactor(s.edu.degree);
+    j.jobTier = op.tier || jobTierOfNeed(op.needEdu).k;
+    /* v16 薪资系数按岗位层封顶：本科投基础岗只拿基础岗薪资（大材小用），不刷低层岗占便宜 */
+    var factor = G.openingSalaryFactor(s, op);
     var annual = U.finite(U.rand(U.finite(op.payMin, 5), U.finite(op.payMax, 10)) * factor, 5);
     var full = Math.max(2500, Math.round(annual * 10000 / 12 / 100) * 100);
     if (!isFinite(full)) full = 5000;
@@ -1777,8 +2062,9 @@ function growYear(s) {
     j.certNeed = (op.cert && !G.hasCert(s, op.cert)) ? op.cert : '';
     j.insured = true; j.perf = 60;
     s.job = j; s.phase = 'work';
+    if (s.flags) s.flags.unemployedMonths = 0; /* v16 就业后待业月数清零 */
     stopUnemploymentOnJob(s);
-    addLog(s, 'work', '你通过' + (campus ? '校园招聘' : '社会招聘') + '入职' + op.company + '·' + op.deptName + '·' + op.position + '（' + s.edu.degree + '学历系数 ×' + factor.toFixed(2) + '）。转正后月薪 ¥' + U.money(full) + '，试用期按 80% 发放即 ¥' + U.money(j.salary) + '。' +
+    addLog(s, 'work', '你通过' + (op.fallback ? '基础就业渠道' : campus ? '校园招聘' : '社会招聘') + '入职' + op.company + '·' + op.deptName + '·' + op.position + '（' + (op.tierName || '') + '，薪资系数 ×' + factor.toFixed(2) + '）。转正后月薪 ¥' + U.money(full) + '，试用期按 80% 发放即 ¥' + U.money(j.salary) + '。' +
       (campus ? '试用期/实习期 ' + j.probationTotal + ' 个月，考核≥62分转正' : '试用期 ' + j.probationTotal + ' 个月，考核≥62分转正') +
       (j.certNeed ? '，且须取得「' + j.certNeed + '」' + (campus ? '（校招可入职后考）' : '') : '') + '。', true);
     s.jobHistory.push({ year: s.date.y, text: '入职' + op.company + ' · ' + op.deptName + ' · ' + op.position + '（' + (campus ? '校招' : '社招') + '）' });
@@ -1787,21 +2073,39 @@ function growYear(s) {
 
   function openCompanyJobs(s, co, campus, backFn) {
     var openings = genCompanyOpenings(s, co);
-    var opts = openings.map(function (op) {
-      var ev = evalOpening(s, op, campus);
+    /* v16 排序：可投在前，本学历层匹配优先，其次接近本层的低层岗（大材小用靠后）；
+       不符合的按门槛从低到高排，方便看清差哪一层。 */
+    var decorated = openings.map(function (op) { return { op: op, ev: evalOpening(s, op, campus) }; });
+    decorated.sort(function (a, b) {
+      if (a.ev.ok !== b.ev.ok) return a.ev.ok ? -1 : 1;
+      if (a.ev.ok) {
+        if (a.ev.match !== b.ev.match) return a.ev.match ? -1 : 1;
+        if (b.op.tierRank !== a.op.tierRank) return b.op.tierRank - a.op.tierRank;
+        return b.op.payMax - a.op.payMax;
+      }
+      if (a.op.tierRank !== b.op.tierRank) return a.op.tierRank - b.op.tierRank;
+      return b.op.payMax - a.op.payMax;
+    });
+    var okCount = decorated.filter(function (x) { return x.ev.ok; }).length;
+    var matchCount = decorated.filter(function (x) { return x.ev.ok && x.ev.match; }).length;
+    var opts = decorated.map(function (x) {
+      var op = x.op, ev = x.ev;
+      var mr = G.openingMonthlyRange(s, op);
+      var tag = !ev.ok ? '不符合' : ev.match ? '学历匹配' : '可投·大材小用';
       return {
         t: op.deptName + ' · ' + op.position,
-        d: '招 ' + op.headcount + ' 人 · 年薪 ' + op.payMin + '-' + op.payMax + ' 万 · ' + op.reqText + ' ｜ ' + (ev.ok ? (ev.certLater ? '符合（' + ev.certLater + '可入职后考）' : '符合条件') : '不符合：' + ev.unmet.join('、')),
-        note: ev.ok ? '可投递' : '不符合',
+        d: op.tierName + ' · 招 ' + op.headcount + ' 人 · 预计转正月薪 ¥' + U.money(mr.min) + '-' + U.money(mr.max) + ' · ' + op.reqText + ' ｜ ' +
+          (ev.ok ? (ev.match ? '与你的' + s.edu.degree + '学历匹配' : '可投递（大材小用，薪资按岗位走）') + (ev.certLater ? '，' + ev.certLater + '可入职后考' : '') : '不符合：' + ev.unmet.join('、')),
+        note: tag,
         op: op
       };
     });
     if (backFn) opts.push({ t: '← 返回上一级', d: '重新选择公司/去向', back: true });
     s.pending = {
-      kind: 'choice', cancellable: true, cancelLabel: '取消应聘', eyebrow: (campus ? '校 园 招 聘' : '社 会 招 聘') + ' · ' + co.name, title: co.name + ' 在招岗位（' + openings.length + ' 个）',
-      desc: co.industry + ' · ' + co.city + ' · 企业学历要求 ' + co.need + '。岗位与部门根据公司自身业务需要生成，不同部门岗位的学历、专业、经验、证书要求各不相同。' +
-        (campus ? '校招只看学历，经验/年龄/证书放宽，证书可先入职后考。' : '社招须同时满足学历、专业、工作经验、证书与年龄要求。') +
-        '学历薪资系数：大专 0.90 / 本科 1.00 / 硕士 1.25 / 博士 1.45。入职后均有 ' + (campus ? '6' : '3') + ' 个月试用期/实习期，考核通过才能转正。',
+      kind: 'choice', cancellable: true, cancelLabel: '取消应聘', eyebrow: (campus ? '校 园 招 聘' : '社 会 招 聘') + ' · ' + co.name, title: co.name + ' 在招岗位（' + openings.length + ' 个，可投 ' + okCount + ' 个）',
+      desc: co.industry + ' · ' + co.city + '。岗位按学历分五层（基础/大专/本科/硕士/博士），已按你的' + s.edu.degree + '学历排序：可投 ' + okCount + ' 个，其中本层匹配 ' + matchCount + ' 个排在最前。' +
+        (campus ? '校招只看学历，经验/年龄/证书放宽，证书可先入职后考。' : '社招须同时满足学历、专业、工作经验、证书与年龄要求；基础岗位学历不限/中专、专业不限。') +
+        '薪资按岗位层走，高学历投低层岗位不加薪。入职后均有 ' + (campus ? '6' : '3') + ' 个月试用期/实习期，考核通过才能转正。' + G.eduUpgradeHint(s),
       options: opts,
       onPick: function (i, opt) {
         if (opt.back) return backFn();
@@ -1819,6 +2123,56 @@ function growYear(s) {
   G.genCompanyOpenings = genCompanyOpenings;
   G.evalOpening = evalOpening;
   G.afterGraduate = afterGraduate;
+
+  /* ===== v16 待业兜底：长期待业/金钱为负/超社招年龄时，零工·劳务·社区岗位始终有出路 ===== */
+  G.fallbackJobEligible = function (s) {
+    s = s || G.state;
+    if (!s || s.job || s.biz || G.isStudent(s) || s.age < 18 || (s.flags && s.flags.retired)) return false;
+    var ageLimit = G.eduRank(s) >= 6 ? 50 : 45;
+    return G.unemployedMonthsOf(s) >= 6 || (s.st && s.st.money < 0) || s.age > ageLimit;
+  };
+  G.fallbackOpenings = function (s) {
+    var wf = G.wageFactor(s.loc.tier);
+    function mk(company, dept, pos, careerId, lo, hi) {
+      var mMin = Math.min(5200, Math.max(3000, Math.round(lo * wf / 100) * 100));
+      var mMax = Math.min(6000, Math.max(mMin + 400, Math.round(hi * wf / 100) * 100));
+      return {
+        company: company, city: s.loc.city, industry: '基础就业', deptKey: dept, deptName: dept,
+        position: pos, careerId: careerId, cert: '', needEdu: '不限', majors: [], minExp: 0,
+        tier: 'basic', tierName: '基础岗位', tierRank: 3, fallback: true,
+        payMin: Math.round(mMin * 12 / 0.82 / 1000) / 10,
+        payMax: Math.round(mMax * 12 / 0.82 / 1000) / 10,
+        headcount: 5, reqText: '学历不限 · 专业不限 · 应届可投'
+      };
+    }
+    return [
+      mk('社区就业服务站', '社区服务', '社区网格员', 'social_worker', 3400, 4600),
+      mk('零工市场', '仓储物流', '仓储分拣员', 'courier', 3800, 5200),
+      mk('劳务派遣公司', '后勤服务', '保洁/保安', 'security_guard', 3200, 4400),
+      mk('同城配送站点', '配送部', '快递/外卖配送员', 'rider', 4200, 6000)
+    ];
+  };
+  function openFallbackJobs(s) {
+    var openings = G.fallbackOpenings(s);
+    var reason = s.st.money < 0 ? '你目前金钱为负（¥' + U.money(s.st.money) + '），先就业止血最重要。'
+      : G.unemployedMonthsOf(s) >= 6 ? '你已待业 ' + G.unemployedMonthsOf(s) + ' 个月，基础就业渠道已开放。'
+      : '社招年龄已超上限，基础就业渠道仍可就业。';
+    return beginChoice(s, {
+      cancellable: true, cancelLabel: '暂不就业',
+      eyebrow: '基 础 就 业', title: '零工 / 劳务 / 社区岗位',
+      desc: reason + '以下岗位学历不限、专业不限，入职后有试用期，晋升走对应职业阶梯；就业后可边工作边自考/考证提升，再跳到更高层岗位。' + G.eduUpgradeHint(s),
+      options: openings.map(function (op) {
+        var mr = G.openingMonthlyRange(s, op);
+        return {
+          t: op.company + ' · ' + op.position,
+          d: '基础岗位 · 预计转正月薪 ¥' + U.money(mr.min) + '-' + U.money(mr.max) + ' · 学历不限 · 专业不限',
+          note: '可直接入职', op: op
+        };
+      }),
+      onPick: function (i, opt) { hireIntoJob(s, opt.op, false); }
+    });
+  }
+  G.openFallbackJobs = openFallbackJobs;
 
   /* 试用期/实习期按月考核 */
   function updateProbation(s, job) {
@@ -1839,9 +2193,12 @@ function growYear(s) {
         job.probationExtends = (job.probationExtends || 0) + 1;
         var why = !certOk ? '未取得岗位要求的「' + job.certNeed + '」' : '考核平均仅 ' + avg + ' 分（需≥62）';
         if (job.probationExtends >= 2) {
-          addLog(s, 'work', '试用期再次考核未通过（' + why + '），公司决定不予转正并解除劳动合同，你失去了这份工作。', true);
+          /* 试用期规则单独说明：试用期两次考核不通过解除合同，不适用转正后辞退的2n+1补偿 */
+          if (G.snapshotJob) G.snapshotJob(s);
+          addLog(s, 'work', '试用期再次考核未通过（' + why + '），公司决定不予转正并解除劳动合同。试用期解除不适用转正后辞退的 2n+1 补偿，你进入待业状态，可重新找工作。', true);
           if (G.toast) G.toast('试用期未通过，被辞退', 'bad');
-          s.job = null;
+          s.job = null; s.phase = 'work';
+          if (s.flags) s.flags.unemployedMonths = 0;
         } else {
           job.probationTotal = (job.probationTotal || 3) + 3;
           job.probAcc = 0; job.probationMonths = 0;
@@ -1852,6 +2209,108 @@ function growYear(s) {
     }
   }
   G.updateProbation = updateProbation;
+
+  /* ===== v16 企业辞退：绩效改进期预警 → 仍不达标才辞退，补偿 2n+1 =====
+     n = 本公司工作年限：不满半年按0.5年，半年以上不满1年按1年；
+     每满1年计1年，余数不满半年按0.5年、半年以上按1年（劳动法口径）。
+     补偿 = 转正月薪 × (2n+1)，辞退时一次性到账。
+     试用期单独规则：试用期考核两次不通过解除合同，不适用2n+1（见 updateProbation）。 */
+  G.severanceYears = function (months) {
+    months = Math.max(0, Math.floor(U.finite(months, 0)));
+    if (months < 6) return 0.5;
+    var years = Math.floor(months / 12), rem = months % 12;
+    if (rem === 0) return years;
+    return years + (rem < 6 ? 0.5 : 1);
+  };
+  G.severanceCompensation = function (job) {
+    var months = Math.max(0, Math.floor(U.finite(job && (job.totalMonths != null ? job.totalMonths : job.months), 0)));
+    var n = G.severanceYears(months);
+    var monthly = Math.max(0, Math.round(U.finite(job && (job.salaryBase || job.salary), 0)));
+    var multiple = 2 * n + 1;
+    return { months: months, n: n, monthly: monthly, multiple: multiple, amount: Math.round(monthly * multiple) };
+  };
+  function isCompanyJob(job) {
+    return !!(job && job.company && job.special !== 'civil' && job.special !== 'biz' &&
+      (job.cat === 'enterprise' || job.cat === 'skill'));
+  }
+  G.isCompanyJob = isCompanyJob;
+  /* 能力与岗位严重不匹配：学历低于岗位要求（旧存档）/岗位证书长期缺失 */
+  function severeMismatch(s, job) {
+    var needRank = job.needEdu && job.needEdu !== '不限' ? (G.EDU_RANK[job.needEdu] || 0) : 0;
+    if (needRank && G.eduRank(s) < needRank) return '学历与岗位要求严重不匹配';
+    if (job.certNeed && !G.hasCert(s, job.certNeed)) return '岗位证书「' + job.certNeed + '」长期缺失';
+    return '';
+  }
+  /* 年度绩效评估后调用：不达标先预警进改进期，绝不无预警直接辞退 */
+  G.companyPerformanceReview = function (s) {
+    var job = s && s.job;
+    if (!isCompanyJob(job) || job.probation || (s.flags && s.flags.retired)) return null;
+    var perf = Math.round(U.finite(job.perf, 60));
+    var mismatch = severeMismatch(s, job);
+    if (perf >= 45 && !mismatch) {
+      job.badPerfStreak = 0;
+      return null;
+    }
+    job.badPerfStreak = (job.badPerfStreak || 0) + 1;
+    if (!job.pip) {
+      var months = mismatch ? 3 : 6;
+      job.pip = { monthsLeft: months, total: months, acc: 0, count: 0, reason: mismatch || ('年度绩效考核 ' + perf + ' 分不达标') };
+      addLog(s, 'work', '【绩效预警】' + job.company + '人力资源部约谈你：' + job.pip.reason + '，公司决定对你启动 ' + months + ' 个月绩效改进期（PIP）。改进期内考核达标可解除预警；仍不达标，公司将依法解除劳动合同并支付 2n+1 补偿。', true);
+      if (G.toast) G.toast('绩效预警：进入' + months + '个月改进期', 'bad');
+      return job.pip;
+    }
+    return job.pip;
+  };
+  /* 改进期按月考核：达标解除预警，期满仍不达标辞退并支付2n+1 */
+  function updatePerformanceImprovement(s, job) {
+    if (!isCompanyJob(job) || !job.pip || job.probation) return;
+    var pip = job.pip;
+    var monthly = U.clamp(38 + (job.perf || 60) * 0.35 + (s.attrs.int + s.attrs.eq + s.attrs.con) / 36 + U.rand(-5, 8), 0, 100);
+    pip.acc = (pip.acc || 0) + monthly;
+    pip.count = (pip.count || 0) + 1;
+    pip.monthsLeft = Math.max(0, (pip.monthsLeft || 0) - 1);
+    job.pipAvg = Math.round(pip.acc / pip.count);
+    if (pip.monthsLeft > 0) return;
+    var avg = job.pipAvg;
+    job.pip = null;
+    if (avg >= 55 && !severeMismatch(s, job)) {
+      job.badPerfStreak = 0;
+      job.perf = Math.max(job.perf || 60, 55);
+      addLog(s, 'work', '绩效改进期考核通过（平均 ' + avg + ' 分），' + job.company + '解除绩效预警，你继续留任' + (job.position || job.rankName) + '。', true);
+      if (G.toast) G.toast('绩效改进通过，解除预警', 'good');
+      return;
+    }
+    G.dismissCompanyEmployee(s, '绩效改进期考核仍不达标（平均 ' + avg + ' 分，需≥55分' +
+      (severeMismatch(s, job) ? '；' + severeMismatch(s, job) : '') + '）');
+  }
+  G.updatePerformanceImprovement = updatePerformanceImprovement;
+  /* 辞退并支付2n+1：一次性到账，纪事写明计算过程，之后进入待业可重新求职 */
+  G.dismissCompanyEmployee = function (s, reason) {
+    var job = s && s.job;
+    if (!job) return null;
+    var comp = G.severanceCompensation(job);
+    var company = job.company || job.org || '公司';
+    var position = job.position || job.rankName || job.name || '';
+    if (G.snapshotJob) G.snapshotJob(s);
+    s.st.money = U.finite(s.st.money, 0) + comp.amount;
+    s.flags.lastSeverance = {
+      company: company, position: position, months: comp.months, n: comp.n,
+      monthly: comp.monthly, multiple: comp.multiple, amount: comp.amount,
+      year: s.date.y, month: s.date.m
+    };
+    s.flags.dismissed = (s.flags.dismissed || 0) + 1;
+    s.flags.unemployedMonths = 0;
+    s.job = null; s.phase = 'work';
+    s.st.stress = U.clamp((s.st.stress || 0) + 10, 0, 100);
+    addLog(s, 'work', '【辞退补偿到账】' + company + '因' + reason + '，依法解除与你的劳动合同（' + position + '）。' +
+      '补偿按 2n+1 计算：你在本公司工作 ' + comp.months + ' 个月，折算 n=' + comp.n + ' 年' +
+      '（不满半年按0.5年、半年以上不满1年按1年），转正月薪 ¥' + U.money(comp.monthly) +
+      ' × (2×' + comp.n + '+1=' + comp.multiple + ') = ¥' + U.money(comp.amount) +
+      '，已一次性到账。你进入待业状态，可通过「主动行动」重新找工作。', true);
+    s.jobHistory.push({ year: s.date.y, text: '被' + company + '辞退（' + position + '），获2n+1补偿 ¥' + U.money(comp.amount) });
+    if (G.toast) G.toast('被辞退，2n+1补偿 ¥' + U.money(comp.amount) + ' 已到账', 'bad');
+    return comp;
+  };
 
   function guessCareerFromPosition(pos, majors, majorName) {
     if (/算法/.test(pos)) return 'algorithm_engineer';
@@ -2846,7 +3305,8 @@ function growYear(s) {
     if (s.attrs.con < 35) unmet.push('体质需≥35（义务兵标准，当前' + Math.round(s.attrs.con) + '，还差' + Math.ceil(35 - s.attrs.con) + '点）'); /* v10 义务兵体质门槛35 */
     return { ok: !unmet.length, unmet: unmet };
   };
-  function enlist(s) {
+  /* v17 onAbort：毕业出路中参军被取消/体检未过时返回毕业出路选择，不再卡在校阶段 */
+  function enlist(s, onAbort) {
     if (s.job && s.job.cat === 'military') { if (G.toast) G.toast('你已是现役军人。', 'bad'); return; }
     if (s.job && s.job.special === 'civil') { if (G.toast) G.toast('你现在是公务员，在职期间不能应征入伍，请先辞去公职。', 'bad'); addLog(s, 'work', '公务员在职期间不能应征入伍，请先辞去公职。'); return; }
     if (s.biz) { if (G.toast) G.toast('你正在经营公司，请先关闭公司后再应征入伍。', 'bad'); return; }
@@ -2858,7 +3318,7 @@ function growYear(s) {
       if (G.toast) G.toast('体检未通过：' + chk.unmet.join('；'), 'bad');
       if (s.attrs.con < 35 && s.age >= 16 && s.age <= 26) {
         s.pending = {
-          kind: 'choice', cancellable: true, cancelLabel: '取消', eyebrow: '体 检 未 通 过', title: '体质不达标，怎么办？',
+          kind: 'choice', cancellable: true, cancelLabel: '取消', onCancel: onAbort || null, eyebrow: '体 检 未 通 过', title: '体质不达标，怎么办？',
           desc: '义务兵体检要求体质≥35，你当前体质 ' + Math.round(s.attrs.con) + '，还差 ' + Math.ceil(35 - s.attrs.con) + ' 点。可以通过体能训练提升后复检，26岁前都有机会。',
           options: [
             { t: '参加体能训练（3个月）', d: '跑步+力量训练，体质 +8~14，花费约 2000 元，压力上升', mode: 'train' },
@@ -2872,45 +3332,48 @@ function growYear(s) {
               addLog(s, 'work', '你坚持体能训练三个月，体质提升到 ' + Math.round(s.attrs.con) + '（+' + gain + '）。' + (s.attrs.con >= 35 ? '已达到义务兵体检标准，可以重新报名复检！' : '仍未达到35点，可以继续训练。'), true);
               if (G.toast) G.toast('体质 ' + Math.round(s.attrs.con) + (s.attrs.con >= 35 ? '，可复检入伍' : '，继续训练'), s.attrs.con >= 35 ? 'good' : '');
             } else addLog(s, 'work', '你放弃了参军的打算。');
+            if (onAbort) onAbort();
           }
         };
+        return;
       }
+      if (onAbort) onAbort();
       return;
     }
-    if (G.isStudent(s) && s.edu.stage === 'college' && s.age < 18) return;
+    if (G.isStudent(s) && s.edu.stage === 'college' && s.age < 18) { if (onAbort) onAbort(); return; }
     var canOfficer = G.eduRank(s) >= 5 && s.attrs.con >= 40 && s.age <= (G.eduRank(s) >= 7 ? 28 : G.eduRank(s) >= 6 ? 26 : 24); /* v10 直招军官体质40,义务兵35 */
     var opts = [
       { t: '义务兵（士兵）', d: '服役2年，可转士官、考军校提干', res: '你报名参军，成为一名义务兵。', kind: 'soldier', note: canOfficer ? '' : '士兵通道' }
     ];
     if (canOfficer) opts.unshift({ t: '直招军官（本科及以上）', d: '本科授少尉、硕士授中尉、博士授上尉', note: '学历通道·起点高', res: '你通过了直招军官选拔。', kind: 'officer' });
     s.pending = {
-      kind: 'choice', cancellable: true, cancelLabel: '取消入伍', eyebrow: '应 征 入 伍', title: '服现役方式',
+      kind: 'choice', cancellable: true, cancelLabel: '取消入伍', onCancel: onAbort || null, eyebrow: '应 征 入 伍', title: '服现役方式',
       desc: '体检通过（体质 ' + Math.round(s.attrs.con) + '，义务兵标准≥35' + (canOfficer ? '，直招军官标准≥40已达标' : '') + '）、政审通过。士兵与军官是两条不同的发展通道：士兵按军衔（列兵→一级军士长）晋升，军官按军衔与职务级别（排职→战区职）晋升，可转业安置。',
       options: opts,
       onPick: function (i, opt) {
-        chooseMilService(s, opt.kind);
+        chooseMilService(s, opt.kind, onAbort);
       }
     };
   }
   G.enlist = enlist;
 
-  function chooseMilService(s, kind) {
+  function chooseMilService(s, kind, onAbort) {
     s.pending = {
-      kind: 'choice', cancellable: true, cancelLabel: '取消入伍', eyebrow: '军 种 选 择', title: '选择军种',
+      kind: 'choice', cancellable: true, cancelLabel: '取消入伍', onCancel: onAbort || null, eyebrow: '军 种 选 择', title: '选择军种',
       desc: '中国人民解放军现役部队由陆军、海军、空军、火箭军等军种和武警部队、信息支援部队、联勤保障部队组成。',
       options: G.MIL_SERVICES.map(function (sv) {
         return { t: sv.n, d: '兵种：' + sv.branches.join('、'), res: '你成为' + sv.n + '的一员。', service: sv };
       }),
       onPick: function (i, opt) {
-        chooseMilBranch(s, kind, opt.service);
+        chooseMilBranch(s, kind, opt.service, onAbort);
       }
     };
   }
 
-  function chooseMilBranch(s, kind, sv) {
+  function chooseMilBranch(s, kind, sv, onAbort) {
     var list = sv.branches.slice().sort(function () { return Math.random() - 0.5; }).slice(0, 6);
     s.pending = {
-      kind: 'choice', cancellable: true, cancelLabel: '取消入伍', eyebrow: '兵 种 选 择', title: sv.n + ' · 选择兵种',
+      kind: 'choice', cancellable: true, cancelLabel: '取消入伍', onCancel: onAbort || null, eyebrow: '兵 种 选 择', title: sv.n + ' · 选择兵种',
       desc: '不同兵种训练内容与发展方向不同。',
       options: list.map(function (b) {
         return { t: sv.n + ' · ' + b, d: kind === 'officer' ? '军官起点：少尉（排职）' : '士兵起点：列兵（义务兵）', res: '你被分配到' + sv.n + b + '部队。', branch: b };
@@ -4497,58 +4960,59 @@ function growYear(s) {
   }
   G.partyServeYears = partyServeYears;
 
-  /* 地区细分：街道/乡镇 → 县区 → 地市 → 省 → 全国（基于 G.REGIONS 数据动态细分） */
+  /* 户籍地：游戏无独立迁户机制，出生地 s.loc 即户籍地；若将来有 s.hukou 迁户字段则优先跟随新户籍。
+     党内领导竞选地点以户籍地为准，与工作地无关。 */
+  G.partyHukou = function (s) {
+    var h = (s && s.hukou) || (s && s.loc) || {};
+    var provName = h.prov || h.province || '';
+    var prov = provName ? G.getProvince(provName) : null;
+    if (!prov) return null;
+    var cities = prov.cities || [];
+    var cityObj = null;
+    for (var i = 0; i < cities.length; i++) if (cities[i].name === h.city) { cityObj = cities[i]; break; }
+    if (!cityObj) {
+      /* 县区名反查所属城市，兼容旧存档 city 缺失/写错 */
+      for (var j = 0; j < cities.length && !cityObj; j++) {
+        if ((cities[j].counties || []).indexOf(h.county) >= 0) cityObj = cities[j];
+      }
+    }
+    if (!cityObj) cityObj = cities[0] || { name: h.city || prov.name, counties: [] };
+    var counties = cityObj.counties || [];
+    var countyName = counties.indexOf(h.county) >= 0 ? h.county : (counties[0] || h.county || cityObj.name);
+    return { prov: prov.name, city: cityObj.name, county: countyName,
+      path: [prov.name, cityObj.name, countyName].filter(function (x, idx, a) { return x && a.indexOf(x) === idx; }).join(' · ') };
+  };
+
+  /* 党内竞选地区：只生成户籍地对应层级，不再混入邻县/邻市/其他省份。
+     街道乡镇→户籍县区内街道；县区→户籍县区；地市→户籍市；省级→户籍省；全国代表/发言代表→全国（户籍地代表）。 */
   G.partyRegionChoices = function (s, posIdx) {
     var pos = G.PARTY_POSITIONS[posIdx];
     if (!s || !pos) return [];
     var lv = pos.regionLevel;
-    var cur = s.partyInfo.region || {};
-    var provName = cur.prov || (s.loc && s.loc.province) || (G.REGIONS[0] && G.REGIONS[0].name);
-    var cityName = cur.city || (s.loc && s.loc.city) || '';
-    var countyName = cur.county || (s.loc && s.loc.county) || '';
-    var prov = G.getProvince(provName) || G.REGIONS[0];
-    if (!prov) return [];
-    provName = prov.name;
-    var cities = prov.cities || [];
-    var cityObj = null;
-    for (var i = 0; i < cities.length; i++) if (cities[i].name === cityName) { cityObj = cities[i]; break; }
-    if (!cityObj) cityObj = cities[0] || { name: cityName || '市', counties: [] };
-    cityName = cityObj.name;
-    var counties = cityObj.counties || [];
-    if (counties.indexOf(countyName) < 0) countyName = counties[0] || countyName || '县';
+    var hk = G.partyHukou(s);
+    if (!hk) return [];
+    var provName = hk.prov, cityName = hk.city, countyName = hk.county;
     function regPath(parts) {
       var seen = {}, arr = [];
       parts.forEach(function (p) { if (p && !seen[p]) { seen[p] = 1; arr.push(p); } });
       return arr.join(' · ');
     }
+    function base(level, name, path, town) {
+      return { level: level, regionLevel: level, levelName: pos.n, name: name, path: path,
+        prov: provName, city: cityName, county: countyName, town: town || '', hukou: hk.path };
+    }
     if (lv === 0) {
-      var towns = [countyName + '城关街道', countyName + '高新区街道', countyName + '中心乡镇'];
+      var baseName = countyName.replace(/(自治县|自治旗|林区|特区|新区|县|区|市|旗)$/, '') || countyName;
+      var towns = [baseName + '城关街道', baseName + '高新区街道', baseName + '中心乡镇'];
       return towns.map(function (tn) {
-        return { level: 0, regionLevel: 0, levelName: pos.n, name: tn, path: regPath([provName, cityName, countyName, tn]), prov: provName, city: cityName, county: countyName, town: tn };
+        return base(0, tn, regPath([provName, cityName, countyName, tn]), tn);
       });
     }
-    if (lv === 1) {
-      var cl = [countyName];
-      for (var ci = 0; ci < counties.length && cl.length < 3; ci++) if (cl.indexOf(counties[ci]) < 0) cl.push(counties[ci]);
-      return cl.map(function (cn) {
-        return { level: 1, regionLevel: 1, levelName: pos.n, name: cn, path: regPath([provName, cityName, cn]), prov: provName, city: cityName, county: cn, town: '' };
-      });
-    }
-    if (lv === 2) {
-      var cty = [cityName];
-      for (var cj = 0; cj < cities.length && cty.length < 3; cj++) if (cty.indexOf(cities[cj].name) < 0) cty.push(cities[cj].name);
-      return cty.map(function (cnm) {
-        return { level: 2, regionLevel: 2, levelName: pos.n, name: cnm, path: regPath([provName, cnm]), prov: provName, city: cnm, county: '', town: '' };
-      });
-    }
-    if (lv === 3) {
-      var pl = [provName];
-      for (var pi2 = 0; pi2 < G.REGIONS.length && pl.length < 3; pi2++) if (G.REGIONS[pi2].name !== provName) pl.push(G.REGIONS[pi2].name);
-      return pl.map(function (pn) {
-        return { level: 3, regionLevel: 3, levelName: pos.n, name: pn, path: pn, prov: pn, city: '', county: '', town: '' };
-      });
-    }
-    return [{ level: 4, regionLevel: 4, levelName: pos.n, name: '全国', path: '全国', prov: '', city: '', county: '', town: '' }];
+    if (lv === 1) return [base(1, countyName, regPath([provName, cityName, countyName]))];
+    if (lv === 2) return [base(2, cityName, regPath([provName, cityName]))];
+    if (lv === 3) return [base(3, provName, provName)];
+    return [{ level: lv, regionLevel: lv, levelName: pos.n, name: '全国', path: '全国（' + provName + '户籍代表）',
+      prov: provName, city: cityName, county: countyName, town: '', hukou: hk.path }];
   };
 
   G.partyElectionCheck = function (s) {
@@ -4602,7 +5066,7 @@ function growYear(s) {
     var curOffice = s.partyInfo.partyPos >= 0 && s.partyInfo.partyPos < G.PARTY_POSITIONS.length ? G.PARTY_POSITIONS[s.partyInfo.partyPos].title : '无';
     s.pending = {
       kind: 'choice', cancellable: true, cancelLabel: '取消竞选', eyebrow: '党 内 选 举', title: '竞选' + chk.pos.n + '（党内第 ' + (chk.nextIdx + 1) + ' 级）',
-      desc: '目标职务：' + chk.pos.title + '（管辖范围：' + chk.pos.scope + '）\n你的党派：' + partyNameOf(s) + ' ｜ 所属党派支持：' + Math.round(partySupportOf(s)) + '/100 ｜ 当前党内职务：' + curOffice + '。请选择你要竞选的地区（地区逐级细分，当选后可在管辖地区发布政策并参加政策投票）：',
+      desc: '目标职务：' + chk.pos.title + '（管辖范围：' + chk.pos.scope + '）\n你的党派：' + partyNameOf(s) + ' ｜ 所属党派支持：' + Math.round(partySupportOf(s)) + '/100 ｜ 当前党内职务：' + curOffice + '。\n户籍地：' + ((G.partyHukou(s) || {}).path || '—') + '。党内领导按户籍地竞选（与工作地无关）：户籍在哪里，就竞选哪里的对应层级职务。当选后可在管辖地区发布政策并参加政策投票。',
       options: opts,
       onPick: function (i, opt) { if (opt.back) return; attemptPartyElection(s, chk.nextIdx, opt.reg); }
     };
@@ -5468,8 +5932,12 @@ function growYear(s) {
   /* 在校家庭支持（元/月）：大学/研究生阶段家里每月补贴生活费，
      按家庭收入分档；孤儿院长大则有助学金兜底。 */
   G.studentSupport = function (s) {
-    if (!s || (s.phase !== 'college' && s.phase !== 'grad')) return 0;
+    if (!s) return 0;
     var cost = G.livingCost(s.loc.tier);
+    /* v17 基础教育在校（小学/初中/高中/中专/技校）生活教育费由家庭全额承担，
+       成年后仍在校也不再无收入每月扣费背巨债 */
+    if (['primary', 'junior', 'high', 'vocational', 'tech'].indexOf(s.phase) >= 0) return cost;
+    if (s.phase !== 'college' && s.phase !== 'grad') return 0;
     if (s.fam && s.fam.structKey === 'orphan') return Math.round(cost * 0.5);
     var inc = (s.fam && s.fam.income) || 0;
     var ratio = inc >= 400000 ? 0.9 : inc >= 150000 ? 0.75 : inc >= 60000 ? 0.55 : 0.3;
@@ -5515,12 +5983,22 @@ function growYear(s) {
         }
       }
       s.job.months++;
-      s.job.totalMonths++;
+      s.job.totalMonths = (s.job.totalMonths || 0) + 1; /* 本公司累计月数，辞退补偿n的口径 */
       if (s.job.special === 'civil' || (s.job.org && s.job.leader)) s.job.posMonths++;
       if (s.job.special === 'civil') G.civilMonthlyTick(s, s.job); /* v15 试用期/基层锻炼/级别年限 */
       s.stat.yearsWorked += 1 / 12;
       if (s.job.probation) updateProbation(s, s.job);
+      else if (s.job) updatePerformanceImprovement(s, s.job); /* v16 绩效改进期按月考核 */
       if (s.job) stopUnemploymentOnJob(s);
+    }
+    /* v16 待业月数：成年、无工作无公司、非在校非退休时累计，就业清零（兜底渠道判定） */
+    if (!s.flags) s.flags = {};
+    if (s.job || s.biz) s.flags.unemployedMonths = 0;
+    else if (s.age >= 18 && !G.isStudent(s) && !s.flags.retired) {
+      s.flags.unemployedMonths = (s.flags.unemployedMonths || 0) + 1;
+      if (s.flags.unemployedMonths === 6) {
+        addLog(s, 'work', '你已待业满 6 个月，基础就业渠道已开放：可在「主动行动」选择零工/劳务/社区岗位先就业。' + G.eduUpgradeHint(s), true);
+      }
     }
     /* ---- 夫妻共同财产：婚后配偶收入并入家庭账户 ---- */
     if (s.marriage) {
@@ -5530,8 +6008,8 @@ function growYear(s) {
         s.marriage.jointTotal = (s.marriage.jointTotal || 0) + spInc;
       }
     }
-    /* 在校家庭支持并入当月收入 */
-    income += G.studentSupport(s);
+    /* 在校家庭支持并入当月收入（基础教育由家庭直接承担开支，不计个人现金收入） */
+    if (s.phase === 'college' || s.phase === 'grad') income += G.studentSupport(s);
     /* B2 转业差额补贴：3年逐年递减（100%/70%/40%） */
     if (s.job && s.job.transferSubsidy && s.job.transferSubsidyMonths > 0) {
       var subYear = 3 - Math.ceil(s.job.transferSubsidyMonths / 12);
@@ -5614,13 +6092,13 @@ function growYear(s) {
     var familyCost = s.marriage ? cost * 0.65 : 0;
     var childCost = (s.children || []).filter(function (c) { return c.age < 22; }).length * cost * 0.58; /* v10 子女成本真实化 */
     /* 无房成年人的房租（有房则免租，买房的长期价值在此体现） */
-    if (s.age >= 22 && !(s.finance.houses && s.finance.houses.length) && !(s.job && s.job.cat === 'military')) childCost += cost * ({ 1: 1.35, 2: 1.1, 3: 0.92, 4: 0.75, 5: 0.6 }[s.loc.tier] || 0.85); /* v10 房租按城市分档 */
+    if (s.age >= 22 && !G.isStudent(s) && !(s.finance.houses && s.finance.houses.length) && !(s.job && s.job.cat === 'military')) childCost += cost * ({ 1: 1.35, 2: 1.1, 3: 0.92, 4: 0.75, 5: 0.6 }[s.loc.tier] || 0.85); /* v10 房租按城市分档 */
     /* 富裕家庭生活方式成本：资产越大日常开销越高（边际收益递减的一部分） */
     if (s.age >= 18 && s.st.money > 1900000) childCost += Math.min(80000, (s.st.money - 1900000) * 0.0035); /* v10 中位守恒 */
     /* v7 消费升级:家庭支出随收入增长,储蓄率不再结构性过高 */
     if (s.age >= 22 && income > 0) childCost += Math.max(0, income * 0.34 - (cost + familyCost + childCost)) * 0.85; /* v10 中位守恒 */
-    if (s.age < 18 && !s.job && !s.biz && !s.marriage) {
-      /* 未成年：生活开支由家庭账户承担，个人现金不扣成负数（年度明细见 growYear 日志） */
+    if ((s.age < 18 || ['primary', 'junior', 'high', 'vocational', 'tech'].indexOf(s.phase) >= 0) && !s.job && !s.biz && !s.marriage) {
+      /* 未成年/基础教育在校：生活开支由家庭账户承担，个人现金不扣成负数 */
       s.fam.childCostTotal = (s.fam.childCostTotal || 0) + cost;
       if (s.st.money < 0) s.st.money = 0;
     } else {
@@ -5633,6 +6111,7 @@ function growYear(s) {
     if (s.biz) stressDelta += 2.0;
     else if (s.job) stressDelta += age > 30 ? 1.75 : 1.65;
     else if (s.phase === 'college' || s.phase === 'grad') stressDelta += 1.4;
+    else if (G.isStudent(s)) stressDelta += 0.5; /* v17 在校学业压力,不按成年待业计 */
     else if (age >= 18 && !s.flags.retired) stressDelta += 1.3;
     if (s.flags.retired) stressDelta -= 1.2;
     if (s.st.money < 0) stressDelta += 0.4;
@@ -6064,8 +6543,12 @@ function growYear(s) {
           } else cj.badStreak = 0;
         }
       }
-      /* v10 裁员/停滞通道:基层与企业有真实失业风险,体制内基本稳定 */
-      if (s.job.special !== 'civil' && s.job.special !== 'biz' && s.job.cat !== 'military' && !s.flags.retired && s.age < 60) {
+      /* v16 企业绩效考核：不达标先预警进改进期，改进期仍不达标才辞退并付2n+1，不再随机无预警裁员 */
+      if (isCompanyJob(s.job) && !s.job.probation && !s.flags.retired && s.age < 60) {
+        G.companyPerformanceReview(s);
+      }
+      /* v10 裁员/停滞通道:仅非企业岗位保留原通道,体制内基本稳定 */
+      if (s.job && !isCompanyJob(s.job) && s.job.special !== 'civil' && s.job.special !== 'biz' && s.job.cat !== 'military' && !s.flags.retired && s.age < 60) {
         var layP = s.job.cat === 'skill' || s.job.cat === 'free' ? 0.028 : s.job.cat === 'enterprise' ? 0.012 : 0.002;
         if (s.age >= 45) layP *= 1.8;
         if ((s.job.perf || 70) < 50) layP *= 2;
@@ -6364,6 +6847,8 @@ function growYear(s) {
       if (s.date.m === s.born.m && s.date.d === s.born.d) onBirthday(s);
       if (s.date.d === 1) monthlySettle(s);
       if (s.date.m === 1 && s.date.d === 1) yearlySettle(s);
+      /* v17 学业阶段守卫：毕业事件漏触发/被取消/超龄时立即补触发或强制毕业 */
+      if (!s.pending) G.checkEduStageGuard(s);
       if ((s.phase === 'college' || s.phase === 'grad') && s.edu.semIndex >= s.edu.totalSem && !s.edu.thesis && !s.pending) {
         graduate(s);
       }
@@ -6508,7 +6993,7 @@ function growYear(s) {
         },
         {
           t: '参军入伍', d: '到部队锻炼', res: '你报名参军。',
-          onPick: function () { enlist(s); }
+          onPick: function () { enlist(s, function () { vocationalGrad(s); }); }
         },
         {
           t: '自考成人大学（半工半读）', d: '没考上大专也能读 · 毕业颁发大专毕业证书', res: '你报名了自考成人大学。',
@@ -6815,7 +7300,10 @@ function growYear(s) {
     if (s.job && s.age >= 20 && s.job.special !== 'biz') list.push({ k: 'resign', n: '辞职', d: '离开现在的岗位' });
     if (!G.jobhuntBlockReason(s, true)) {
       var cdLeft = (s.flags.jobhuntCooldownUntilMonth || 0) >= s.date.y * 12 + s.date.m;
-      list.push({ k: 'jobhunt', n: '找工作', d: cdLeft ? '社会招聘 · 本月已投递未通过，下个月再投' : '社会招聘 · 年龄45岁以下（硕士/博士50岁以下）' });
+      list.push({ k: 'jobhunt', n: '找工作', d: cdLeft ? '社会招聘 · 本月已投递未通过，下个月再投' : '社会招聘 · 按' + s.edu.degree + '学历匹配岗位（' + G.jobTierForEdu(s).n + '优先）· 年龄45岁以下（硕士/博士50岁以下）' });
+    }
+    if (G.fallbackJobEligible(s)) {
+      list.push({ k: 'fallback_job', n: '基础就业渠道', d: (s.st.money < 0 ? '金钱为负先就业止血 · ' : G.unemployedMonthsOf(s) >= 6 ? '已待业' + G.unemployedMonthsOf(s) + '个月 · ' : '超社招年龄仍可就业 · ') + '零工/劳务/社区岗位 · 学历不限' });
     }
     if (s.age >= 18) {
       Object.keys(G.CERTS).forEach(function (cn) {
@@ -6905,6 +7393,7 @@ function growYear(s) {
       var was = s.job.special === 'civil' ? '公务员（' + s.job.org + '·' + s.job.rankName + '）' : s.job.name;
       s.job = null;
       s.phase = 'work';
+      s.flags.unemployedMonths = 0;
       addLog(s, 'work', '你辞去了' + was + '的工作。', true);
       return;
     }
@@ -6913,20 +7402,28 @@ function growYear(s) {
     if (k === 'claim_unemployment') return G.claimUnemployment(s);
     if (k === 'upgrade_degree') return G.startUpgrade(s);
     if (k === 'self_study') return G.startSelfStudy(s);
+    if (k === 'fallback_job') {
+      if (!G.fallbackJobEligible(s)) { G.toast('基础就业渠道在待业满6个月、金钱为负或超社招年龄时开放。', 'bad'); return; }
+      return openFallbackJobs(s);
+    }
     if (k === 'jobhunt') {
       var blockReason = G.jobhuntBlockReason(s);
       if (blockReason) { G.toast(blockReason, 'bad'); addLog(s, 'work', blockReason); return; }
-      var pool = G.COMPANIES.slice(), comps = [];
-      for (var ci = 0; ci < 6; ci++) {
-        var co = pool.splice(U.int(0, pool.length - 1), 1)[0];
-        if (co) comps.push(co);
-      }
+      /* v16 公司按学历匹配度排序并标注可投/匹配岗位数 */
+      var ranked = G.rankCompaniesForJobhunt(s, G.COMPANIES, false, 6);
       return beginChoice(s, {
         cancellable: true, cancelLabel: '取消找工作',
         eyebrow: '社 会 招 聘', title: '选择要应聘的公司',
-        desc: '每家公司按自身业务设有多个部门与岗位，要求各不相同。社招入职需满足学历、专业、工作经验、证书与年龄条件；校招除外（校招可先入职后考证）。入职后均有试用期，考核通过才能转正；学历越高起薪越高。',
-        options: comps.map(function (c) {
-          return { t: c.name + ' · ' + c.city, d: c.industry + ' · 多部门多岗位在招', co: c };
+        desc: '公司已按你的' + s.edu.degree + '学历匹配度排序。岗位分基础/大专/本科/硕士/博士五层：低学历有基础岗位（学历不限/中专），高学历有高级岗位；本层匹配岗位排在最前。社招须满足学历、专业、经验、证书与年龄条件。入职后有试用期，转正后绩效不达标会先进入改进期预警，仍不达标被辞退时公司支付 2n+1 补偿。' + G.eduUpgradeHint(s) +
+          (G.fallbackJobEligible(s) ? '你也可在「主动行动」走基础就业渠道（零工/劳务/社区岗位）。' : ''),
+        options: ranked.map(function (r) {
+          var c = r.co;
+          return {
+            t: c.name + ' · ' + c.city,
+            d: c.industry + ' · 可投 ' + r.okCount + ' 个岗位 · 与你学历匹配 ' + r.matchCount + ' 个' +
+              (r.bestMonthly ? ' · 匹配岗位预计月薪最高约 ¥' + U.money(r.bestMonthly) : ''),
+            note: r.matchCount ? '学历匹配' : '可投递', co: c, match: r
+          };
         }),
         onPick: function (i, opt) {
           openCompanyJobs(s, opt.co, false, function () { G.doAction('jobhunt'); });
