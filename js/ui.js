@@ -9,6 +9,7 @@
   var logQuery = '';
   var logOpenYears = {}; /* 年份 -> 是否展开（默认仅最近一年展开） */
   var seenActions = null; /* 已见过的主动行动 key 集合，用于「新」标记 */
+  var actionsReturn = null; /* v21：从主动行动进入子流程（考试/选择/相亲/招聘等）时记下原分类，子流程结束（完成或取消）后回到行动弹窗 */
   var setup = null;
 
   var $ = function (id) { return document.getElementById(id); };
@@ -1074,6 +1075,9 @@
     var layer = $('modal-layer');
     if (!s || !s.pending) {
       lastModalPending = null;
+      /* v21：主动行动弹窗打开且无子弹窗时保留弹窗（选完一项不自动返回主页），
+         由 openActions 局部刷新列表；手动点「关闭」才关。已关闭（hidden）时不触碰。 */
+      if (s && !s.dead && layer.querySelector('.modal-actions')) return;
       layer.classList.add('hidden'); layer.innerHTML = ''; return;
     }
     var p = s.pending;
@@ -1302,7 +1306,10 @@
     return !ensureSeen()[actionKey(a)];
   }
 
-  function openActions(selectedCat) {
+  /* opts.refresh：执行完一项后原地刷新（留在当前分类、保留列表滚动位置，
+     分类数量/新标记/可用项按最新状态重算）；当前分类已空时落到第一个有项的分类。 */
+  function openActions(selectedCat, opts) {
+    var refresh = !!(opts && opts.refresh);
     var acts = G.actions();
     var s = G.state;
     var seen = ensureSeen();
@@ -1318,6 +1325,7 @@
     var cats = order.filter(function (cat) { return groups[cat] && groups[cat].length; });
     /* 默认展开最常用分类：待业先看找工作，退休先看晚年安排，否则第一个分类 */
     var active = selectedCat && groups[selectedCat] && groups[selectedCat].length ? selectedCat : null;
+    if (!active && refresh) active = cats[0] || null;
     if (!active) {
       var hasJob = acts.some(function (a) { return a.k === 'jobhunt'; });
       if (hasJob && groups['工作事业']) active = '工作事业';
@@ -1338,7 +1346,7 @@
       cards += '<div class="choice-cards action-cards">';
       (groups[active] || []).forEach(function (a) {
         var isNew = !seen[actionKey(a)];
-        cards += '<button class="choice-card' + (isNew ? ' is-new' : '') + '" data-act="do-action" data-k="' + a.k + '" data-arg="' + esc(a.cert || '') + '">' +
+        cards += '<button class="choice-card' + (isNew ? ' is-new' : '') + '" data-act="do-action" data-from="actions" data-cat="' + esc(active || '') + '" data-k="' + a.k + '" data-arg="' + esc(a.cert || '') + '">' +
           '<div class="c-name">' + esc(a.n) + (isNew ? '<span class="new-badge">新</span>' : '') + '</div>' +
           '<div class="c-sub">' + esc(a.d || '') + '</div></button>';
       });
@@ -1348,28 +1356,6 @@
     if (active && groups[active]) {
       groups[active].forEach(function (a) { seen[actionKey(a)] = 1; });
       saveSeen();
-    }
-    var layer = $('modal-layer');
-    /* v19：弹窗已打开时切分类，只更新标签选中态和列表内容，
-       不重建遮罩/弹窗、不重播入场动画，消除重影闪烁；
-       弹窗固定高度（见 .modal-actions），切换时高度不变。 */
-    var existing = selectedCat && !layer.classList.contains('hidden')
-      ? layer.querySelector('.modal-actions .action-list') : null;
-    if (existing) {
-      var tabs = layer.querySelectorAll('.action-tab');
-      for (var ti = 0; ti < tabs.length; ti++) {
-        var tabCat = tabs[ti].getAttribute('data-k');
-        var onTab = tabCat === active;
-        tabs[ti].classList.toggle('active', onTab);
-        tabs[ti].setAttribute('aria-selected', onTab ? 'true' : 'false');
-        if (onTab) {
-          var badge = tabs[ti].querySelector('.action-tab-new');
-          if (badge && badge.parentNode) badge.parentNode.removeChild(badge);
-        }
-      }
-      existing.innerHTML = cards;
-      existing.scrollTop = 0;
-      return active;
     }
     var body = '';
     if (acts.length) {
@@ -1386,6 +1372,21 @@
       body += '</div>';
     }
     body += '<div class="action-list">' + cards + '</div>';
+    var layer = $('modal-layer');
+    /* v19/v21：弹窗已打开时切分类或执行完一项后刷新，只换弹窗主体
+       （标签行+列表，数量与可用项实时更新），不重建遮罩/弹窗外壳、
+       不重播入场动画，消除重影闪烁；弹窗固定高度（见 .modal-actions）。
+       切分类列表回顶部，执行后刷新保留滚动位置方便继续选下一项。 */
+    var existingBody = selectedCat && !layer.classList.contains('hidden')
+      ? layer.querySelector('.modal-actions .action-body') : null;
+    if (existingBody) {
+      var oldList = existingBody.querySelector('.action-list');
+      var keepScroll = refresh && oldList ? oldList.scrollTop : 0;
+      existingBody.innerHTML = body;
+      var newList = existingBody.querySelector('.action-list');
+      if (newList) newList.scrollTop = keepScroll;
+      return active;
+    }
     layer.classList.remove('hidden');
     layer.innerHTML = '<div class="modal modal-actions"><div class="modal-head"><div class="modal-eyebrow">主 动 行 动</div>' +
       '<div class="modal-title">你想做什么</div></div><div class="modal-body action-body">' + body + '</div>' +
@@ -1546,6 +1547,7 @@
       cfg.province = r.province; cfg.city = r.city; cfg.county = r.county;
     }
     G.newGame(cfg);
+    actionsReturn = null;
     logFilter = 'personal'; logQuery = ''; logOpenYears = {};
     var se = $('log-search'); if (se) se.value = '';
     document.querySelectorAll('[data-logfilter]').forEach(function (x) {
@@ -1766,6 +1768,17 @@
         fatal.style.display = 'block';
       }
     }
+    /* v21：子流程结束（pending 清空）后回到主动行动弹窗原分类，刷新数量与可用项；
+       子流程进行中（pending 仍在，含多步选择/考试后接信息弹窗）不打断；
+       死亡/终局不回，手动关闭时 actionsReturn 已清除。 */
+    if (actionsReturn && G.state) {
+      if (G.state.dead) actionsReturn = null;
+      else if (!G.state.pending) {
+        var backCat = actionsReturn.cat;
+        actionsReturn = null;
+        openActions(backCat, { refresh: true });
+      }
+    }
   }
   G.render = renderAll;
 
@@ -1868,9 +1881,10 @@
         $('boot').style.display = 'flex';
         return;
       }
-      if (act === 'open-actions') { openActions(); return; }
+      if (act === 'open-actions') { actionsReturn = null; openActions(); return; }
       if (act === 'action-cat') { openActions(el.getAttribute('data-k')); return; }
       if (act === 'close-sheet') {
+        actionsReturn = null;
         if (s) s.pending = null;
         $('modal-layer').classList.add('hidden');
         return;
@@ -1878,10 +1892,34 @@
       if (act === 'do-action') {
         var k = el.getAttribute('data-k');
         var arg = el.getAttribute('data-arg');
+        /* v21：全部主动行动分类统一：从行动弹窗点选时，点完即完成的动作
+           不自动关闭弹窗，留在当前分类刷新后可继续选下一项；打开考试/
+           选择/相亲/招聘等子流程的动作照常跳转，子流程结束（完成或取消）
+           后由 renderAll 回到行动弹窗原分类。其他页面（党派/事业等）的
+           同名按钮保持原行为，不弹行动弹窗。 */
+        var fromActions = el.getAttribute('data-from') === 'actions';
+        var fromCat = el.getAttribute('data-cat');
+        actionsReturn = null;
         if (s) s.pending = null;
-        $('modal-layer').classList.add('hidden');
-        G.doAction(k, arg);
+        if (!fromActions) $('modal-layer').classList.add('hidden');
+        var toastCount = 0, origToast = G.toast;
+        var logHead = s && s.log ? s.log[0] : null;
+        if (fromActions && origToast) {
+          G.toast = function (msg, type) { toastCount++; return origToast(msg, type); };
+        }
+        try { G.doAction(k, arg); }
+        finally { if (fromActions && origToast) G.toast = origToast; }
+        if (fromActions && s && s.pending && !s.dead) actionsReturn = { cat: fromCat };
         renderAll();
+        if (fromActions && s && !s.pending && !s.dead) {
+          openActions(fromCat, { refresh: true });
+          /* 动作本身没弹 toast 时补一条结果反馈（优先最新纪事） */
+          if (!toastCount && G.toast) {
+            var newLog = s.log && s.log[0] && s.log[0] !== logHead ? s.log[0].text : '';
+            G.toast(newLog ? (newLog.length > 60 ? newLog.slice(0, 60) + '…' : newLog)
+              : '可继续选择下一项', 'good');
+          }
+        }
         return;
       }
       if (act === 'rename') {
