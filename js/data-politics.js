@@ -95,14 +95,30 @@
     return null;
   };
 
-  /* 党内地区职务阶梯：一级一级逐级往上，最终申请党的发言代表（党内领导人） */
+  /* v22 党内线正名：真实序列。partyPos = 最高党内身份下标（-1 普通党员）。
+     产生方式分三类：支部书记由支部党员大会选举；党委委员/常委/书记、中央委员
+     随领导职务自动获得（职务决定党内身份下限）；全国党代会代表、中央候补委员、
+     政治局委员/常委、总书记逐级选举产生（党内身份决定职务上限，软门槛）。
+     纪委书记为党委常委分工单列（县/市/省纪委书记，见 engine committeeRole）。 */
   G.PARTY_POSITIONS = [
-    { k: 'town', n: '街道/乡镇负责人', title: '街道（乡镇）委员会负责人', needSupport: 8, needRep: 0, ageMin: 18, serveYears: 0, baseWin: 0.62, regionLevel: 0, delegate: true, isLeader: false, scope: '本街道/乡镇' },
-    { k: 'county', n: '县区负责人', title: '县（区）委员会负责人', needSupport: 20, needRep: 5, ageMin: 20, serveYears: 2, baseWin: 0.52, regionLevel: 1, delegate: true, isLeader: false, scope: '本县/区' },
-    { k: 'city', n: '地市负责人', title: '市委员会负责人', needSupport: 34, needRep: 12, ageMin: 23, serveYears: 2, baseWin: 0.42, regionLevel: 2, delegate: true, isLeader: false, scope: '本市' },
-    { k: 'province', n: '省级负责人', title: '省（自治区/直辖市）委员会负责人', needSupport: 48, needRep: 20, ageMin: 26, serveYears: 3, baseWin: 0.33, regionLevel: 3, delegate: true, isLeader: false, scope: '本省/自治区/直辖市' },
-    { k: 'central', n: '全国代表 / 中央委员', title: '全国代表大会代表', needSupport: 62, needRep: 30, ageMin: 30, serveYears: 3, baseWin: 0.25, regionLevel: 4, delegate: true, isLeader: false, scope: '全国' },
-    { k: 'spokesperson', n: '党的发言代表（党内领导人）', title: '党的发言代表', needSupport: 74, needRep: 42, ageMin: 35, serveYears: 3, baseWin: 0.18, regionLevel: 5, delegate: true, isLeader: true, scope: '全国' }
+    { k: 'branch_secretary', n: '党支部书记', title: '党支部书记', needSupport: 8, needRep: 0, ageMin: 18, serveYears: 0, baseWin: 0.5, regionLevel: 0, delegate: false, isLeader: false, scope: '所在支部', how: '支部党员大会选举', electable: false },
+    { k: 'committee', n: '党委委员', title: '党委委员', needSupport: 20, needRep: 5, ageMin: 22, serveYears: 0, baseWin: 0, regionLevel: 1, delegate: false, isLeader: false, scope: '所在党委', how: '随领导职务自动获得', electable: false },
+    { k: 'standing', n: '党委常委', title: '党委常委', needSupport: 34, needRep: 12, ageMin: 28, serveYears: 0, baseWin: 0, regionLevel: 2, delegate: false, isLeader: false, scope: '所在党委', how: '随领导职务自动获得（纪委书记/组织部长等常委分工）', electable: false },
+    { k: 'secretary', n: '党委书记', title: '党委书记', needSupport: 48, needRep: 20, ageMin: 30, serveYears: 0, baseWin: 0, regionLevel: 3, delegate: false, isLeader: false, scope: '主政地区', how: '任乡镇/县/市/省委书记自动获得（主官异地交流）', electable: false },
+    { k: 'delegate', n: '全国党代会代表', title: '全国党代会代表', needSupport: 62, needRep: 30, ageMin: 30, serveYears: 2, baseWin: 0.42, regionLevel: 4, delegate: true, isLeader: false, scope: '全国', how: '按工作地代表团逐级选举（县→市→省→全国）', electable: true },
+    { k: 'alternate', n: '中央候补委员', title: '中央候补委员', needSupport: 68, needRep: 35, ageMin: 38, serveYears: 2, baseWin: 0.45, regionLevel: 4, delegate: true, isLeader: false, scope: '全国', how: '全国党代会选举（省部副职中产生）', electable: true, needPosI: 6 },
+    { k: 'central', n: '中央委员', title: '中央委员', needSupport: 74, needRep: 42, ageMin: 42, serveYears: 0, baseWin: 0, regionLevel: 4, delegate: true, isLeader: false, scope: '全国', how: '任省部正职（省委书记/省长/部长）自动当选', electable: false },
+    { k: 'politburo', n: '中央政治局委员', title: '中央政治局委员', needSupport: 80, needRep: 45, ageMin: 45, serveYears: 2, baseWin: 0.35, regionLevel: 5, delegate: true, isLeader: false, scope: '全国', how: '中央全会选举（省部正主官中产生）', electable: true, needPosI: 7 },
+    { k: 'politburo_standing', n: '中央政治局常委', title: '中央政治局常委', needSupport: 88, needRep: 55, ageMin: 50, serveYears: 2, baseWin: 0.30, regionLevel: 5, delegate: true, isLeader: true, scope: '全国', how: '中央全会选举（政治局委员中产生）', electable: true, needPosI: 8 },
+    { k: 'general_secretary', n: '中共中央总书记', title: '中共中央总书记', needSupport: 92, needRep: 60, ageMin: 52, serveYears: 2, baseWin: 0.25, regionLevel: 5, delegate: true, isLeader: true, scope: '全国', how: '中央全会选举（政治局常委中产生）', electable: true, needPosI: 8 }
+  ];
+
+  /* 党代会代表逐级选举（按工作地，不按户籍地）：delegateLevel 0县→1市→2省→3全国 */
+  G.PARTY_DELEGATE_LEVELS = [
+    { n: '县党代会代表', title: '县党代会代表', needSupport: 20, needRep: 5, ageMin: 20, baseWin: 0.55, regionLevel: 1, scope: '工作地县/区' },
+    { n: '市党代会代表', title: '市党代会代表', needSupport: 34, needRep: 12, ageMin: 23, baseWin: 0.48, regionLevel: 2, scope: '工作地市' },
+    { n: '省党代会代表', title: '省党代会代表', needSupport: 48, needRep: 20, ageMin: 26, baseWin: 0.42, regionLevel: 3, scope: '工作地省' },
+    { n: '全国党代会代表', title: '全国党代会代表', needSupport: 62, needRep: 30, ageMin: 30, baseWin: 0.42, regionLevel: 4, scope: '全国（工作地代表团）' }
   ];
 
   /* 政策议程：base 为政策本身的质量基线，risk 为执行偏差幅度；低质量政策会引发群众不满 */

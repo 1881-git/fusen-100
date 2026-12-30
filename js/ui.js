@@ -663,14 +663,21 @@
       if (uc.ok) html += '<div class="fin-actions" style="margin-top:10px"><button class="btn btn-sm btn-primary" data-act="do-action" data-k="claim_unemployment">' + (u.applied ? '领取本年度失业补助' : '申领失业补助') + '</button></div>';
       html += '<div class="note" style="margin-top:6px">' + esc(uc.ok ? '毕业后 1 年内可申领：每年约 ¥' + U.money(G.unemploymentAmount(s)) + '（当地生活成本的 55%×12），最多持续 3 年；找到工作后不可再领取，在校就读期间停发。' : uc.msg) + '</div></div>';
     }
+    /* 现役军人学历提升:军校通道,保留军籍 */
+    if (G.isMilitary && G.isMilitary(s) && s.job.id === 'soldier') {
+      var cadet = G.isCadet && G.isCadet(s);
+      html += '<div class="card"><div class="card-head"><h3>学历提升 · 军校通道</h3><div class="card-tools"><span class="tag gold">' + (cadet ? '军校学员' : '保留军籍') + '</span></div></div>' +
+        '<div class="note">' + (cadet ? '你正在军队院校就读（保留军籍与军龄，免学费、包吃住，津贴 ¥2,200/月），预计 ' + s.job.cadetUntilYear + ' 年毕业，取得本科学历并授少尉军衔回部队。' :
+          '现役士兵不参加地方专升本/自考。' + (G.eduRank(s) >= 4 ? '大专学历可报考军校专升本（2年）' : '高中学历可报考军校本科（4年）') + '：保留军籍军龄，免学费包吃住，毕业本科授少尉回部队。23岁以下可在「主动行动 → 学习提升」报考军校（提干）。') + '</div></div>';
+    }
     /* 大专专升本入口 */
-    if ((s.edu.degree === '大专' || s.edu.degree === '专科') && !G.isStudent(s) && !s.flags.retired) {
+    if ((s.edu.degree === '大专' || s.edu.degree === '专科') && !G.isStudent(s) && !(G.isMilitary && G.isMilitary(s)) && !s.flags.retired) {
       html += '<div class="card"><div class="card-head"><h3>学历提升</h3><div class="card-tools"><span class="tag gold">大专</span></div></div>' +
         '<div class="note">你目前是大专学历，可报考统招专升本（全日制 2 年，4 个学期），毕业获得本科学历：校招薪资系数由大专 0.90 提升为本科 1.00，并可报考要求本科学历的岗位与考研。</div>' +
         '<div class="fin-actions" style="margin-top:10px"><button class="btn btn-sm btn-primary" data-act="do-action" data-k="upgrade_degree">专升本（全日制2年）</button></div></div>';
     }
     /* 自考成人大学入口（未考上大专） */
-    if (G.eduRank(s) < 4 && s.age >= 16 && !G.isStudent(s) && !s.flags.retired) {
+    if (G.eduRank(s) < 4 && s.age >= 16 && !G.isStudent(s) && !(G.isMilitary && G.isMilitary(s)) && !s.flags.retired) {
       var ss2 = s.selfStudy;
       html += '<div class="card"><div class="card-head"><h3>学历提升 · 自考成人大学</h3><div class="card-tools"><span class="tag ' + (ss2 && ss2.active ? 'green' : 'gold') + '">' + (ss2 && ss2.active ? '在读' : (s.flags.selfStudyDone ? '已毕业' : '可报名')) + '</span></div></div>';
       if (ss2 && ss2.active) {
@@ -1573,7 +1580,7 @@
     var curP = full ? G.partyByKey(pi.party) : null;
     var curPos = (typeof pi.partyPos === 'number' && pi.partyPos >= 0 && G.PARTY_POSITIONS && G.PARTY_POSITIONS[pi.partyPos]) ? G.PARTY_POSITIONS[pi.partyPos] : null;
     var support = Math.round(G.partySupportOf ? G.partySupportOf(s) : (pi.support || 0));
-    var html = '<div class="card"><div class="card-head"><h3>政治面貌</h3><div class="card-tools"><span class="tag gold">' + esc(G.partyNameOf(s)) + '</span>' + (pi.delegate ? '<span class="tag green">地区代表</span>' : '') + (full && pol.leaders && pol.leaders[pi.party] === s.name ? '<span class="tag gold">党内领导人</span>' : '') + '</div></div>';
+    var html = '<div class="card"><div class="card-head"><h3>政治面貌</h3><div class="card-tools"><span class="tag gold">' + esc(G.partyNameOf(s)) + '</span>' + (pi.delegate ? '<span class="tag green">' + esc(G.PARTY_DELEGATE_LEVELS[pi.delegateLevel] ? G.PARTY_DELEGATE_LEVELS[pi.delegateLevel].title : '党代会代表') + '</span>' : '') + (full && pol.leaders && pol.leaders[pi.party] === s.name ? '<span class="tag gold">党内领导人</span>' : '') + '</div></div>';
     html += '<div class="kv-grid">' +
       kv('当前身份', esc(G.partyNameOf(s))) +
       kv('入党/入团年份', pi.joinedYear ? pi.joinedYear + ' 年' : '—') +
@@ -1583,11 +1590,12 @@
       kv('支部贡献', pi.branchScore || 0) +
       kv('支部活动', (pi.activities || 0) + ' 次') +
       kv('所属党派支持', '<b>' + support + '</b> / 100') +
-      kv('党内职务', curPos ? esc(curPos.title) : (full ? '尚未任职' : '—')) +
+      kv('党内身份', full ? esc(G.partyPosTitle ? G.partyPosTitle(s) : '普通党员') : '—') +
       kv('入党申请进度', pi.application ? esc(G.partyAppStageText ? G.partyAppStageText(s) : '考察中') : (full ? '已转正' : (s.age >= 18 ? '未申请（条件符合即可申请）' : '年满18岁可申请'))) +
-      kv('户籍地（竞选地）', esc(G.partyHukou && G.partyHukou(s) ? G.partyHukou(s).path : '—')) +
-      kv('管辖地区', curPos ? esc(pi.region ? pi.region.path : (curPos.regionLevel >= 4 ? '全国' : '—')) : '—') +
-      kv('现职任职', curPos ? (G.partyServeYears ? G.partyServeYears(s) : 0) + ' 年' : '—') +
+      kv('户籍地', esc(G.partyHukou && G.partyHukou(s) ? G.partyHukou(s).path : '—')) +
+      kv('工作地（代表选举地）', esc(G.workLocOf && G.workLocOf(s) ? G.workLocOf(s).path : '—')) +
+      kv('党代会代表', pi.delegateLevel >= 0 ? esc(G.PARTY_DELEGATE_LEVELS[pi.delegateLevel].title) : '—') +
+      kv('政策发布辖区', (function () { var ps = G.policyScopeOf ? G.policyScopeOf(s) : null; return ps ? esc(ps.scope + '（' + ps.title + '）') : '须任主官职务'; })()) +
       '</div>';
     if (full) {
       html += '<div class="meter" style="margin-top:8px"><i style="width:' + U.clamp(support, 0, 100) + '%"></i></div>';
@@ -1619,40 +1627,40 @@
       html += '<div class="card"><div class="card-head"><h3>支部与基层</h3></div><div class="branch-box"><div class="org-dept-head"><span>' + esc(pi.branch.name) + '</span><span class="tag">' + pi.branch.members + ' 名成员</span></div>' +
         '<div class="row-sub">支部负责人：' + esc(pi.role === '党支部书记' && pi.party === 'ccp' ? s.name : (pi.branch.secretary || '—')) + ' · 你的支部贡献 ' + (pi.branchScore || 0) + ' · 参加活动 ' + (pi.activities || 0) + ' 次</div>' +
         '<div class="note" style="margin-top:6px">支部成员：' + esc(names.join('、')) + ' 等</div>' +
-        '<div class="note" style="margin-top:4px">参加支部活动可积累支部贡献与所属党派支持度；支持度是竞选党内地区职务与公务员高阶领导职务的关键。</div></div></div>';
+        '<div class="note" style="margin-top:4px">参加支部活动可积累支部贡献与所属党派支持度；支持度是竞选党代会代表、中央领导机构成员与公务员高阶领导职务的关键。</div></div></div>';
     }
 
-    /* 党内职务与地区选举 */
-    html += '<div class="card"><div class="card-head"><h3>党内职务与地区选举</h3><div class="card-tools"><span class="tag">' + (full ? (curPos ? esc(curPos.title) : '尚未任职') : '需先加入党派') + '</span></div></div>';
+    /* v22 党内身份与选举 */
+    html += '<div class="card"><div class="card-head"><h3>党内身份与选举</h3><div class="card-tools"><span class="tag">' + (full ? esc(G.partyPosTitle ? G.partyPosTitle(s) : '普通党员') : '需先加入党派') + '</span></div></div>';
     if (!full) {
-      html += '<div class="note">只有正式党派成员才能参加党内地区选举。青年团成员需年满18岁申请加入党派；群众可先加入党派。入党后从街道/乡镇负责人开始，逐级竞选县区、地市、省级负责人，直至全国代表/中央委员与党的发言代表（党内领导人）。</div>';
+      html += '<div class="note">只有正式党派成员才能参加党内选举。党内身份真实序列：党员→党支部书记→党委委员/常委→党委书记→全国党代会代表→中央候补委员→中央委员→中央政治局委员→常委→中共中央总书记。委员/常委/书记与中央委员随领导职务自动获得，代表按工作地逐级选举。</div>';
     } else {
-      html += '<div class="note" style="margin-bottom:8px">党内领导按<b>户籍地</b>竞选（与工作地无关）：你的户籍地是 <b>' + esc(G.partyHukou && G.partyHukou(s) ? G.partyHukou(s).path : '—') + '</b>，逐级竞选户籍县区 → 户籍市 → 户籍省的对应层级职务，再到全国代表。</div>';
+      html += '<div class="note" style="margin-bottom:8px">党代会代表按<b>工作地</b>逐级选举（县→市→省→全国），主官异地交流任职：你的工作地是 <b>' + esc(G.workLocOf && G.workLocOf(s) ? G.workLocOf(s).path : '—') + '</b>，户籍地 ' + esc(G.partyHukou && G.partyHukou(s) ? G.partyHukou(s).path : '—') + '。党委委员/常委/书记、中央委员随领导职务自动获得；政策发布须任主官职务。</div>';
       html += '<div class="list-rows">';
       G.PARTY_POSITIONS.forEach(function (pos, idx) {
         var isCur = pi.partyPos === idx, done = pi.partyPos > idx;
         html += '<div class="row"' + (isCur ? ' style="border-color:#c9a878;background:#fffdf6"' : '') + '><div class="row-main"><div class="row-title">' +
           (isCur ? '<span class="tag gold">当前</span>' : (done ? '<span class="tag green">已历</span>' : '')) + esc(pos.title) + ' <span class="tag">' + esc(pos.n) + '</span></div>' +
-          '<div class="row-sub">管辖：' + esc(pos.scope) + ' · 需支持度≥' + pos.needSupport + ' · 声誉≥' + pos.needRep + ' · 年龄≥' + pos.ageMin + (pos.serveYears ? ' · 上一职务任满 ' + pos.serveYears + ' 年' : '') + '</div></div>' +
-          '<div class="row-right"><span class="tag">' + (idx === 5 ? '党内领导人' : (idx === 4 ? '全国代表' : '第 ' + (idx + 1) + ' 级')) + '</span></div></div>';
+          '<div class="row-sub">' + esc(pos.how || '') + ' · 需支持度≥' + pos.needSupport + ' · 声誉≥' + pos.needRep + ' · 年龄≥' + pos.ageMin + '</div></div>' +
+          '<div class="row-right"><span class="tag">' + (pos.electable ? '选举产生' : '随职务获得') + '</span></div></div>';
       });
       html += '</div>';
-      if (curPos) {
-        html += '<div class="note" style="margin-top:8px">你的辖区：<b>' + esc(pi.region ? pi.region.path : '全国') + '</b> · 现职已任 ' + (G.partyServeYears ? G.partyServeYears(s) : 0) + ' 年。你可在辖区内发布政策' + (pi.delegate ? '，并作为地区代表参加政策投票' : '') + '。</div>';
-      }
+      var pScope2 = G.policyScopeOf ? G.policyScopeOf(s) : null;
+      html += '<div class="note" style="margin-top:8px">当前党内身份：<b>' + esc(G.partyPosTitle ? G.partyPosTitle(s) : '普通党员') + '</b>' + (pi.delegate ? ' · ' + esc(G.PARTY_DELEGATE_LEVELS[pi.delegateLevel].title) + '（可参加政策投票）' : '') + (pScope2 ? ' · 以' + esc(pScope2.title) + '身份可在<b>' + esc(pScope2.scope) + '</b>发布政策' : ' · 政策发布须任主官职务') + '。</div>';
       var chk = G.partyElectionCheck ? G.partyElectionCheck(s) : null;
       if (chk && chk.pos) {
         html += '<div class="note" style="margin-top:6px;color:' + (chk.ok ? '#406b45' : '#b0451c') + '">下一目标：' + esc(chk.pos.title) + ' — ' + (chk.ok ? '条件已满足，可竞选/申请。' : esc((chk.unmet || []).join('；'))) + '</div>';
-      } else if (curPos && pi.partyPos === G.PARTY_POSITIONS.length - 1) {
-        html += '<div class="note" style="margin-top:6px;color:#406b45">你已担任<b>党的发言代表（党内领导人）</b>，可在全国范围发布政策。</div>';
+      } else if (chk && chk.done) {
+        html += '<div class="note" style="margin-top:6px;color:#406b45">' + esc(chk.reason) + '</div>';
       }
       var ob = '';
-      if (s.age >= 18 && chk && !chk.done && s.flags.partyElectionYear !== s.date.y) ob += '<button class="btn btn-sm btn-primary" data-act="do-action" data-k="party_election">' + (chk.nextIdx === 5 ? '申请党的发言代表（党内领导人）' : '竞选' + esc(chk.pos.n)) + '</button>';
-      if (s.age >= 18 && curPos && pol.lastPolicyYear && pol.lastPolicyYear[pi.party] !== s.date.y) ob += '<button class="btn btn-sm btn-primary" data-act="do-action" data-k="party_policy">发布政策（辖区：' + esc(curPos.regionLevel >= 4 ? '全国' : (pi.region ? pi.region.name : '本辖区')) + '）</button>';
+      if (s.age >= 18 && chk && !chk.done && chk.pos && s.flags.partyElectionYear !== s.date.y) ob += '<button class="btn btn-sm btn-primary" data-act="do-action" data-k="party_election">竞选' + esc(chk.pos.n) + '</button>';
+      var pScope3 = G.policyScopeOf ? G.policyScopeOf(s) : null;
+      if (s.age >= 18 && pScope3 && pol.lastPolicyYear && pol.lastPolicyYear[pi.party] !== s.date.y) ob += '<button class="btn btn-sm btn-primary" data-act="do-action" data-k="party_policy">发布政策（辖区：' + esc(pScope3.scope) + '）</button>';
       if (s.age >= 18 && pi.delegate && pol.lastVoteYear !== s.date.y) ob += '<button class="btn btn-sm btn-ghost" data-act="do-action" data-k="party_vote">参加政策投票</button>';
       if (ob) html += '<div class="fin-actions" style="margin-top:10px">' + ob + '</div>';
       if (pi.regionHistory && pi.regionHistory.length) {
-        html += '<div class="hr"></div><div class="section-title">地区任职履历</div><div class="list-rows">';
+        html += '<div class="hr"></div><div class="section-title">党内身份履历</div><div class="list-rows">';
         pi.regionHistory.slice(-6).reverse().forEach(function (rh) {
           html += '<div class="row"><div class="row-main"><div class="row-title">' + rh.year + ' 年 · ' + esc(rh.title) + '</div><div class="row-sub">' + esc(rh.region) + '</div></div></div>';
         });
@@ -1679,7 +1687,7 @@
       kv('上次大选', pol.lastElectionYear ? pol.lastElectionYear + ' 年' : '—') +
       '</div>';
     html += '<div class="meter" style="margin-top:8px"><i style="width:' + U.clamp(pol.satisfaction || 0, 0, 100) + '%"></i></div>';
-    html += '<div class="note" style="margin-top:8px">各党派每年持续发表政策争取民众支持：好政策提升满意度、民意与公信力；差政策让群众不满，拉低公信力。执政党公信力跌破 ' + G.POLITICS.credElectionThreshold + ' 时，群众将投票重新选择执政党。当选地区代表/负责人后可发布辖区政策并参加政策投票。</div>';
+    html += '<div class="note" style="margin-top:8px">各党派每年持续发表政策争取民众支持：好政策提升满意度、民意与公信力；差政策让群众不满，拉低公信力。执政党公信力跌破 ' + G.POLITICS.credElectionThreshold + ' 时，群众将投票重新选择执政党。任主官职务后可发布辖区政策，当选党代会代表后可参加政策投票。</div>';
     if (pol.elections && pol.elections.length) {
       html += '<div class="hr"></div><div class="section-title">执政党选举记录</div><div class="list-rows">';
       pol.elections.slice(-5).reverse().forEach(function (el) {
@@ -1735,7 +1743,7 @@
       });
       html += '</div>';
     } else {
-      html += '<div class="note">还没有政策记录。年满18岁后，各党派每年都会发布政策；你当选地区负责人后可亲自在辖区发布政策。</div>';
+      html += '<div class="note">还没有政策记录。年满18岁后，各党派每年都会发布政策；你任主官职务（党委书记/行政首长）后可亲自在辖区发布政策。</div>';
     }
     html += '</div>';
 
