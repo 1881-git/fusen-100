@@ -2610,9 +2610,10 @@ function growYear(s) {
     if (!Array.isArray(job.concurrent)) job.concurrent = [];
     if (typeof job.months !== 'number') job.months = 0;
     if (typeof job.posMonths !== 'number') job.posMonths = 0;
-    /* 职级不倒挂:仅校正到职务晋升资格下限 rankNeed,不免费跳级(任职跟进在 civilPromotePos) */
+    /* 职级随职务同步:不低于晋升资格 rankNeed 与任职跟进下限 CIVIL_POS_MIN_RANK
+       (省部正以上跟进一级巡视员,避免正国级总理仍显示二级巡视员;旧存档一并校正) */
     if (job.posI >= 0) {
-      var need = (G.CIVIL_POSITIONS[job.posI] || {}).rankNeed || 0;
+      var need = Math.max((G.CIVIL_POSITIONS[job.posI] || {}).rankNeed || 0, CIVIL_POS_MIN_RANK[job.posI] || 0);
       if (job.rankI < need) job.rankI = need;
     }
     job.rankI = U.clamp(job.rankI, 0, G.CIVIL_RANKS.length - 1);
@@ -2986,7 +2987,7 @@ function growYear(s) {
     job.posI = targetPos;
     job.posMonths = 0;
     ensureV4(s).maxPosI = Math.max(ensureV4(s).maxPosI, targetPos);
-    if (job.rankI < def.rankNeed) { job.rankI = def.rankNeed; job.months = 0; } /* v8 职级随职务跟进 */
+    var rankFloor = Math.max(def.rankNeed, CIVIL_POS_MIN_RANK[targetPos] || 0); if (job.rankI < rankFloor) { job.rankI = rankFloor; job.months = 0; } /* 职级随职务晋升同步(省部正以上一级巡视员) */
     job.lv = job.lv < def.lvMin ? job.lv : Math.min(job.lv, def.lvMax); /* 进入职务级别区间但不跳级、不降级 */
     s.stat.promotions++;
     job.salaryFloor = Math.max(job.salaryFloor || 0, oldSalary); job.salaryFloorMonths = 24;
@@ -3005,6 +3006,7 @@ function growYear(s) {
         refreshCivilJob(job);
       }
     }
+    if (G.syncPartyBranch) G.syncPartyBranch(s);
     if (targetPos >= 9) addLog(s, 'work', '【治国理政】你出任国务院总理，成为国家级正职领导人——站在共和国权力的顶峰，国事系于一身。退休年龄延至70岁。', true);
     else if (targetPos >= 8) addLog(s, 'work', '【国家级领导人】你已进入党和国家领导人序列，退休年龄延至65岁。', true);
     else if (targetPos >= 7) addLog(s, 'work', '你已跻身省部级正职，封疆大吏/部委一把手，退休年龄延至65岁。', true);
@@ -3258,6 +3260,7 @@ function growYear(s) {
     refreshCivilJob(j);
     s.job = j;
     s.phase = 'work';
+    if (G.syncPartyBranch) G.syncPartyBranch(s);
     addLog(s, 'work', '你通过' + t.n + '，进入' + ot.n + '·' + orgName + '，试用期1年，拟定职级' + j.rankTitle + '，级别' + G.civilLvName(j.lv) + '，月薪 ' + U.money(j.salary) + ' 元。' + (j.xuandiao ? '作为选调生，先到基层锻炼2年。' : ''), true);
     s.jobHistory.push({ year: s.date.y, text: '考入' + orgName + '（' + j.rankTitle + '）' });
   }
@@ -4628,14 +4631,36 @@ function growYear(s) {
     };
   };
 
-  function partyBranchFor(s, key) {
+  /* 支部归属随身份走:在校为学校支部,入职后为所在单位支部(公务员按机关单位,企业按公司) */
+  function partyBranchBase(s) {
+    if (G.isStudent(s) && s.edu.uni) return s.edu.uni;
+    if (s.job && (s.job.org || s.job.company)) return s.job.org || s.job.company;
+    return null; /* 无单位时不强行变更,保留原支部 */
+  }
+  function partyBranchName(s, key) {
     var p = G.partyByKey(key);
-    var baseName = (G.isStudent(s) && s.edu.uni) ? s.edu.uni : (s.loc.city + (s.loc.county || '') + '单位');
+    var baseName = partyBranchBase(s) || (s.loc.city + (s.loc.county || '') + '单位');
+    return baseName + (key === 'ccp' ? '党支部' : (p ? p.short : '') + '支部');
+  }
+  function partyBranchFor(s, key) {
     return {
-      name: baseName + (key === 'ccp' ? '党支部' : (p ? p.short : '') + '支部'),
+      name: partyBranchName(s, key),
       members: U.int(15, 60), role: '党员', secretary: G.randomName(U.chance(0.5) ? '男' : '女')
     };
   }
+  /* 组织关系转接:单位变化后支部同步更新,不再长期停留在学校支部 */
+  G.syncPartyBranch = function (s, logIt) {
+    if (!s || !s.partyInfo || !s.partyInfo.branch || !s.partyInfo.party) return;
+    if (!partyBranchBase(s)) return;
+    var want = partyBranchName(s, s.partyInfo.party);
+    if (s.partyInfo.branch.name === want) return;
+    var old = s.partyInfo.branch.name;
+    s.partyInfo.branch.name = want;
+    s.partyInfo.branch.members = U.int(15, 60);
+    s.partyInfo.branch.secretary = G.randomName(U.chance(0.5) ? '男' : '女');
+    if (s.partyInfo.role === '党支部书记') { s.partyInfo.role = ''; s.partyInfo.branch.role = '党员'; }
+    if (logIt !== false) addLog(s, 'edu', '你的党组织关系由「' + old + '」转入「' + want + '」，今后在所在单位支部参加组织生活。', true);
+  };
 
   /* 条件符合即受理：进入积极分子考察期 */
   function attemptPartyJoinFull(s, key) {
@@ -4825,14 +4850,14 @@ function growYear(s) {
     if (!s.partyInfo.branch) {
       var key = s.partyInfo.party;
       s.partyInfo.branch = partyBranchFor(s, key);
-    }
+    } else G.syncPartyBranch(s);
     return s.partyInfo.branch;
   }
 
   G.branchActivity = function (s) {
     s = s || G.state;
     if (!s || !isPartyMember(s)) { if (G.toast) G.toast('你目前不是正式党派成员，无法参加支部活动。', 'bad'); return; }
-    if (!s.partyInfo.branch) ensureBranch(s);
+    ensureBranch(s);
     if (s.partyInfo.lastActivityYear === s.date.y) { if (G.toast) G.toast('今年已经参加过支部活动了。'); return; }
     s.partyInfo.lastActivityYear = s.date.y;
     s.partyInfo.activities++;
@@ -4847,6 +4872,7 @@ function growYear(s) {
 
   G.runBranchElection = function (s) {
     s = s || G.state;
+    if (s && s.partyInfo && s.partyInfo.branch) G.syncPartyBranch(s);
     if (!s || s.partyInfo.party !== 'ccp' || !s.partyInfo.branch) { if (G.toast) G.toast('只有编入党支部的中共党员才能竞选党支部书记。', 'bad'); return; }
     if (s.partyInfo.role === '党支部书记') { if (G.toast) G.toast('你已经是党支部书记。'); return; }
     if (s.flags.branchTriedYear === s.date.y) { if (G.toast) G.toast('今年已经参加过支部书记选举。'); return; }
@@ -6590,6 +6616,7 @@ function growYear(s) {
     }
     /* 党派成员每年获得少量党派认同积累；地区职务累积任职年限 */
     if (isPartyMember(s)) {
+      G.syncPartyBranch(s);
       s.partyInfo.support = U.clamp(partySupportOf(s) + 1 + (s.partyInfo.role === '党支部书记' ? 2 : 0) + ((s.partyInfo.partyPos || -1) >= 0 ? 1 : 0), 0, 100);
       if (s.partyInfo.regionSince != null) s.partyInfo.regionYears = Math.max(0, s.date.y - s.partyInfo.regionSince);
     }
