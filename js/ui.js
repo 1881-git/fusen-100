@@ -173,6 +173,10 @@
         (newCount ? '<span class="new-badge">' + newCount + ' 新</span>' : '') +
         '</b><small>' + acts.length + ' 项可选 · 按类别分组</small></button>';
     }
+    if (G.aiEvent && !s.dead) {
+      btns += '<button class="time-btn" data-act="ai-event"><b>AI人生事件</b>' +
+        '<small>Qwen 现编一段专属剧情 · 约十几秒</small></button>';
+    }
     $('life-actions').innerHTML = btns;
 
     renderLogs();
@@ -1890,6 +1894,7 @@
         return;
       }
       if (act === 'open-actions') { actionsReturn = null; openActions(); return; }
+      if (act === 'ai-event') { if (G.aiEvent) G.aiEvent(); return; }
       if (act === 'action-cat') { openActions(el.getAttribute('data-k')); return; }
       if (act === 'close-sheet') {
         actionsReturn = null;
