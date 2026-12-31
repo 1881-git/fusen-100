@@ -490,6 +490,7 @@
     var posts = G.MILITARY.officer;
     var postInfo = j.id === 'officer' ? G.MIL_OFFICER_POSTS[j.rankI] : null;
     var totalMilMonths = G.milServiceMonths ? G.milServiceMonths(s, j) : (j.totalMonths || j.months || 0);
+    h += '<div class="note" style="margin-bottom:8px">现任职务：<b>' + esc(G.jobFullTitle ? G.jobFullTitle(s, j) : j.rankName) + '</b> · 总服役 ' + Math.floor(totalMilMonths / 12) + ' 年 ' + (totalMilMonths % 12) + ' 个月</div>';
     h += '<div class="kv-grid">' +
       kv('军种', esc(j.service || (j.company || '').replace('中国人民解放军', ''))) +
       kv('兵种/部队', esc((j.branch || '—') + ' · ' + (j.unitType || G.milUnitOf(j.branch)))) +
@@ -532,7 +533,7 @@
       var cur = i === j.rankI;
       h += '<div class="row"' + (cur ? ' style="border-color:#c9a878;background:#fffdf6"' : '') + '><div class="row-main"><div class="row-title">' +
         (cur ? '<span class="tag gold">当前</span>' : '') + esc(st.n) + (st.post ? ' · ' + esc(st.post) : '') + '</div>' +
-        '<div class="row-sub">' + (st.grade ? '级别：' + esc(st.grade) + ' · ' : '') + (st.unit ? '编制：' + esc(st.unit) + ' · ' : '') + '本衔 ' + st.y + ' 年' + (st.ceil ? ' · 任职上限 ' + st.ceil + ' 岁' : '') + ' · ' + ({ auto: '自然晋升', exam: '考核晋升', review: '考察晋升' }[st.mode] || '') + '</div></div>' +
+        '<div class="row-sub">' + (st.grade ? '级别：' + esc(st.grade) + ' · ' : '') + (st.unit ? '编制：' + esc(st.unit) + ' · ' : '') + '本衔 ' + st.y + ' 年' + (st.ceil ? ' · 任职上限 ' + st.ceil + ' 岁' : '') + ' · ' + ({ auto: '自然晋升', exam: '考核晋升', review: '考察晋升' }[st.mode] || '') + (st.cond ? ' · 晋升条件：' + esc(st.cond) : '') + (st.bandPay ? ' · 薪资档 ' + esc(st.bandPay) : '') + '</div></div>' +
         '<div class="row-right"><span class="tag">¥' + U.money(st.pay) + '</span></div></div>';
     });
     h += '</div>';
@@ -599,6 +600,16 @@
       h += '<div class="hr"></div><div class="note">公司在<b>' + esc(b.board) + '</b>上市，市值约 ¥' + U.money(b.val) + '，你持股 ' + b.equity + '%。</div>';
     }
 
+    h += '<div class="note" style="margin-top:8px">现任职务：<b>' + esc(G.jobFullTitle ? G.jobFullTitle(s, j) : '创始人') + '</b></div>';
+    h += '<div class="hr"></div><div class="section-title">创业职务序列（个体 → 小微 → 公司 → 集团 → 上市）</div><div class="list-rows">';
+    (G.CAREERS.founder.ladder || []).forEach(function (st, i) {
+      var curI = b.listed ? 4 : (b.stage >= 3 ? 3 : b.stage >= 1 ? 2 : 1);
+      var cur = i === curI;
+      h += '<div class="row"' + (cur ? ' style="border-color:#c9a878;background:#fffdf6"' : '') + '><div class="row-main"><div class="row-title">' +
+        (cur ? '<span class="tag gold">当前任职</span>' : (i < curI ? '<span class="tag green">已历</span>' : '')) + esc(st.post || st.n) + '</div>' +
+        '<div class="row-sub">' + esc(st.band || '') + ' · ' + esc(st.cond || '') + ' · 收入 ' + esc(st.bandPay || '按经营利润') + '</div></div></div>';
+    });
+    h += '</div>';
     /* 组织架构 */
     h += '<div class="hr"></div><div class="section-title">公司组织架构</div>' +
       '<div class="org-ceo"><div class="org-ceo-name">' + esc(s.name) + ' <span class="tag gold">创始人 / ' + (b.listed ? '董事长' : 'CEO') + '</span></div>' +
@@ -637,7 +648,11 @@
     var probTotal = j.probationTotal || 3;
     var probAvg = isProb ? (probMonths ? Math.round((j.probAcc || 0) / probMonths) : 0) : 0;
     var certOk = !j.certNeed || G.hasCert(s, j.certNeed);
-    var h = '<div class="kv-grid">' +
+    var curStep = ladder[j.rankI] || {};
+    var h = '<div class="note" style="margin-bottom:8px">现任职务：<b>' + esc(G.jobFullTitle ? G.jobFullTitle(s, j) : (j.rankName || '')) + '</b>' +
+      (curStep.band ? ' · ' + esc(curStep.band) : '') + ' · 任职 ' + Math.floor((j.totalMonths != null ? j.totalMonths : j.months) / 12) + ' 年 ' + ((j.totalMonths != null ? j.totalMonths : j.months) % 12) + ' 个月</div>';
+    h += '<div class="kv-grid">' +
+      kv('现任职务全称', '<b>' + esc(G.jobFullTitle ? G.jobFullTitle(s, j) : (j.rankName || '—')) + '</b>') +
       kv('单位', esc(j.org || j.company || '—')) +
       kv('部门 / 岗位', esc((j.dept ? j.dept + ' · ' : '') + (j.position || j.rankName))) +
       kv('岗位方向', esc(j.track || '—')) +
@@ -673,12 +688,16 @@
     } else {
       h += '<div class="hr"></div><div class="note">你已到达该序列的最高台阶。</div>';
     }
-    h += '<div class="hr"></div><div class="section-title">晋升通道</div><div class="list-rows">';
+    var careerDef = G.CAREERS[j.id] || {};
+    h += '<div class="hr"></div><div class="section-title">职务序列 · 晋升通道（当前：' + esc(G.jobFullTitle ? G.jobFullTitle(s, j) : (j.rankName || '')) + '）</div>' +
+      (careerDef.mgmtSeq ? '<div class="note" style="margin-bottom:6px">管理序列对照：' + esc(careerDef.mgmtSeq) + '</div>' : '') + '<div class="list-rows">';
     ladder.forEach(function (st, i) {
       var cls = i === j.rankI ? ' style="border-color:#c9a878;background:#fffdf6"' : '';
       h += '<div class="row"' + cls + '><div class="row-main"><div class="row-title">' +
-        (i === j.rankI ? '<span class="tag gold">当前</span>' : '') + esc(st.n) + (st.post ? ' · ' + esc(st.post) : '') + '</div>' +
-        '<div class="row-sub">任职 ' + st.y + ' 年 · ' + ({ auto: '自然晋升', exam: '考试晋升', review: '考核晋升' }[st.mode]) + '</div></div>' +
+        (i === j.rankI ? '<span class="tag gold">当前任职</span>' : (i < j.rankI ? '<span class="tag green">已历</span>' : '')) + esc(st.post || st.n) + (st.band ? ' <span class="tag">' + esc(st.band) + '</span>' : '') + '</div>' +
+        '<div class="row-sub">任职 ' + st.y + ' 年 · ' + ({ auto: '自然晋升', exam: '考试晋升', review: '考核晋升' }[st.mode]) +
+        (st.cond ? ' · 晋升条件：' + esc(st.cond) : '') + (st.duty ? ' · 职责：' + esc(st.duty) : '') +
+        (st.bandPay ? ' · 薪资档 ' + esc(st.bandPay) : '') + '</div></div>' +
         '<div class="row-right"><span class="tag">¥' + U.money(st.pay) + '</span></div></div>';
     });
     h += '</div>';
@@ -1065,14 +1084,15 @@
       '<div class="kv"><span class="k">廉政风险</span><span class="v">' + Math.round(s.st.corr) + ' / 100</span></div>' +
       '</div></div>';
 
-    if (s.job && s.job.special === 'civil') {
-      html += '<div class="card"><div class="card-head"><h3>现任职务</h3><div class="card-tools"><span class="tag gold">' + esc(s.job.rankTitle || '') + '</span></div></div><div class="kv-grid">' +
-        kv('职务全称', '<b>' + esc(G.civilFullTitle(s, s.job)) + '</b>') +
-        kv('单位', esc(s.job.org || '—') + '（' + esc(G.CIVIL_ORG_LEVEL_NAME[s.job.orgLevel] || '') + '）') +
-        kv('职级 / 级别', esc(s.job.rankTitle || '') + ' · ' + esc(G.civilLvName(s.job.lv))) +
-        (G.policeRankOf(s.job) ? kv('警衔', esc(G.policeRankOf(s.job))) : '') +
-        kv('任职时间', esc(G.civilTenureText(s, s.job))) +
-        kv('兼任', s.job.concurrent && s.job.concurrent.length ? esc(s.job.concurrent.join('、')) : '—') +
+    if (s.job) {
+      var pj = s.job, pStep = (pj.ladder && pj.ladder[pj.rankI]) || {};
+      html += '<div class="card"><div class="card-head"><h3>现任职务</h3><div class="card-tools"><span class="tag gold">' + esc(pj.rankTitle || pStep.band || pj.name || '') + '</span></div></div><div class="kv-grid">' +
+        kv('职务全称', '<b>' + esc(G.jobFullTitle ? G.jobFullTitle(s, pj) : (pj.rankName || '—')) + '</b>') +
+        kv('单位', esc(pj.org || pj.company || '—') + (pj.orgLevel ? '（' + esc(G.CIVIL_ORG_LEVEL_NAME[pj.orgLevel] || '') + '）' : '')) +
+        (pj.special === 'civil' ? kv('职级 / 级别', esc(pj.rankTitle || '') + ' · ' + esc(G.civilLvName(pj.lv))) : kv('职业 / 层级', esc(pj.name || '') + (pStep.band ? ' · ' + esc(pStep.band) : ''))) +
+        (G.policeRankOf && G.policeRankOf(pj) ? kv('警衔', esc(G.policeRankOf(pj))) : '') +
+        kv('任职时间', pj.special === 'civil' ? esc(G.civilTenureText(s, pj)) : (Math.floor((pj.totalMonths != null ? pj.totalMonths : pj.months || 0) / 12) + ' 年 ' + ((pj.totalMonths != null ? pj.totalMonths : pj.months || 0) % 12) + ' 个月')) +
+        kv('兼任', pj.concurrent && pj.concurrent.length ? esc(pj.concurrent.join('、')) : '—') +
         '</div></div>';
     }
     /* 个人档案：学历证书 */
@@ -1641,7 +1661,7 @@
       kv('支部活动', (pi.activities || 0) + ' 次') +
       kv('所属党派支持', '<b>' + support + '</b> / 100') +
       kv('党内身份', full ? esc(G.partyPosTitle ? G.partyPosTitle(s) : '普通党员') : '—') +
-      kv('现任职务', (s.job && s.job.special === 'civil' && G.civilFullTitle) ? '<b>' + esc(G.civilFullTitle(s, s.job)) + '</b> · ' + esc(s.job.rankTitle || '') + ' · ' + esc(G.civilTenureText(s, s.job)) : (s.job ? esc(s.job.name + ' · ' + (s.job.rankName || '')) : '—')) +
+      kv('现任职务', s.job ? '<b>' + esc(G.jobFullTitle ? G.jobFullTitle(s, s.job) : (s.job.rankName || '')) + '</b>' + (s.job.special === 'civil' ? ' · ' + esc(s.job.rankTitle || '') + ' · ' + esc(G.civilTenureText(s, s.job)) : '') : '—') +
       kv('入党申请进度', pi.application ? esc(G.partyAppStageText ? G.partyAppStageText(s) : '考察中') : (full ? '已转正' : (s.age >= 18 ? '未申请（条件符合即可申请）' : '年满18岁可申请'))) +
       kv('户籍地', esc(G.partyHukou && G.partyHukou(s) ? G.partyHukou(s).path : '—')) +
       kv('工作地（代表选举地）', esc(G.workLocOf && G.workLocOf(s) ? G.workLocOf(s).path : '—')) +

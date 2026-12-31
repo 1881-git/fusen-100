@@ -325,7 +325,7 @@
   C('founder', {
     name: '创业者', cat: 'free', eduMin: '大专', exam: '', special: 'biz',
     desc: '毕业后可申请大学生创业扶持基金 50 万元自主创业，选择创业方向、经营公司、融资扩张，直至上市或破产。',
-    ladder: L('个体户|0|3|auto;小店老板|0|3|auto;公司创始人|0|4|review;集团董事长|0|5|review')
+    ladder: L('个体工商户|0|3|auto;小微企业主|0|3|auto;公司创始人兼总经理|0|4|review;集团董事长|0|5|review;上市集团董事长|0|5|review')
   });
 
   /* ================= 事业单位 ================= */
@@ -831,4 +831,95 @@
     4: ['省委副书记', '省政府党组书记'],
     5: ['部党组书记', '部党组成员']
   };
+  /* ================= 全职业职务细化（v25） =================
+     每个职业逐级：职务名称(post) / 层级(band) / 职责(duty) / 晋升条件(cond) / 薪资档(bandPay)
+     只做展示与标注，不改晋升年限、薪资基数与考试难度；旧存档 rankI 不变自动映射。 */
+  var POST_OVERRIDES = {
+    soldier: ['战士（义务兵）', '副班长', '班长', '班长/专业军士', '排军士长', '连军士长', '营军士长', '旅军士长', '军军士长（兵王）'],
+    police: ['派出所民警', '派出所民警/社区民警', '副所长', '所长/大队副大队长', '大队长', '分局副局长', '分局局长/市局副局长', '市局局长', '省厅副厅长', '省厅厅长', '公安部副部长', '公安部部长', '国务委员兼公安部部长'],
+    founder: ['个体工商户（摊主/店主）', '小微企业主（总经理）', '公司创始人兼总经理', '集团董事长', '上市集团董事长'],
+    teacher_primary: ['小学三级教师', '小学二级教师', '小学一级教师（骨干/教研组长）', '小学高级教师（学科带头人）', '小学正高级教师（校长级）'],
+    teacher_junior: ['初中三级教师', '初中二级教师', '初中一级教师（备课组长）', '初中高级教师（教研组长）', '初中正高级教师（校长级）'],
+    teacher_senior: ['高中三级教师', '高中二级教师', '高中一级教师（备课组长）', '高中高级教师（教研组长/年级主任）', '高中正高级教师（校长级）'],
+    teacher_college: ['助教', '讲师', '副教授（硕士生导师）', '教授（博士生导师）', '二级教授（院长/学科带头人）'],
+    doctor: ['住院医师', '主治医师', '副主任医师', '主任医师', '科室主任（学科带头人）'],
+    judge: ['书记员', '法官助理/助理审判员', '员额法官（审判员）', '副庭长', '庭长', '副院长', '院长'],
+    prosecutor: ['书记员', '检察官助理/助理检察员', '员额检察官（检察员）', '副处长', '处长', '副检察长', '检察长'],
+    soe_staff: ['职员（科员级）', '主管（副科级）', '部门副经理（副处级）', '部门经理（正处级）', '副总经理（副厅级）', '总经理（正厅级）'],
+    banker: ['综合柜员', '客户经理', '支行副行长', '支行行长', '分行部门总经理', '分行行长'],
+    programmer: ['初级开发工程师（职员）', '中级开发工程师（骨干）', '高级开发工程师（主管）', '技术专家（经理级）', '架构师（总监级）', '技术总监（副总级）'],
+    factory_worker: ['学徒工', '初级工', '中级工', '高级工', '技师', '高级技师（首席技师）', '班组长'],
+    self_employed: ['摊主', '店主', '连锁店主', '小老板（公司总经理）'],
+    farmer: ['务农（普通农户）', '种植大户', '家庭农场主', '合作社理事长'],
+    athlete: ['省队队员', '国家队队员', '全国冠军', '世界冠军'],
+    actor: ['群演', '配角演员', '主角演员', '一线演员'],
+    streamer: ['新人主播', '签约主播', '头部主播']
+  };
+  var BAND_BY_CAT = {
+    gov: ['基层', '基层骨干', '中层副职', '中层正职', '高层副职', '高层正职'],
+    military: ['基层', '基层骨干', '中层', '中高层', '高层', '顶层'],
+    public: ['初级职称', '中级职称', '副高级职称', '正高级职称', '学科/机构负责人', '顶层'],
+    enterprise: ['职员', '骨干/主管', '经理', '高级经理/总监', '副总经理', '总经理/董事长'],
+    skill: ['学徒/基层', '熟练工', '高级工/组长', '技师/班组长', '主管/店长', '老板/经理'],
+    free: ['起步', '骨干/店主', '负责人', '老板/创始人', '行业头部', '顶层']
+  };
+  var DUTY_BY_CAT = {
+    gov: '依法履职、服务群众，按组织安排分工负责',
+    military: '服从命令、训练执勤，带兵管兵与战备值班',
+    public: '专业技术岗位，教学/诊疗/研究与公共服务',
+    enterprise: '完成部门业务目标，带团队或独立负责项目',
+    skill: '一线操作与服务，按技能等级独立作业',
+    free: '自负盈亏，经营与个人品牌建设'
+  };
+  function bandOf(cat, i, len) {
+    var bands = BAND_BY_CAT[cat] || BAND_BY_CAT.enterprise;
+    if (len <= 1) return bands[0];
+    var r = i / (len - 1);
+    var idx = r < 0.15 ? 0 : r < 0.38 ? 1 : r < 0.58 ? 2 : r < 0.78 ? 3 : r < 0.95 ? 4 : 5;
+    return bands[idx];
+  }
+  function condOf(st, isTop) {
+    if (isTop) return '本序列顶层';
+    var base = '任现职满 ' + (st.y || 2) + ' 年';
+    if (st.mode === 'exam') return base + ' + 通过晋升考核';
+    if (st.mode === 'review') return base + ' + 考核优秀/业绩达标 + 名额评审';
+    return base + ' + 年度考核合格';
+  }
+  Object.keys(G.CAREERS).forEach(function (id) {
+    var c = G.CAREERS[id];
+    if (!c.ladder) return;
+    c.ladder.forEach(function (st, i) {
+      var ov = POST_OVERRIDES[id];
+      st.post = st.post || (ov && ov[i]) || st.n;
+      st.band = bandOf(c.cat, i, c.ladder.length);
+      st.duty = st.duty || ((c.tracks && c.tracks.length ? '' : '') + DUTY_BY_CAT[c.cat] || '');
+      st.cond = condOf(st, i === c.ladder.length - 1);
+      st.bandPay = st.pay > 0 ? ('¥' + Math.round(st.pay * 0.85) + '—' + Math.round(st.pay * 1.35)) : '按经营利润';
+    });
+    /* 企业管理序列对照（职员→主管→经理→总监→副总→总经理/董事长） */
+    if (c.cat === 'enterprise') c.mgmtSeq = '职员 → 主管 → 经理 → 总监 → 副总经理 → 总经理/董事长';
+    if (c.cat === 'public') c.mgmtSeq = '初级 → 中级 → 副高 → 正高 → 机构负责人';
+    if (id === 'founder') c.mgmtSeq = '个体工商户 → 小微企业 → 公司 → 集团 → 上市集团';
+  });
+  /* 现任职务全称（所有职业统一）：单位 + 部门 + 职务 */
+  G.jobFullTitle = function (s, j) {
+    if (!j) return '—';
+    if (j.special === 'civil' && G.civilFullTitle) return G.civilFullTitle(s, j);
+    var step = (j.ladder && j.ladder[j.rankI]) || {};
+    var post = step.post || j.rankName || j.name || '';
+    if (j.cat === 'military') {
+      var unit = j.unitType || (G.milUnitOf ? G.milUnitOf(j.branch) : '');
+      return ((j.service || '') + (j.branch || '') + (unit ? '（' + unit + '）' : '') + ' ' + (j.rankName || step.n || '') + (post && post !== step.n ? ' · ' + post : '')).trim();
+    }
+    if (j.special === 'biz') {
+      var stage = s && s.biz ? (s.biz.listed ? '上市集团董事长' : ['公司创始人兼总经理', '公司创始人兼总经理', '集团董事长', '集团董事长'][s.biz.stage] || post) : post;
+      return ((j.company || '') + ' ' + stage).trim();
+    }
+    var org = j.org || j.company || '';
+    var dept = j.dept ? j.dept + ' ' : '';
+    var title = (org ? org + ' ' : '') + dept + post;
+    if (j.track && title.indexOf(j.track) < 0) title += '（' + j.track + '）';
+    return title.trim() || post;
+  };
+
 })();
