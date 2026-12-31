@@ -981,6 +981,29 @@
     }
     return 60;
   };
+  /* 军队三轨：义务兵 / 军士（士官）/ 军官 */
+  G.milIdentity = function (j) {
+    if (!j || j.cat !== 'military') return '';
+    if (j.id === 'officer') return '军官';
+    return j.rankI <= 1 ? '义务兵' : (j.rankI <= 3 ? '初级军士' : (j.rankI <= 5 ? '中级军士' : '高级军士'));
+  };
+  /* 总服役月数：totalMonths 累计不清零；旧存档 totalMonths 偏小时按军衔累计年限+本衔月数估算 */
+  G.milServiceMonths = function (s, j) {
+    j = j || (s && s.job);
+    if (!j || j.cat !== 'military') return 0;
+    var est = j.months || 0;
+    for (var i = 0; i < j.rankI && j.ladder && j.ladder[i]; i++) est += (j.ladder[i].y || 2) * 12;
+    var byYear = j.enlistYear && s && s.date ? Math.max(0, (s.date.y - j.enlistYear) * 12 + (s.date.m || 1)) : 0;
+    return Math.max(j.totalMonths || 0, est, Math.min(byYear, est + 24));
+  };
+  G.milCeilAge = function (j) {
+    if (!j) return 99;
+    if (j.id === 'officer') { var p = G.MIL_OFFICER_POSTS[j.rankI]; return p ? p.ceil : 99; }
+    return [20, 21, 24, 27, 31, 35, 40, 45, 50][j.rankI] || 50;
+  };
+  /* 现役可考、军内可用且转业兑现的证书；其余地方证书退役后再考 */
+  G.MIL_CERT_OK = ['计算机等级证书', '电工证', '初级会计职称', '法律职业资格证', '普通话水平证书', '新闻记者证', '社会工作者职业资格'];
+  G.certBenefit = function (name) { var d = G.CERTS[name]; return d && d.benefit ? d.benefit : ''; };
   /* v10 曾任职务快照:调任/辞职/开除/退休后终局显示不回退成「无业」 */
   G.snapshotJob = function (s) {
     if (!s || !s.job) return s && s.lastJob;
@@ -1095,7 +1118,7 @@
       var j = s.job;
       var nj = makeJob(s, 'officer', 0);
       nj.service = j.service; nj.branch = j.branch; nj.track = j.track; nj.milTrack = j.milTrack || 'cmd';
-      nj.company = j.company; nj.enlistYear = j.enlistYear;
+      nj.company = j.company; nj.enlistYear = j.enlistYear; nj.milSource = '军校提干'; nj.unitType = j.unitType || G.milUnitOf(j.branch);
       nj.totalMonths = j.totalMonths || nj.totalMonths; /* 军龄连续计算,不因读军校清零 */
       nj.salary = nj.basePay; nj.salaryBase = nj.salary;
       nj.rankName = nj.ladder[0].n + '（排职）';
@@ -1111,10 +1134,39 @@
       addLog(s, 'work', '军校' + cadetYears + '年毕业，你取得本科学历，被授予少尉军衔，回' + nj.service + '·' + nj.branch + '任排职军官，军籍军龄连续计算。', true);
       s.jobHistory.push({ year: s.date.y, text: '军校毕业授少尉（本科）' });
     }
+    /* 义务兵期满：未提干/未考军校转军官的，默认转入士官（军士）路线继续服役，不直接退役、不卡住 */
+    if (s.job && s.job.cat === 'military' && s.job.id === 'soldier' && s.job.rankI === 1 && (s.job.months || 0) >= 12 &&
+        !s.pending && !s.flags.retired && !G.isCadet(s) && s.job.conscriptAskedYear !== s.date.y) {
+      s.job.conscriptAskedYear = s.date.y;
+      var canAcademy = s.age <= 23 && G.eduRank(s) >= 3;
+      var conscriptOpts = [
+        { t: '转为军士（下士），走士官路线', d: '下士→中士→上士→四级军士长→三级/二级/一级军士长，满12年可转业安置', mode: 'nco' }
+      ];
+      if (canAcademy) conscriptOpts.push({ t: '报考军校提干转军官', d: '保留军籍军龄，毕业本科授少尉回部队', mode: 'academy' });
+      conscriptOpts.push({ t: '退役自主就业', d: '领取退役补助，回地方就业创业', mode: 'leave' });
+      s.pending = {
+        kind: 'choice', eyebrow: '义 务 兵 期 满', title: '两年义务兵服役期满',
+        desc: '你已服满2年义务兵。没有转军官的，默认转入士官（军士）路线继续服役晋升；也可以报考军校提干，或退役自主就业。',
+        options: conscriptOpts,
+        onPick: function (i, opt) {
+          if (opt.mode === 'academy') { milAcademy(s); if (!s.pending) addLog(s, 'work', '军校报考未成，你先转为下士走士官路线，保留军籍继续服役。', true); if (s.job && s.job.id === 'soldier' && s.job.rankI === 1 && !G.isCadet(s)) doPromote(s, s.job, s.job.ladder[2]); return; }
+          if (opt.mode === 'leave') {
+            var yrs = finishMilService(s, s.job);
+            var amt = 60000 + yrs * 15000;
+            s.st.money += amt; s.job = null; s.phase = 'work'; s.flags.transferred = true;
+            addLog(s, 'work', '你义务兵服役期满退役，领取退役补助 ' + U.money(amt) + ' 元，自主就业。', true);
+            s.jobHistory.push({ year: s.date.y, text: '义务兵退役自主就业' });
+            return;
+          }
+          doPromote(s, s.job, s.job.ladder[2]);
+          addLog(s, 'work', '你转为军士，走士官路线：下士→中士→上士→四级军士长→三级/二级/一级军士长，服役满12年可转业安置。', true);
+        }
+      };
+      return;
+    }
     /* B7+v7 到龄未晋升分流:军官与士兵都覆盖,每年到龄都问,延期成功率看考核军功 */
     if (s.job && s.job.cat === 'military' && !s.pending && !s.flags.retired) {
-      var ceilings = s.job.id === 'officer' ? [28, 30, 33, 38, 43, 48, 53, 60, 63, 99] /* v8 少将上限60/中将63,与退休年龄同步 */ : [21, 23, 26, 30, 34, 38, 42, 46, 50];
-      var ceil = ceilings[s.job.rankI] || 99;
+      var ceil = G.milCeilAge(s.job); /* 任职最高年龄：排30/连35/营40/团45/师50/军55/战区63 */
       var minRank = s.job.id === 'officer' ? 2 : 3;
       if (s.age >= ceil && s.job.rankI >= minRank && s.job.ceilingAskedYear !== s.date.y) {
         s.job.ceilingAskedYear = s.date.y;
@@ -2012,7 +2064,8 @@ function growYear(s) {
       /* v7 硕博学历抵经验:硕士抵2年、博士抵4年,专业不对口也可凭学历入围 */
       var eduExp = rank >= 7 ? 4 : rank >= 6 ? 2 : 0;
       var effExp = (s.stat.yearsWorked || 0) + eduExp;
-      if (!majorOk && effExp < 1) unmet.push('专业不对口（需相关专业或1年以上经验）');
+      if (op.cert && G.hasCert(s, op.cert)) majorOk = true; /* 持相关证书解锁岗位：专业不对口也可凭证书入围 */
+      if (!majorOk && effExp < 1) unmet.push('专业不对口（需相关专业、相关证书或1年以上经验）');
       if (effExp < op.minExp) unmet.push('需' + op.minExp + '年以上工作经验（硕士学历抵2年、博士抵4年）');
       if (op.cert && !G.hasCert(s, op.cert) && rank < 6) unmet.push('需持' + op.cert);
       if (s.age > (rank >= 6 ? 50 : 45)) unmet.push('年龄超过' + (rank >= 6 ? 50 : 45) + '岁');
@@ -2074,6 +2127,8 @@ function growYear(s) {
     var annual = U.finite(U.rand(U.finite(op.payMin, 5), U.finite(op.payMax, 10)) * factor, 5);
     var full = Math.max(2500, Math.round(annual * 10000 / 12 / 100) * 100);
     if (!isFinite(full)) full = 5000;
+    var certBonus = (op.cert && G.hasCert(s, op.cert)) ? 0.08 : ((s.certs || []).some(function (c) { var r = CERT_RULES[c.name]; return r && r.careers.indexOf(op.careerId) >= 0; }) ? 0.05 : 0);
+    if (certBonus) full = Math.round(full * (1 + certBonus) / 100) * 100; /* 证书红利：持证入职薪资加成 */
     j.salaryBase = full;
     j.salary = Math.round(full * 0.8);
     j.probation = true; j.regular = false;
@@ -2531,6 +2586,26 @@ function growYear(s) {
     if (job.orgType === 'gov' && lv === 5 && /国务院办公厅$/.test(org) && posI >= 6) {
       return posI === 6 ? '国务院副秘书长' : '国务院秘书长';
     }
+    if (G.isPoliceOrg && G.isPoliceOrg(org)) {
+      /* 公安细化：派出所所长/分局大队长/市局支队长/省厅总队长/公安部局长(司局) */
+      if (lv === 1) return posI <= 0 ? '公安派出所副所长' : '公安派出所所长';
+      if (lv === 2) return posI <= 0 ? short + '副局长' : posI === 1 ? short + '局长' : civilDeptTitle(org, posI === 2);
+      if (lv === 3) {
+        if (posI <= 0) return short + '支队副支队长';
+        if (posI === 1) return short + '支队长';
+        return civilDeptTitle(org, posI === 2);
+      }
+      if (lv === 4) {
+        if (posI <= 2) return short + '总队副总队长';
+        if (posI === 3) return short + '总队长';
+        return civilDeptTitle(org, posI === 4);
+      }
+      if (posI <= 2) return short + '副处长';
+      if (posI === 3) return short + '处长';
+      if (posI === 4) return short + '副局长';
+      if (posI === 5) return short + '局长';
+      return civilDeptTitle(org, posI === 6);
+    }
     if (lv <= 2) return civilDeptTitle(org, posI <= 0); /* 县局：副局长→局长 */
     if (lv === 3) { /* 市局内设科室→局领导 */
       if (posI <= 0) return short + '副科长';
@@ -2560,6 +2635,7 @@ function growYear(s) {
     if (type === 'gov' && lv === 1 && /街道/.test(job.org || '')) {
       return { org: '街道办事处', title: posI <= 0 ? '街道办事处副主任' : '街道办事处主任' };
     }
+    if (G.isPoliceOrg && G.isPoliceOrg(job.org) && lv === 1) return { org: job.org, title: civilDeptPost(job, posI) };
     var table = (CIVIL_LEADING_POSTS[type] || {})[lv] || {};
     if (table[posI]) {
       var org = table[posI][0];
@@ -2574,6 +2650,41 @@ function growYear(s) {
     return { org: job.org || '', title: civilDeptPost(job, posI) };
   };
   G.civilPostTitleFor = function (job, posI) { return G.civilPostFor(job, posI).title; };
+  G.isPoliceOrg = function (org) { return /公安/.test(String(org || '')); };
+  /* 警衔：按职级/职务层次对应（警员→警司→警督→警监→总警监） */
+  G.policeRankOf = function (job) {
+    if (!job || !G.isPoliceOrg(job.org)) return '';
+    var i = Math.max(job.rankI || 0, (job.posI == null ? -1 : job.posI) + 2);
+    if ((job.posI || -1) >= 8) i = 11;
+    if ((job.posI || -1) >= 9) i = 12;
+    return (G.POLICE_RANKS || [])[U.clamp(i, 0, 12)] || '';
+  };
+  /* 现任职务全称：工作地 + 职务（如XX市公安局副局长、XX县委书记）；无领导职务标单位+职级 */
+  G.civilFullTitle = function (s, job) {
+    job = job || (s && s.job);
+    if (!job || job.special !== 'civil') return '';
+    var w = s && G.workLocOf ? G.workLocOf(s) : null;
+    var place = '';
+    if (w) place = job.orgLevel >= 5 ? '' : job.orgLevel === 4 ? w.prov : job.orgLevel === 3 ? w.city : w.county;
+    var title = job.posTitle || ((job.org || '') + (job.rankTitle || ''));
+    if (!title) return '';
+    if (place && title.indexOf(place) !== 0 && !/^(中央|全国|国务院|最高|国家|中共中央)/.test(title)) {
+      /* 单位名带层级前缀（市公安局/县委书记）时换成地名全称 */
+      title = title.replace(/^(省|市|县|乡镇|街道)/, place);
+      if (title.indexOf(place) !== 0) title = place + title;
+    }
+    return title;
+  };
+  G.civilTenureText = function (s, job) {
+    if (!job) return '';
+    var m = job.posI >= 0 ? (job.posMonths || 0) : (job.months || 0);
+    var since = '';
+    if (s && s.date) {
+      var total = s.date.y * 12 + (s.date.m - 1) - m;
+      since = Math.floor(total / 12) + '年' + (total % 12 + 1) + '月起任现职 · ';
+    }
+    return since + '已任 ' + Math.floor(m / 12) + ' 年 ' + (m % 12) + ' 个月';
+  };
 
   /* 兼任池：只与主职同层级（党委副职/党组书记/党组成员/人大常委会主任等），
      不兼任下级部门负责人；数量克制（同时最多1个，见 civilPromotePos）。 */
@@ -3417,9 +3528,9 @@ function growYear(s) {
   function chooseMilService(s, kind, onAbort) {
     s.pending = {
       kind: 'choice', cancellable: true, cancelLabel: '取消入伍', onCancel: onAbort || null, eyebrow: '军 种 选 择', title: '选择军种',
-      desc: '中国人民解放军现役部队由陆军、海军、空军、火箭军等军种和武警部队、信息支援部队、联勤保障部队组成。',
+      desc: '陆军、海军、空军、火箭军为军种；军事航天、网络空间、信息支援、联勤保障为兵种；另有武警部队。军种→兵种→部队类型逐级分配。',
       options: G.MIL_SERVICES.map(function (sv) {
-        return { t: sv.n, d: '兵种：' + sv.branches.join('、'), res: '你成为' + sv.n + '的一员。', service: sv };
+        return { t: sv.n + '（' + sv.kind + '）', d: sv.desc + ' · 兵种：' + sv.branches.join('、'), res: '你成为' + sv.n + '的一员。', service: sv };
       }),
       onPick: function (i, opt) {
         chooseMilBranch(s, kind, opt.service, onAbort);
@@ -3433,7 +3544,7 @@ function growYear(s) {
       kind: 'choice', cancellable: true, cancelLabel: '取消入伍', onCancel: onAbort || null, eyebrow: '兵 种 选 择', title: sv.n + ' · 选择兵种',
       desc: '不同兵种训练内容与发展方向不同。',
       options: list.map(function (b) {
-        return { t: sv.n + ' · ' + b, d: kind === 'officer' ? '军官起点：少尉（排职）' : '士兵起点：列兵（义务兵）', res: '你被分配到' + sv.n + b + '部队。', branch: b };
+        return { t: sv.n + ' · ' + b, d: '部队类型：' + G.milUnitOf(b) + ' · ' + (kind === 'officer' ? '军官起点：按学历授少尉/中尉/上尉' : '士兵起点：列兵（义务兵，期满转军士）'), res: '你被分配到' + sv.n + b + '部队。', branch: b };
       }),
       onPick: function (i, opt) {
         createMilitary(s, kind, sv, opt.branch);
@@ -3449,10 +3560,12 @@ function growYear(s) {
     j.branch = branch;
     j.track = sv.n + '·' + branch;
     j.milTrack = 'cmd';
+    j.milSource = id === 'officer' ? '直招军官' : '义务兵入伍';
+    j.unitType = G.milUnitOf(branch);
     j.company = '中国人民解放军' + sv.n + '某' + branch + '部队';
     j.salary = j.basePay;
     j.salaryBase = j.salary;
-    j.rankName = id === 'officer' ? (j.ladder[0].n + '（' + (j.ladder[0].post || '排职') + '）') : (j.ladder[0].n + ' · ' + branch + '兵');
+    j.rankName = id === 'officer' ? (j.ladder[startRank].n + '（' + (j.ladder[startRank].post || '排职') + '）') : (j.ladder[0].n + ' · ' + branch + '兵');
     j.company = sv.n === '武警部队' ? '中国人民武装警察部队' + branch : '中国人民解放军' + sv.n + '某' + branch + '部队';
     s.job = j;
     s.phase = 'work';
@@ -3467,7 +3580,7 @@ function growYear(s) {
       addLog(s, 'work', '入伍后组织关系转入军队，你退出原民主党派，成为中共预备党员（现役军人政治面貌锁定）。', true);
       s.partyInfo.party = 'ccp'; s.partyInfo.youth = false; s.partyInfo.application = null;
     }
-    addLog(s, 'work', '你入伍了，' + sv.n + '·' + branch + '，' + (id === 'officer' ? '授少尉军衔，任排职军官。' : '成为义务兵，军衔列兵。'), true);
+    addLog(s, 'work', '你入伍了，' + sv.n + '·' + branch + '（' + j.unitType + '），' + (id === 'officer' ? '直招军官授' + j.ladder[startRank].n + '军衔，任' + (j.ladder[startRank].post || '排职') + '。' : '成为义务兵，军衔列兵；期满未提干默认转士官路线。'), true);
     s.jobHistory.push({ year: s.date.y, text: '入伍：' + sv.n + '·' + branch });
   }
 
@@ -3571,10 +3684,34 @@ function growYear(s) {
     };
   };
 
+  /* 现役军内学习：进修/技能/学历，每年一次，真实影响晋升与转业 */
+  G.milStudy = function (s, kind) {
+    s = s || G.state;
+    if (!s || !s.job || s.job.cat !== 'military') return;
+    var j = s.job;
+    if (j.lastMilStudyYear === s.date.y) { if (G.toast) G.toast('今年已经参加过军内学习培训。'); return; }
+    j.lastMilStudyYear = s.date.y;
+    j.perf = U.clamp((j.perf || 60) + 6, 0, 100);
+    s.st.stress = U.clamp(s.st.stress + 5, 0, 100);
+    if (kind === 'skill') {
+      s.attrs.con = U.clamp(s.attrs.con + 2, 1, 100);
+      j.salary = Math.round(j.salary * 1.03);
+      addLog(s, 'work', '你通过军事技能鉴定，专业技能等级提升，岗位津贴上调3%，军士/军官晋升考核加分。', true);
+    } else if (kind === 'degree') {
+      s.attrs.int = U.clamp(s.attrs.int + 2, 1, 100);
+      s.flags.milDegreeStudy = (s.flags.milDegreeStudy || 0) + 1;
+      addLog(s, 'work', '你参加军内学历提升学习（军队院校函授），结业成绩记入档案，转业安置时加分。', true);
+    } else {
+      s.st.rep = U.clamp(s.st.rep + 3, -50, 100);
+      addLog(s, 'work', '你参加军校任职进修培训，结业考核优秀，晋升评审加分、声誉提升。', true);
+    }
+    if (G.toast) G.toast('军内学习完成，晋升考核加分', 'good');
+  };
+
   /* 转业 / 退役安置：B2 差额补贴 + 自主择业双通道，不再断崖降薪 */
   function finishMilService(s, j) {
     var v = ensureV4(s);
-    var years = j.enlistYear ? Math.max(1, s.date.y - j.enlistYear) : Math.max(1, Math.round((j.totalMonths || 12) / 12));
+    var years = Math.max(1, Math.floor(G.milServiceMonths(s, j) / 12));
     v.milYears = Math.max(v.milYears || 0, years);
     var rankName = (j.ladder && j.ladder[j.rankI]) ? j.ladder[j.rankI].n : j.rankName;
     if (j.id === 'officer' || !v.milHighest) v.milHighest = rankName;
@@ -3607,7 +3744,7 @@ function growYear(s) {
       refreshCivilJob(probe);
       var newSalary = probe.salary;
       var subsidy = Math.max(0, Math.round(oldSalary * 0.85) - newSalary);
-      var bonus = 150000 + j.rankI * 60000;
+      var bonus = 150000 + j.rankI * 60000 + (s.certs || []).length * 20000; /* 证书转业安置加分：每证+2万安置费 */
       var selfBonus = bonus + oldSalary * 24;
       s.pending = {
         kind: 'choice', cancellable: true, cancelLabel: '暂不转业', eyebrow: '转 业 安 置', title: '选择转业方式',
@@ -3647,8 +3784,8 @@ function growYear(s) {
         }
       };
     } else {
-      if (j.rankI < 4) { if (G.toast) G.toast('士兵需服役满上士（约9年）方可转业安置。', 'bad'); return; }
-      var bonus2 = 80000 + j.rankI * 40000;
+      if (j.rankI < 4) { if (G.toast) G.toast('军士需服役满上士（约12年）方可转业安置，义务兵/初级军士期满退役自主就业。', 'bad'); return; }
+      var bonus2 = 80000 + j.rankI * 40000 + (s.certs || []).length * 20000; /* 证书退役安置加分 */
       var years2 = finishMilService(s, j);
       s.pending = {
         kind: 'choice', cancellable: true, cancelLabel: '暂不退役', eyebrow: '退 役 安 置', title: '选择退役安置方式',
@@ -6122,6 +6259,7 @@ function growYear(s) {
         if (job.milTrack === 'pol') p += 0.025;
         if (job.milTrack === 'insp' && s.st.corr < 20) p += 0.03;
         p += ((job.perf || 60) - 60) / 300 + Math.min(0.06, (ensureV4(s).milHonors || 0) * 0.008);
+        p += Math.min(0.06, (s.certs || []).length * 0.02); /* 证书晋升考核加分 */
         /* v9 军衔名额乘数全线+顶端上调(100万次蒙特卡洛校准,最优培养口径):校官以下名额乘数上调约1.3-1.5倍,
            少将约11.8%/中将约2.0%/上将约0.16%;士兵线同步上调 */
         var quota = job.special === 'officer' ? [1, 0.95, 0.75, 0.60, 0.45, 0.24, 0.14, 0.09, 0.11][job.rankI]
@@ -7517,7 +7655,7 @@ function growYear(s) {
       if (canGrad) list.push({ k: 'startbiz', n: '大学生自主创业', d: '可申请 50 万元创业扶持基金' });
       else if (s.st.money >= (s.flags.bizFailCount ? 50000 : 80000)) list.push({ k: 'startbiz', n: s.flags.bizFailCount ? '东山再起（再次创业）' : '自主创业', d: s.flags.bizFailCount ? '失败经验加成 · 小额担保贷款启动资金打七折' : '用自有资金创业（≥8万元）' });
     }
-    if (s.age >= 18 && !G.hasCert(s, '驾驶证')) list.push({ k: 'license', n: '考驾照', d: 'C1 驾驶证 · 需年满18岁' });
+    if (s.age >= 18 && !G.hasCert(s, '驾驶证')) list.push({ k: 'license', n: G.isMilitary(s) ? '考军车驾驶证' : '考驾照', d: G.isMilitary(s) ? '军内驾驶岗位可用 · 退役后换地方驾驶证解锁司机岗位' : 'C1 驾驶证 · 解锁司机岗位' });
     if (s.job && s.job.special === 'civil' && !G.civilIsLeadingPost(s.job)) list.push({ k: 'transfer', n: '申请平级调任', d: '换一个单位积累履历（任现职务年限重新计算，每年一次）' });
     if (s.job && s.job.special === 'civil' && !s.job.civilProbation) list.push({ k: 'civil_second', n: '挂职 / 借调交流', d: '到基层或上级机关锻炼，积累履历' });
     if (s.job && s.job.cat === 'military') {
@@ -7540,14 +7678,23 @@ function growYear(s) {
     if (G.fallbackJobEligible(s)) {
       list.push({ k: 'fallback_job', n: '基础就业渠道', d: (s.st.money < 0 ? '金钱为负先就业止血 · ' : G.unemployedMonthsOf(s) >= 6 ? '已待业' + G.unemployedMonthsOf(s) + '个月 · ' : '超社招年龄仍可就业 · ') + '零工/劳务/社区岗位 · 学历不限' });
     }
+    if (G.isMilitary(s)) {
+      /* 现役学习提升：军校进修/军事技能/学历提升 + 军内可用证书（转业兑现）；无关地方证书退役后再考，不显示 */
+      if (!G.isCadet(s) && s.job.lastMilStudyYear !== s.date.y) {
+        list.push({ k: 'mil_study', n: '军校进修培训', d: '任职培训/指挥培训 · 晋升考核加分', arg: 'academy' });
+        list.push({ k: 'mil_study', n: '军事技能训练', d: '专业技能鉴定 · 军士晋升与岗位津贴', arg: 'skill' });
+        list.push({ k: 'mil_study', n: '军内学历提升', d: '军队院校函授/自考助学 · 转业安置加分', arg: 'degree' });
+      }
+    }
     if (s.age >= 18) {
       Object.keys(G.CERTS).forEach(function (cn) {
         if (s.certs.some(function (c) { return c.name === cn; })) return;
+        if (G.isMilitary(s) && G.MIL_CERT_OK.indexOf(cn) < 0) return; /* 现役不考无关地方证书 */
         var def = G.CERTS[cn];
         if (G.eduRank(s) >= (G.EDU_RANK[def.need] || 0)) {
           var relv = G.certRelevance(s, cn);
           if (relv.level === 'blocked') return;
-          list.push({ k: 'cert', n: '考「' + cn + '」', d: '难度' + '★'.repeat(def.diff) + ' · ' + relv.label, cert: cn });
+          list.push({ k: 'cert', n: '考「' + cn + '」', d: '难度' + '★'.repeat(def.diff) + ' · ' + relv.label + ' · 红利：' + G.certBenefit(cn), cert: cn });
         }
       });
     }
@@ -7608,6 +7755,7 @@ function growYear(s) {
     if (k === 'mil_exam') return milAcademy(s);
     if (k === 'mil_track') return G.milChooseTrack(s);
     if (k === 'mil_drill') return G.milDrill(s);
+    if (k === 'mil_study') return G.milStudy(s, arg);
     if (k === 'child_train') return G.openChildTrain();
     if (k === 'affair') return G.openAffair(s);
     if (k === 'end_affair') return G.endAffair(s);
@@ -7701,7 +7849,7 @@ function growYear(s) {
     var jobCat = s.job ? s.job.cat : '';
     var related = (major && rule.major.test(major)) || (jobId && rule.careers.indexOf(jobId) >= 0) ||
       (s.biz && name === '中式烹调师' && s.biz.typeKey === 'catering');
-    if (related) return { level: 'related', label: '与你的专业/职业相关', count: 4, passAdd: 0 };
+    if (related) return { level: 'related', label: '与你的专业/职业相关 · 红利：' + G.certBenefit(name), count: 4, passAdd: 0 };
     if (rule.hard) return { level: 'blocked', label: '需相关专业学历/从业背景，非相关不可报考', count: 0, passAdd: 0 };
     if (s.age > 55 && G.CERTS[name] && G.CERTS[name].diff >= 4) {
       return { level: 'blocked', label: '55岁后跨专业报考高难度证书精力不济，不予受理', count: 0, passAdd: 0 };
@@ -7715,7 +7863,7 @@ function growYear(s) {
       (name === '教师资格证' && G.eduRank(s) >= 5);
     if (adjacent) return { level: 'adjacent', label: '跨专业报考 · 难度提高（5题）', count: 5, passAdd: 0.10 }; /* v10 跨专业更难 */
     if (G.CERTS[name] && G.CERTS[name].diff >= 3) return { level: 'blocked', label: '与专业/职业无关的高难度证书不予受理，先从事相关工作再报考', count: 0, passAdd: 0 };
-    return { level: 'unrelated', label: '与专业/职业无关 · 难度大幅提高（6题）· 无红利只有维护成本', count: 6, passAdd: 0.20 }; /* v10 无关证书收紧 */
+    return { level: 'unrelated', label: '与专业/职业无关 · 难度大幅提高（6题）· 收益仅：' + G.certBenefit(name) + '（转行/转业时兑现）', count: 6, passAdd: 0.20 };
   };
 
   G.takeCert = function (name) {
@@ -7726,6 +7874,11 @@ function growYear(s) {
     if (s.age < (def.minAge || 18)) {
       if (G.toast) G.toast('未满18周岁不能报考职业资格证书。', 'bad');
       addLog(s, 'edu', '「' + name + '」报考条件不满足：需年满18周岁。');
+      return;
+    }
+    if (G.isMilitary(s) && G.MIL_CERT_OK.indexOf(name) < 0 && name !== '驾驶证') {
+      if (G.toast) G.toast('现役期间不考「' + name + '」，退役转业后再考；军内可考计算机/电工/会计/法律等', 'bad');
+      addLog(s, 'edu', '现役军人以军内训练学习为主，「' + name + '」等地方证书退役后再考。');
       return;
     }
     var relv = G.certRelevance(s, name);
@@ -7749,7 +7902,20 @@ function growYear(s) {
           var repGain = relv.level === 'related' ? 3 : relv.level === 'adjacent' ? 2 : 1;
           if (s.certs.length > 5) repGain = Math.max(1, Math.round(repGain / 2));
           s.st.rep = U.clamp(s.st.rep + repGain, -50, 100);
-          addLog(s, 'edu', '你通过了「' + name + '」考试（答对 ' + r.right + '/' + r.total + '），取得资格。', true);
+          /* 证书真红利：在职相关涨薪+考核分；现役记转业安置加分；创业资质 */
+          var benefitTxt = G.certBenefit(name);
+          if (s.job && s.job.cat === 'military') {
+            s.job.perf = U.clamp((s.job.perf || 60) + 4, 0, 100);
+            benefitTxt += '；现役考核加分，转业安置每证+2万元';
+          } else if (s.job && relv.level === 'related') {
+            s.job.salary = Math.round(s.job.salary * 1.06);
+            s.job.perf = U.clamp((s.job.perf || 60) + 6, 0, 100);
+            benefitTxt += '；在职相关证书已涨薪6%';
+          } else if (s.job && relv.level === 'adjacent') {
+            s.job.salary = Math.round(s.job.salary * 1.03);
+            benefitTxt += '；跨专业证书已涨薪3%';
+          }
+          addLog(s, 'edu', '你通过了「' + name + '」考试（答对 ' + r.right + '/' + r.total + '），取得资格。红利：' + benefitTxt + '。', true);
           G.checkAchievements(s);
         } else {
           addLog(s, 'edu', '「' + name + '」考试未通过（答对 ' + r.right + '/' + r.total + '）' + (relv.level === 'unrelated' ? '。跨专业考试果然很难。' : '。'));
