@@ -981,20 +981,39 @@
     return '【随机成长】' + ATTR_CN[k] + ' +' + g + '。';
   }
 
+  /* 选项花费:显式 cost + fx.money 负值,统一口径供付费门/UI禁用/autoPlay共用 */
+  function paidOptionNeed(opt) {
+    if (!opt) return 0;
+    return Math.max(0, U.finite(opt.cost, 0)) + Math.max(0, -U.finite(opt.fx && opt.fx.money, 0));
+  }
+  G.paidOptionNeed = paidOptionNeed;
+  /* 选项是否应禁用及原因:不合资格(disabled)或现金不足且有替代/可取消时禁用并说明;
+     无替代且不可取消的付费项不禁用(走负债提示),避免弹窗无出路。 */
+  function optionBlock(s, p, opt, options) {
+    if (!opt) return { blocked: false, need: 0, reason: '' };
+    if (opt.disabled) return { blocked: true, need: paidOptionNeed(opt), reason: opt.disabledReason || '条件不符合' };
+    var need = paidOptionNeed(opt);
+    if (!need || s.st.money >= need) return { blocked: false, need: need, reason: '' };
+    var hasAlt = (options || []).some(function (o) {
+      return o !== opt && !o.disabled && paidOptionNeed(o) <= s.st.money;
+    });
+    if ((p && p.cancellable) || hasAlt) {
+      return { blocked: true, need: need, reason: '现金不足（需 ¥' + U.money(need) + '，现有 ¥' + U.money(Math.max(0, s.st.money)) + '），请选择花费更低的方案' };
+    }
+    return { blocked: false, need: need, reason: '现金不足，差额将计入负债' };
+  }
+  G.optionBlock = optionBlock;
   /* 付费选项现金校验:有免费/低价替代或可取消时拦截并保留弹窗;
      无替代且不可取消时按负债处理并明确提示,绝不白嫖生效。 */
   function paidOptionGate(s, p, opt, options) {
     if (!opt) return true;
-    var need = Math.max(0, U.finite(opt.cost, 0)) + Math.max(0, -U.finite(opt.fx && opt.fx.money, 0));
-    if (!need || s.st.money >= need) return true;
-    var hasAlt = (options || []).some(function (o) {
-      return o !== opt && Math.max(0, U.finite(o.cost, 0)) + Math.max(0, -U.finite(o.fx && o.fx.money, 0)) <= s.st.money;
-    });
-    if (p.cancellable || hasAlt) {
-      if (G.toast) G.toast('现金不足（需 ¥' + U.money(need) + '，现有 ¥' + U.money(Math.max(0, s.st.money)) + '），请选择花费更低的方案。', 'bad');
+    var blk = optionBlock(s, p, opt, options);
+    if (!blk.need || s.st.money >= blk.need) return true;
+    if (blk.blocked) {
+      if (G.toast) G.toast(blk.reason + '。', 'bad');
       return false;
     }
-    addLog(s, 'family', '【负债提示】现金不足以支付 ¥' + U.money(need) + '，差额将计入负债（现金变为负数），请尽快通过收入或贷款偿还。', true);
+    addLog(s, 'family', '【负债提示】现金不足以支付 ¥' + U.money(blk.need) + '，差额将计入负债（现金变为负数），请尽快通过收入或贷款偿还。', true);
     if (G.toast) G.toast('现金不足，差额已计入负债', 'bad');
     return true;
   }
@@ -1265,18 +1284,21 @@
     if (s.job && s.job.cat === 'military' && !s.pending && !s.flags.retired && !G.isCadet(s)) {
       var ceil = G.milCeilAge(s.job); /* 任职最高年龄：排30/连35/营40/团45/师50/军55/战区63 */
       var minRank = s.job.id === 'officer' ? 2 : 3;
-      if (s.age >= ceil && s.job.rankI >= minRank && s.job.ceilingAskedYear !== s.date.y) {
+      if (s.age >= ceil && s.age < G.retireAgeOf(s) && s.job.rankI >= minRank && s.job.ceilingAskedYear !== s.date.y) {
         s.job.ceilingAskedYear = s.date.y;
         var rankN = s.job.ladder[s.job.rankI].n;
         var stayP = U.clamp(0.25 + ((s.job.perf || 60) - 55) / 120 + Math.min(0.2, (ensureV4(s).milHonors || 0) * 0.03), 0.15, 0.7);
+        var canTransfer = s.job.id === 'officer' ? s.job.rankI >= 2 : s.job.rankI >= 4;
         s.pending = {
-          kind: 'choice', eyebrow: '军 衔 天 花 板', title: '到龄未晋升',
+          kind: 'choice', cancellable: true, cancelLabel: '继续服役（明年再议）', eyebrow: '军 衔 天 花 板', title: '到龄未晋升',
           desc: '你已' + s.age + '岁，军衔' + rankN + '达到本衔级任职年龄上限。按规定应转业/退役安置；也可以申请延期服役冲一冲晋升（获批率约' + Math.round(stayP * 100) + '%，看考核与军功），拖久了地方好位置也被占完。',
           options: [
-            { t: '转业/退役安置', d: '趁现在安置，差额补贴保底', mode: 'transfer' },
+            { t: '转业/退役安置', d: canTransfer ? '趁现在安置，差额补贴保底' : '军士需晋升上士（服役约满12年）后方可转业安置', mode: 'transfer',
+              disabled: !canTransfer, disabledReason: canTransfer ? '' : '尚未达到转业安置条件：军士需上士及以上（当前' + rankN + '），可申请延期服役冲晋升，或继续服役明年再议' },
             { t: '申请延期服役', d: '再冲一年晋升，成败看考核军功', mode: 'stay' }
           ],
           onPick: function (i, opt) {
+            if (!s.job || s.job.cat !== 'military') { addLog(s, 'work', '你已办理退休/退役手续，军衔天花板抉择自动作废。'); return; }
             if (opt.mode === 'transfer') transferCivil(s);
             else {
               if (U.chance(stayP)) { s.st.rep = U.clamp(s.st.rep + 2, -50, 100); addLog(s, 'work', '延期服役获批，你留下来继续冲击晋升。', true); }
@@ -1951,7 +1973,9 @@ function growYear(s) {
         t: c.name + ' · 校园招聘',
         d: c.industry + ' · ' + c.city + ' · 可投 ' + r.okCount + ' 个岗位 · 与你学历匹配 ' + r.matchCount + ' 个' +
           (r.bestMonthly ? ' · 匹配岗位预计月薪最高约 ¥' + U.money(r.bestMonthly) : ''),
-        note: r.matchCount ? '学历匹配' : '可投递',
+        note: r.okCount ? (r.matchCount ? '学历匹配' : '可投递') : '无可投岗位',
+        disabled: !r.okCount,
+        disabledReason: r.okCount ? '' : '暂无符合你当前条件的岗位（学历/专业/经验/证书/年龄），换一家看看',
         co: c, match: r
       };
     });
@@ -2306,6 +2330,8 @@ function growYear(s) {
         d: op.tierName + ' · 招 ' + op.headcount + ' 人 · 预计转正月薪 ¥' + U.money(mr.min) + '-' + U.money(mr.max) + ' · ' + op.reqText + ' ｜ ' +
           (ev.ok ? (ev.match ? '与你的' + s.edu.degree + '学历匹配' : '可投递（大材小用，薪资按岗位走）') + (ev.certLater ? '，' + ev.certLater + '可入职后考' : '') : '不符合：' + ev.unmet.join('、')),
         note: tag,
+        disabled: !ev.ok,
+        disabledReason: ev.ok ? '' : '不符合：' + ev.unmet.join('、'),
         op: op
       };
     });
@@ -5031,7 +5057,7 @@ function growYear(s) {
       return {
         t: y.n + '（' + y.short + '）',
         d: y.desc + ' ｜ 要求：' + youthReqText(y) + ' ｜ ' + (c.ok ? '符合条件（通过率约 ' + Math.round(c.chance * 100) + '%）' : '不符合：' + c.unmet.join('、')),
-        note: c.ok ? '可申请' : '不符合', yKey: y.k
+        note: c.ok ? '可申请' : '不符合', disabled: !c.ok, disabledReason: c.ok ? '' : '不符合：' + c.unmet.join('、'), yKey: y.k
       };
     });
     opts.push({ t: '← 暂不申请', d: '保持群众身份', back: true });
@@ -5137,7 +5163,7 @@ function growYear(s) {
       return {
         t: p.n + '（' + p.short + '）',
         d: (p.ideology || '') + ' ｜ 条件：' + (p.joinReq.desc || '') + ' ｜ ' + (c.ok ? '条件符合，可直接申请：积极分子考察1年→预备党员1年→转正' : '还差：' + c.unmet.join('；')),
-        note: c.ok ? '可申请' : '还差条件', partyKey: p.k
+        note: c.ok ? '可申请' : '还差条件', disabled: !c.ok, disabledReason: c.ok ? '' : '还差：' + c.unmet.join('；'), partyKey: p.k
       };
     });
     opts.push({ t: '← 暂不加入', d: '保持当前政治面貌', back: true });
@@ -5293,7 +5319,7 @@ function growYear(s) {
       return {
         t: '转入' + p.n + '（' + p.short + '）',
         d: (p.ideology || '') + ' ｜ 条件：' + (p.joinReq.desc || '') + ' ｜ ' + (c.ok ? '符合转入条件' : '不符合：' + c.unmet.join('、')),
-        note: c.ok ? '可转入' : '不符合', targetKey: p.k
+        note: c.ok ? '可转入' : '不符合', disabled: !c.ok, disabledReason: c.ok ? '' : '不符合：' + c.unmet.join('、'), targetKey: p.k
       };
     });
     opts.push({ t: '← 暂不转党', d: '留在' + (curP ? curP.short : '本党'), back: true });
@@ -7398,6 +7424,8 @@ function growYear(s) {
   /* ---------------- 年度结算 ---------------- */
   function yearlySettle(s) {
     if (s.flags && s.flags.martyr && !s.dead) { die(s, '因公牺牲（烈士）'); return; }
+    /* 百岁上限先行判定:不被年度事件/退休/天花板弹窗等后续逻辑截断,保证自然结束 */
+    if (s.age >= 100) return die(s, '寿终正寝');
     if (s.age < 16 && s.phase !== 'work' && s.phase !== 'dropout') growYear(s);
 
     parentsYearly(s); /* 批次3：父母年龄/健康衰减/疾病/照护链/丧葬/继承 */
@@ -7995,7 +8023,7 @@ function growYear(s) {
     if (!s.eventSeen) s.eventSeen = {};
     s.eventSeen['daily_' + (d.title || '')] = s.date.y;
     s.pending = {
-      kind: 'daily', eyebrow: '今 日 事 件', title: d.title || '今天遇到的事',
+      kind: 'daily', eyebrow: '今 日 事 件', title: d.title || '今天遇到的事', /* 不设cancellable:全付费且现金为负时保留负债结算路径,跳过按钮另作出路,避免时间冻结 */
       events: [d], idx: 0
     };
   }
@@ -10580,7 +10608,10 @@ function growYear(s) {
             t: c.name + ' · ' + c.city,
             d: c.industry + ' · 可投 ' + r.okCount + ' 个岗位 · 与你学历匹配 ' + r.matchCount + ' 个' +
               (r.bestMonthly ? ' · 匹配岗位预计月薪最高约 ¥' + U.money(r.bestMonthly) : ''),
-            note: r.matchCount ? '学历匹配' : '可投递', co: c, match: r
+            note: r.okCount ? (r.matchCount ? '学历匹配' : '可投递') : '无可投岗位',
+            disabled: !r.okCount,
+            disabledReason: r.okCount ? '' : '暂无符合你当前条件的岗位（学历/专业/经验/证书/年龄），换一家看看',
+            co: c, match: r
           };
         }),
         onPick: function (i, opt) {
@@ -10917,10 +10948,11 @@ function growYear(s) {
   };
 
   /* 供自测使用：自动跑完一生（模拟“理性玩家”决策） */
-  function pickBest(p) {
+  function pickBest(s, p) {
     var best = 0, bestScore = -1e9;
     p.options.forEach(function (o, i) {
       var sc = Math.random() * 2.5;
+      if (optionBlock(s, p, o, p.options).blocked) sc -= 1000; /* 不选禁用/付费被拦截项,避免原地循环耗尽护栏 */
       if (o.job) sc += 8.5;
       if (o.uni) sc += 6 + (7 - o.uni.tier) * 2;
       if (o.action === 'civil') sc += 9;
@@ -10942,24 +10974,37 @@ function growYear(s) {
   G.autoPlay = function (years) {
     var s = G.state;
     var guard = 0;
+    var lastPending = null, samePending = 0;
+    s._autoPlayClears = 0;
     while (!s.dead && s.age < (years || 100) && guard < 8000) {
       guard++;
       if (s.pending) {
         var p = s.pending;
+        if (p === lastPending) samePending++; else { lastPending = p; samePending = 0; }
+        if (samePending > 20 && p.kind !== 'death') { /* 安全阀:同一弹窗反复解不掉才清除并计数,正常应为0 */
+          s._autoPlayClears++; s.pending = null; lastPending = null; samePending = 0; continue;
+        }
         if (p.kind === 'quiz') {
           G.gradeQuiz(s, p.questions.map(function (q) { return U.chance(0.72) ? q.a : U.int(0, 3); }));
         } else if (p.kind === 'choice') {
-          G.resolvePending(pickBest(p));
+          G.resolvePending(pickBest(s, p));
         } else if (p.kind === 'market') {
           if (p.cands && p.cands.length) G.marketPropose(0);
           else s.pending = null;
         } else if (p.kind === 'daily') {
-          G.resolvePending(0);
+          var ev = p.events[p.idx], di = -1;
+          (ev ? ev.opts : []).forEach(function (o, i) {
+            if (di < 0 && !optionBlock(s, p, o, ev.opts).blocked) di = i;
+          });
+          G.resolvePending(di); /* di=-1 即跳过这件事(全部付费且现金不足时) */
+        } else if (p.kind === 'recruit') {
+          s.pending = null;
         } else {
           G.resolvePending(null);
         }
         continue;
       }
+      lastPending = null; samePending = 0;
       /* 失业时主动找工作/考公；在职时偶尔考证；有闲钱偶尔投资 */
       if (!s.job && !s.flags.retired && s.age >= 20 && s.age <= 45) {
         if (U.chance(0.2)) {

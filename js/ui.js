@@ -1182,9 +1182,11 @@
     if (p.kind === 'choice') {
       body = (p.desc ? '<div class="note" style="margin-bottom:12px;white-space:pre-line">' + esc(p.desc) + '</div>' : '') + '<div class="opt-list">';
       p.options.forEach(function (o, i) {
-        body += '<button class="opt" data-act="pick" data-i="' + i + '"><div class="o-label"><span>' + esc(o.t) + '</span>' +
+        var blk = G.optionBlock ? G.optionBlock(s, p, o, p.options) : { blocked: !!o.disabled, reason: o.disabledReason || '' };
+        body += '<button class="opt"' + (blk.blocked ? ' disabled aria-disabled="true"' : ' data-act="pick" data-i="' + i + '"') + '><div class="o-label"><span>' + esc(o.t) + '</span>' +
           (o.note ? '<span class="o-cost">' + esc(o.note) + '</span>' : '') + '</div>' +
-          (o.d ? '<div class="o-desc">' + esc(o.d) + '</div>' : '') + '</button>';
+          (o.d ? '<div class="o-desc">' + esc(o.d) + '</div>' : '') +
+          (blk.reason ? '<div class="o-desc">' + (blk.blocked ? '⛔ ' : '⚠ ') + esc(blk.reason) + '</div>' : '') + '</button>';
       });
       body += '</div>';
       if (p.cancellable) foot = '<button class="btn btn-ghost" data-act="cancel-choice">' + esc(p.cancelLabel || '取消') + '</button>';
@@ -1210,7 +1212,9 @@
         body = '<div class="note" style="margin-bottom:10px">今日事件 ' + (p.idx + 1) + ' / ' + p.events.length + '</div>' +
           '<div class="quiz-stem">' + esc(ev.text) + '</div><div class="opt-list" style="margin-top:12px">';
         ev.opts.forEach(function (o, i) {
-          body += '<button class="opt" data-act="daily-pick" data-i="' + i + '"><div class="o-label"><span>' + esc(o.t) + '</span></div></button>';
+          var blk = G.optionBlock ? G.optionBlock(s, p, o, ev.opts) : { blocked: !!o.disabled, reason: o.disabledReason || '' };
+          body += '<button class="opt"' + (blk.blocked ? ' disabled aria-disabled="true"' : ' data-act="daily-pick" data-i="' + i + '"') + '><div class="o-label"><span>' + esc(o.t) + '</span></div>' +
+            (blk.reason ? '<div class="o-desc">' + (blk.blocked ? '⛔ ' : '⚠ ') + esc(blk.reason) + '</div>' : '') + '</button>';
         });
         body += '</div>';
         foot = '<button class="btn btn-ghost" data-act="daily-skip">跳过这件事</button>';
