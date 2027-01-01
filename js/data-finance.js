@@ -75,18 +75,18 @@
 
   /* ---------------- 消费项目 ---------------- */
   G.CONSUMPTION = [
-    { k: 'food', n: '改善伙食（一个月）', cost: 1200, desc: '吃好一点，心情会变好', fx: { hp: 2, stress: -6 } },
-    { k: 'cloth', n: '添置新衣', cost: 1500, desc: '形象提升', fx: { cha: 1.5, stress: -3 } },
-    { k: 'digital', n: '数码换新', cost: 6000, desc: '新手机/电脑', fx: { cha: 1, int: 0.5, stress: -5 } },
-    { k: 'travel', n: '国内旅游', cost: 8000, desc: '出去走走', fx: { stress: -18, hp: 3, cha: 1, int: 0.5 } },
-    { k: 'abroad', n: '出国旅游', cost: 25000, desc: '开阔眼界', fx: { stress: -26, hp: 4, cha: 2, int: 1.5 } },
-    { k: 'gym', n: '健身年卡', cost: 2800, desc: '坚持锻炼', fx: { con: 2.5, hp: 4, stress: -5 } },
-    { k: 'beauty', n: '医美与形象管理', cost: 12000, desc: '颜值投资', fx: { cha: 3.5, stress: -3 } },
-    { k: 'social', n: '请客社交', cost: 1200, desc: '维护人脉', fx: { eq: 1.2, rep: 2, stress: -3 } },
-    { k: 'gift', n: '给伴侣买礼物', cost: 1500, desc: '感情升温', fx: { rel: 10, stress: -3 } },
-    { k: 'study', n: '报班进修', cost: 4500, desc: '学一门新技能', fx: { int: 2.5, stress: 3 } },
-    { k: 'checkup', n: '全面体检', cost: 2200, desc: '早发现早治疗', fx: { hp: 6, stress: -2 } },
-    { k: 'counsel', n: '心理咨询', cost: 3000, desc: '疏解情绪', fx: { stress: -16, hp: 2, mor: 0.5 } }
+    { k: 'food', n: '改善伙食（一个月）', cost: 1200, desc: '吃好一点，心情会变好', cd: 1, fx: { hp: 2, stress: -6 } },
+    { k: 'cloth', n: '添置新衣', cost: 1500, desc: '形象提升', cd: 3, fx: { cha: 1.5, stress: -3 } },
+    { k: 'digital', n: '数码换新', cost: 6000, desc: '新手机/电脑', cd: 12, fx: { cha: 1, int: 0.5, stress: -5 } },
+    { k: 'travel', n: '国内旅游', cost: 8000, desc: '出去走走', cd: 6, fx: { stress: -18, hp: 3, cha: 1, int: 0.5 } },
+    { k: 'abroad', n: '出国旅游', cost: 25000, desc: '开阔眼界', cd: 12, fx: { stress: -26, hp: 4, cha: 2, int: 1.5 } },
+    { k: 'gym', n: '健身年卡', cost: 2800, desc: '坚持锻炼', cd: 12, fx: { con: 2.5, hp: 4, stress: -5 } },
+    { k: 'beauty', n: '医美与形象管理', cost: 12000, desc: '颜值投资', cd: 6, fx: { cha: 3.5, stress: -3 } },
+    { k: 'social', n: '请客社交', cost: 1200, desc: '维护人脉', cd: 2, fx: { eq: 1.2, rep: 2, stress: -3 } },
+    { k: 'gift', n: '给伴侣买礼物', cost: 1500, desc: '感情升温', cd: 2, fx: { rel: 10, stress: -3 } },
+    { k: 'study', n: '报班进修', cost: 4500, desc: '学一门新技能', cd: 6, fx: { int: 2.5, stress: 3 } },
+    { k: 'checkup', n: '全面体检', cost: 2200, desc: '早发现早治疗', cd: 12, fx: { hp: 6, stress: -2 } },
+    { k: 'counsel', n: '心理咨询', cost: 3000, desc: '疏解情绪', cd: 2, fx: { stress: -16, hp: 2, mor: 0.5 } }
   ];
 
   /* ---------------- 各省彩礼（万元） ---------------- */

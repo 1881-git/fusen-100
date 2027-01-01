@@ -113,6 +113,18 @@
   function renderGoals() {
     var s = G.state;
     var html = '<div class="goal-title">' + (s.dead ? '人生已落幕' : G.phaseName(s) + '阶段') + '</div><ul>';
+    if (G.guideSteps && s.age < 30 && !s.marriage) {
+      G.guideSteps(s).slice(0, 4).forEach(function (g) {
+        html += '<li class="' + (g.d ? 'done' : '') + '">引导：' + esc(g.t) + '</li>';
+      });
+    }
+    if (G.planProgress) {
+      var pp = G.planProgress(s);
+      if (pp && s.life && s.life.plan.year === s.date.y) html += '<li class="' + (pp.done ? 'done' : '') + '">年度目标：' + esc(pp.goal.n) + ' ' + Math.round(pp.pct * 100) + '%</li>';
+    }
+    if (s.life && s.life.romance && s.life.romance.cand) {
+      html += '<li>恋爱期：与' + esc(s.life.romance.cand.name) + ' · ' + ['相识','约会交往','确定关系','见家长','订婚'][s.life.romance.stage] + ' · 好感' + Math.round(s.life.romance.affection) + '</li>';
+    }
     goals().forEach(function (g) {
       html += '<li class="' + (g.d ? 'done' : '') + '">' + esc(g.t) + '</li>';
     });
@@ -328,7 +340,7 @@
         kv('毕业证书', ss.active ? '通过全部考期后颁发成人高等教育大专毕业证书' : '已颁发并存入个人档案') +
         '</div>' +
         '<div class="row" style="margin-top:10px"><div class="row-main"><div class="meter"><i style="width:' + U.clamp(ss.semIndex / ss.totalSem * 100, 0, 100) + '%"></i></div></div></div>' +
-        '<div class="note" style="margin-top:8px">自考为半工半读，可正常上班；每年 1 月、6 月各一次考期，考试难度已下调三分之一。</div></div>';
+        '<div class="note" style="margin-top:8px">自考为半工半读，可正常上班；每年 1 月、6 月各一次考期，单科挂科需补考。</div></div>';
     }
     html += diplomasCard(s);
 
@@ -445,7 +457,7 @@
     /* v15 公务员体系说明:入口→单位→职务/职级并行→考核奖惩→退休 */
     h += '<div class="hr"></div><div class="section-title">公务员体系说明</div>' +
       '<div class="note">入口：国考（中央部委）/省考省直/市直/县乡/选调生，18—35周岁（硕博40岁）、大专以上（国考省直本科以上），法院检察院须法学+法考，党委机关须党员/青年团员。落榜可全职/在职备考或调剂基层，备考积累保留。</div>' +
-      '<div class="note" style="margin-top:4px">单位五级：乡镇/街道→县级→市级→省级→中央部委。机关体系：' + esc((G.CIVIL_SYSTEMS || []).join('；')) + '。单位层级决定职务与职级天花板，到顶后可遴选调任上级机关。</div>' +
+      '<div class="note" style="margin-top:4px">单位五级：乡镇/街道→县级→市级→省级→中央部委。机关体系：' + esc((G.CIVIL_SYSTEM_OVERVIEW || []).join('；')) + '。单位层级决定职务与职级天花板，到顶后可遴选调任上级机关。</div>' +
       '<div class="note" style="margin-top:4px">公安系统：' + esc((G.POLICE_SYSTEM || []).map(function (p) { return p.unit + '（' + p.posts + '）'; }).join(' → ')) + '。警衔随职级职务对应：警员→警司→警督→警监→总警监。</div>' +
       '<div class="note" style="margin-top:4px">双通道晋升：领导职务（乡科副职→…→国家级正职）与职级（二级科员→…→一级巡视员）并行，级别1—27级随职务职级与年限变动。处级以上领导职务原则上须中共党员，民主党派走政协/政府副职通道（上限厅局级副职）；厅局级正职以上还须党派支持达标。</div>' +
       '<div class="note" style="margin-top:4px">考核奖惩：年度考核分优秀/称职/基本称职/不称职，优秀记嘉奖、连续优秀记三等功；不称职当年不晋升，连续两年降职级。廉政风险过高触发纪检：警告→记过→降级→撤职→开除，处分影响期2年内不晋升。</div>' +
@@ -821,7 +833,7 @@
         '<div class="fin-actions" style="margin-top:8px"><button class="btn btn-sm btn-primary" data-act="do-action" data-k="couple">经营婚姻</button></div>';
     } else {
       html += '<div class="empty">' + (s.age >= G.marryAge(s)
-        ? '未婚。可在「人生 → 主动行动」中进入<b>相亲市场</b>，按条件筛选对象并提亲。彩礼按对方所在省份习俗给付。'
+        ? '未婚。可在「人生 → 主动行动」中进入<b>相亲市场</b>，按条件筛选对象，约见后表白进入恋爱期（约会→确定关系→见家长→订婚→结婚）。彩礼在结婚时按对方所在省份习俗给付。'
         : '尚未到法定婚龄（' + (s.gender === '女' ? '女20周岁' : '男22周岁') + '）。') + '</div>';
     }
     html += '</div>';
@@ -1054,9 +1066,10 @@
       if (it.fx.mor) fxDesc.push('品德+' + it.fx.mor);
       if (it.fx.rep) fxDesc.push('声誉+' + it.fx.rep);
       if (it.fx.rel) fxDesc.push('感情+' + it.fx.rel);
+      var cdLeft = G.consumeCooldown ? G.consumeCooldown(s, it.k) : 0;
       h += '<button class="cons-item" data-act="fin" data-k="consume" data-arg="' + it.k + '">' +
-        '<div class="ci-name">' + esc(it.n) + '</div><div class="ci-cost">¥' + U.money(cost) + '</div>' +
-        '<div class="ci-desc">' + esc(it.desc) + '<br>' + fxDesc.join(' · ') + '</div></button>';
+        '<div class="ci-name">' + esc(it.n) + (cdLeft ? '（冷却中）' : '') + '</div><div class="ci-cost">¥' + U.money(cost) + '</div>' +
+        '<div class="ci-desc">' + esc(it.desc) + '<br>' + fxDesc.join(' · ') + (it.cd ? '<br>每 ' + it.cd + ' 个月可购买一次' + (cdLeft ? ' · 还需 ' + cdLeft + ' 个月' : '') : '') + '</div></button>';
     });
     h += '</div></div>';
 
@@ -1256,7 +1269,7 @@
         });
         body += '</div><div class="note" style="margin-top:8px">选择「继承子女继续游玩」后，将由其中一位子女接续人生，并按 10%—30% 超额累进缴纳继承税后继承你的净资产。</div>';
       }
-      foot = (p.canInherit ? '<button class="btn btn-primary" data-act="death-inherit">继承子女继续游玩</button>' : '') +
+      foot = (p.canInherit ? '<button class="btn btn-primary" data-act="death-inherit">' + ((s && s.children && s.children.length) ? '继承子女继续游玩' : '继承配偶继续游玩') + '</button>' : '') +
         '<button class="btn btn-ghost" data-act="death-end">结束这一生</button>';
     } else if (p.kind === 'market') {
       body = '<div class="note" style="margin-bottom:12px">' + esc(p.desc) + '</div><div class="market-grid">';
@@ -1277,10 +1290,10 @@
             ? '男方需给付你彩礼：<b>¥' + U.money(c.bridePrice * 10000) + '</b>（' + esc(c.province) + '习俗）'
             : '彩礼参考：<b>¥' + U.money(c.bridePrice * 10000) + '</b>（' + esc(c.province) + '习俗）') +
           '<div class="m-note">' + esc(c.brideNote || '') + '</div></div>' +
-          '<div class="m-chance">提亲成功率约 <b>' + pct + '%</b>' + (c.looked ? ' <span class="tag green">已约见</span>' : '') + '</div>' +
+          '<div class="m-chance">表白交往成功率约 <b>' + pct + '%</b>' + (c.looked ? ' <span class="tag green">已约见</span>' : '') + '</div>' +
           '<div class="m-ops">' +
           '<button class="btn btn-sm btn-ghost" data-act="market-meet" data-i="' + i + '">约见（¥200）</button>' +
-          '<button class="btn btn-sm btn-primary" data-act="market-propose" data-i="' + i + '">提亲</button>' +
+          '<button class="btn btn-sm btn-primary" data-act="market-propose" data-i="' + i + '">表白交往</button>' +
           '</div></div>';
       });
       body += '</div>';
@@ -1339,12 +1352,14 @@
      v18：主标题并列成标签页，点哪个展开哪个，不再长滑；
      排序按常用程度，考证所在的「学习提升」沉到最后。 */
   var ACTION_CATS = [
-    { n: '工作事业', ks: ['jobhunt', 'fallback_job', 'claim_unemployment', 'civil', 'enlist', 'startbiz', 'biz_ops', 'biz_recruit', 'biz_ipo', 'biz_finance', 'transfer', 'civil_second', 'integrity', 'transfer_civil', 'mil_track', 'mil_drill', 'resign', 'biz_close'] },
-    { n: '家庭社交', ks: ['date', 'couple', 'child', 'child_train', 'v6_kid_support', 'v6_mil_family', 'end_affair', 'affair'] },
+    { n: '工作事业', ks: ['jobhunt', 'fallback_job', 'claim_unemployment', 'civil', 'enlist', 'startbiz', 'biz_ops', 'biz_recruit', 'biz_ipo', 'biz_finance', 'media_side', 'transfer', 'civil_second', 'integrity', 'transfer_civil', 'mil_track', 'mil_drill', 'resign', 'biz_close'] },
+    { n: '家庭社交', ks: ['romance', 'date', 'couple', 'child', 'child_train', 'parents_care', 'kid_family', 'v6_kid_support', 'v6_mil_family', 'end_affair', 'affair'] },
     { n: '党派组织', ks: ['apply_party', 'join_league', 'branch_act', 'party_lobby', 'branch_election', 'party_election', 'party_policy', 'party_vote', 'switch_party', 'leave_party'] },
+    { n: '健康运动', ks: ['sport', 'hobby_pet'] },
+    { n: '生活保障', ks: ['annual_plan', 'legacy_center', 'move_city', 'insurance', 'legal_aid', 'veteran_life'] },
     { n: '晚年安排', ks: ['retire_life', 'will', 'biz_retire'] },
     { n: '其他', ks: ['v6_npc_maintain', 'v6_npc_help'] },
-    { n: '学习提升', ks: ['upgrade_degree', 'self_study', 'mil_exam', 'mil_study', 'license', 'cert'] }
+    { n: '学习提升', ks: ['campus_life', 'upgrade_degree', 'self_study', 'mil_exam', 'mil_study', 'license', 'cert'] }
   ];
   /* 分类内常用优先：按上面 ks 的顺序排，考证（cert）天然最后 */
   function actionPriority(a) {
@@ -1387,6 +1402,7 @@
      分类数量/新标记/可用项按最新状态重算）；当前分类已空时落到第一个有项的分类。 */
   function openActions(selectedCat, opts) {
     var refresh = !!(opts && opts.refresh);
+    if (G.state && G.state.life && G.state.life.guide) G.state.life.guide.done.actions = 1; /* 新手引导进度 */
     var acts = G.actions();
     var s = G.state;
     var seen = ensureSeen();
@@ -1535,7 +1551,9 @@
       '<div class="note" style="margin-bottom:10px"><b>家庭结构影响：</b>双亲家庭照料与经济最完整；单亲家庭更早懂事但支持较少；孤儿院长大最独立，大学有助学金兜底。不选则随机。</div>' +
       '<div class="choice-cards">' + stOpts + '</div>' +
       '</div>' +
+      '<div class="note" style="margin-top:12px">新手提示：点「快速开始」随机出生立刻开局；首局目标路径会显示在目标卡。游戏每推进一次自动存档（独立自动槽，不覆盖手动档），关页不丢局。</div>' +
       '<div class="modal-foot"><button class="btn btn-ghost" data-act="cancel-setup">取 消</button>' +
+      '<button class="btn btn-ghost" data-act="quick-start">快速开始</button>' +
       '<button class="btn btn-primary" data-act="start-game">开 始 人 生</button></div>' +
       '</div>';
 
@@ -1624,6 +1642,15 @@
       cfg.province = r.province; cfg.city = r.city; cfg.county = r.county;
     }
     G.newGame(cfg);
+    enterGame();
+  }
+  function quickStart() {
+    var r = G.randomOrigin();
+    G.newGame({ gender: Math.random() < 0.5 ? '男' : '女', province: r.province, city: r.city, county: r.county, fromSetup: true, quick: true });
+    enterGame();
+    G.toast('快速开始：随机人生已开启，自动存档已生效', 'good');
+  }
+  function enterGame() {
     actionsReturn = null;
     logFilter = 'personal'; logQuery = ''; logOpenYears = {};
     var se = $('log-search'); if (se) se.value = '';
@@ -1636,7 +1663,7 @@
     $('app').classList.remove('hidden');
     $('app').style.display = 'flex';
     renderAll();
-    G.toast('人生开始了', 'good');
+    G.toast('人生开始了（每推进一次自动存档）', 'good');
   }
 
   /* ---------------- 党派体系（青年团 / 入党条件 / 退党转党 / 地区选举 / 政策 / 执政党改选） ---------------- */
@@ -2104,6 +2131,7 @@
         return;
       }
       if (act === 'start-game') { startGame(); return; }
+      if (act === 'quick-start') { quickStart(); return; }
       if (act === 'cancel-setup') {
         $('modal-layer').classList.add('hidden');
         $('boot').classList.remove('hidden');

@@ -58,7 +58,7 @@
     title: '奖学金评定',
     text: '国家奖学金开始评定，你的绩点排在专业前列，但名额只有一个。',
     opts: [
-      { t: '认真准备答辩', d: '有机会拿 8000 元', fx: { money: 8000, rep: 3, honor: '国家奖学金', stress: 6 }, res: '你拿到了国家奖学金，父母把证书拍了照发到家族群。' },
+      { t: '认真准备答辩', d: '有机会拿 8000 元', fx: { money: 8000, rep: 3, honor: '国家奖学金', stress: 6 }, res: '你拿到了国家奖学金，家里人把证书拍了照发到家族群。' },
       { t: '让给更需要的同学', d: '赢得口碑', fx: { mor: 3, rep: 2, eq: 1 }, res: '你把名额让了出去，辅导员记住了你。' }
     ]
   });
@@ -75,7 +75,7 @@
   });
   E({
     id: 'col_lab', cat: 'school', minAge: 19, maxAge: 22, weight: 7,
-    cond: function (s) { return s.edu.stage === 'college' && /工学|理学|医学|农学/.test(s.edu.cat || ''); },
+    cond: function (s) { return s.edu.stage === 'college' && /工学|理学|医学|农学/.test(s.edu.majorCat || ''); },
     title: '实验室搬砖',
     text: '导师问你愿不愿意进实验室，做课题、发论文，但没有额外补助。',
     opts: [
@@ -87,7 +87,7 @@
   /* ---------------- 专业相关 ---------------- */
   E({
     id: 'med_intern', cat: 'school', minAge: 20, maxAge: 24, weight: 8,
-    cond: function (s) { return /医学/.test(s.edu.cat || '') && s.edu.stage === 'college'; },
+    cond: function (s) { return /医学/.test(s.edu.majorCat || '') && s.edu.stage === 'college'; },
     title: '临床见习',
     text: '第一次进病房，带教老师让你给病人量血压，你手有点抖。',
     opts: [
@@ -97,7 +97,7 @@
   });
   E({
     id: 'law_moot', cat: 'school', minAge: 19, maxAge: 22, weight: 8,
-    cond: function (s) { return s.edu.cat === '法学' && s.edu.stage === 'college'; },
+    cond: function (s) { return s.edu.majorCat === '法学' && s.edu.stage === 'college'; },
     title: '模拟法庭',
     text: '学院组织模拟法庭，你被分配做辩护人，对手是年级第一名。',
     opts: [
@@ -107,7 +107,7 @@
   });
   E({
     id: 'edu_trial', cat: 'school', minAge: 19, maxAge: 22, weight: 8,
-    cond: function (s) { return s.edu.cat === '教育学' && s.edu.stage === 'college'; },
+    cond: function (s) { return s.edu.majorCat === '教育学' && s.edu.stage === 'college'; },
     title: '支教试讲',
     text: '学院组织去乡村小学支教，你要给三年级讲一堂课。',
     opts: [
@@ -117,7 +117,7 @@
   });
   E({
     id: 'it_hackathon', cat: 'school', minAge: 19, maxAge: 22, weight: 8,
-    cond: function (s) { return /工学/.test(s.edu.cat || '') && s.edu.stage === 'college'; },
+    cond: function (s) { return /工学/.test(s.edu.majorCat || '') && s.edu.stage === 'college'; },
     title: '黑客马拉松',
     text: '48 小时编程马拉松，奖金 2 万，队友已经组好了，还差一个人。',
     opts: [
@@ -127,7 +127,7 @@
   });
   E({
     id: 'art_show', cat: 'school', minAge: 19, maxAge: 23, weight: 7,
-    cond: function (s) { return s.edu.cat === '艺术学' && s.edu.stage === 'college'; },
+    cond: function (s) { return s.edu.majorCat === '艺术学' && s.edu.stage === 'college'; },
     title: '毕业作品展',
     text: '学院毕业展要选作品上墙，你的作品被老师评价“有想法但不成熟”。',
     opts: [
@@ -138,7 +138,7 @@
 
   E({
     id: 'math_model', cat: 'school', minAge: 19, maxAge: 22, weight: 7,
-    cond: function (s) { return s.edu.cat === '理学' && s.edu.stage === 'college'; },
+    cond: function (s) { return s.edu.majorCat === '理学' && s.edu.stage === 'college'; },
     title: '数学建模竞赛',
     text: '全国大学生数学建模竞赛开始报名，三天三夜，队友还差一个。',
     opts: [
@@ -148,7 +148,7 @@
   });
   E({
     id: 'agri_field', cat: 'school', minAge: 19, maxAge: 22, weight: 7,
-    cond: function (s) { return s.edu.cat === '农学' && s.edu.stage === 'college'; },
+    cond: function (s) { return s.edu.majorCat === '农学' && s.edu.stage === 'college'; },
     title: '下乡测土',
     text: '老师带你们去乡下做土壤采样，烈日下要走十几里地。',
     opts: [
@@ -158,7 +158,7 @@
   });
   E({
     id: 'biz_plan', cat: 'school', minAge: 19, maxAge: 22, weight: 7,
-    cond: function (s) { return s.edu.cat === '管理学' || s.edu.cat === '经济学'; },
+    cond: function (s) { return s.edu.majorCat === '管理学' || s.edu.majorCat === '经济学'; },
     title: '创业计划大赛',
     text: '学院举办创业计划大赛，一等奖奖金两万，还能进孵化器。',
     opts: [
@@ -168,7 +168,7 @@
   });
   E({
     id: 'lang_interpret', cat: 'school', minAge: 19, maxAge: 22, weight: 7,
-    cond: function (s) { return s.edu.cat === '文学' && /语|翻译/.test(s.edu.major || ''); },
+    cond: function (s) { return s.edu.majorCat === '文学' && /语|翻译/.test(s.edu.major || ''); },
     title: '陪同翻译',
     text: '老师问你愿不愿意给一个外企考察团做随行翻译，一天 500。',
     opts: [
@@ -188,7 +188,7 @@
   });
   E({
     id: 'art_competition', cat: 'school', minAge: 18, maxAge: 24, weight: 6,
-    cond: function (s) { return s.edu.cat === '艺术学'; },
+    cond: function (s) { return s.edu.majorCat === '艺术学'; },
     title: '省青年美展',
     text: '省青年美术作品展征稿，入选就能进省美协的视野。',
     opts: [
@@ -341,7 +341,7 @@
     opts: [
       { t: '去相亲', d: '见见也好', fx: { eq: 1, stress: 3, flag: { blindDate: true } }, res: '你去见了三个相亲对象，其中一个聊得还不错。' },
       { t: '说“我有对象了”', d: '先糊弄过去', fx: { eq: 1, stress: -2 }, res: '你撒了个谎，过完年就没人再提了。' },
-      { t: '当场翻脸', d: '撕破脸', fx: { stress: 5, mor: -1, eq: -1 }, res: '饭桌上一片沉默，你妈偷偷抹眼泪。' }
+      { t: '当场翻脸', d: '撕破脸', fx: { stress: 5, mor: -1, eq: -1 }, res: '饭桌上一片沉默，家里人偷偷抹眼泪。' }
     ]
   });
   E({
@@ -368,7 +368,7 @@
   });
   E({
     id: 'parent_ill', cat: 'family', minAge: 28, maxAge: 60, weight: 7,
-    cond: function (s) { return s.age >= 28; },
+    cond: function (s) { return s.age >= 28 && !!(s.fam && s.fam.father && s.fam.father.alive); },
     title: '父母住院',
     text: '半夜接到电话：父亲突发脑梗，已送进抢救室。',
     opts: [
@@ -477,7 +477,7 @@
   });
   E({
     id: 'old_grandkid', cat: 'family', minAge: 55, maxAge: 85, weight: 8,
-    cond: function (s) { return s.children && s.children.length > 0; },
+    cond: function (s) { return (s.children || []).some(function (c) { return c.adult && c.adult.kids > 0; }) || !!((s.v4 && s.v4.grandchildren > 0) && (s.children || []).some(function (c) { return c.age >= 24; })); },
     title: '孙辈',
     text: '孩子带着孙子回来看你，小家伙一进门就喊“爷爷/奶奶”。',
     opts: [

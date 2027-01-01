@@ -54,14 +54,25 @@
   }
 
   /* ---------------- 日志 ---------------- */
+  var LOG_CAP = 1500; /* 日志上限提高,童年大事不再被中年刷屏挤掉 */
   function addLog(s, tag, text, major) {
-    s.log.unshift({ y: s.date.y, m: s.date.m, d: s.date.d, age: s.age, tag: tag, text: text });
-    if (s.log.length > 420) s.log.pop();
+    if (!Array.isArray(s.log)) s.log = [];
+    s.log.unshift({ y: s.date.y, m: s.date.m, d: s.date.d, age: s.age, tag: tag, text: text, major: !!major });
+    while (s.log.length > LOG_CAP) {
+      /* 超限先删最旧的非大事,大事(出生/升学/结婚/晋升等)优先保留 */
+      var idx = -1;
+      for (var i = s.log.length - 1; i >= 0; i--) { if (!s.log[i].major) { idx = i; break; } }
+      s.log.splice(idx >= 0 ? idx : s.log.length - 1, 1);
+    }
     if (major) {
+      if (!Array.isArray(s.timeline)) s.timeline = [];
       s.timeline.push({ y: s.date.y, age: s.age, text: text, major: true });
-      if (s.timeline.length > 220) s.timeline.shift();
+      if (s.timeline.length > 600) s.timeline.shift();
     }
   }
+  G.LOG_CAP = LOG_CAP;
+  function monthKeyOf(s) { return (s && s.date ? s.date.y * 12 + s.date.m : 0); }
+  G.monthKeyOf = monthKeyOf;
   G.log = addLog;
 
 
@@ -76,13 +87,20 @@
       peakNetWorth: 0, peakStock: 0, crashes: 0, regime: 'normal', regimeMonths: 0,
       retireActs: 0, memoir: 0, will: null, diseases: [], donated: 0, grandchildren: 0,
       achievements: [], lastCoupleMonth: -99, lastRetireMonth: -99, lastCheckupYear: 0,
-      rehireYear: 0, forgivenCheat: 0, lastSpouseName: '', startWealth: 0, bizPeakRev: 0,
+      rehireYear: 0, forgivenCheat: 0, lastSpouseName: '', longestSpouseName: '', startWealth: 0, bizPeakRev: 0,
       scoreCache: null, coupleBoost: 0, civilAttempts: 0, civilPrep: 0, milYears: 0, milHighest: '', milHonors: 0, corrPeak: 0, discipline: 0, civilLanded: 0,
-      maxPosI: -1, maxMilRankI: -1, breakPromoted: 0, milBreakPromoted: 0
+      maxPosI: -1, maxMilRankI: -1, breakPromoted: 0, milBreakPromoted: 0,
+      retireKindLast: {}, retireKindCount: {}, spouseHistory: [],
+      lastMarriageEndMonth: 0, lastMarriageEndType: '', lastCoupYear: 0,
+      dailyYear: 0, dailyCountYear: 0, lastDailyDay: -9999,
+      boostYear: 0, boostCountYear: 0
     };
     for (var k in defs) if (typeof v[k] === 'undefined') v[k] = defs[k];
     if (!Array.isArray(v.diseases)) v.diseases = [];
     if (!Array.isArray(v.achievements)) v.achievements = [];
+    if (!v.retireKindLast || typeof v.retireKindLast !== 'object' || Array.isArray(v.retireKindLast)) v.retireKindLast = {};
+    if (!v.retireKindCount || typeof v.retireKindCount !== 'object' || Array.isArray(v.retireKindCount)) v.retireKindCount = {};
+    if (!Array.isArray(v.spouseHistory)) v.spouseHistory = [];
     return v;
   }
   G.ensureV4 = ensureV4;
@@ -91,6 +109,38 @@
     return Math.max(0, s.date.y - s.marriage.marryYear);
   }
   G.marriageYears = marriageYears;
+  /* 最长婚姻配偶单轨记录：墓志铭/高光不得把最长年数安到末任配偶头上 */
+  function trackLongestMarriage(s) {
+    if (!s || !s.marriage) return;
+    var v = ensureV4(s), my = marriageYears(s);
+    if (my > (v.maxMarriageYears || 0)) { v.maxMarriageYears = my; v.longestSpouseName = s.marriage.name || ''; }
+    else if (my === (v.maxMarriageYears || 0) && my > 0 && !v.longestSpouseName) v.longestSpouseName = s.marriage.name || '';
+  }
+  G.trackLongestMarriage = trackLongestMarriage;
+  function longestSpouseOf(s) {
+    var v = ensureV4(s);
+    if (s.marriage && marriageYears(s) >= (v.maxMarriageYears || 0)) return s.marriage.name;
+    return v.longestSpouseName || (s.marriage ? s.marriage.name : v.lastSpouseName || '');
+  }
+  G.longestSpouseOf = longestSpouseOf;
+  /* 孙辈单轨：唯一事实源 = 各子女 adult.kids 之和；v.grandchildren 只是同步缓存。
+     旧存档缓存大于事实源时，把差额补记到最年长成年子女名下，不丢孙辈也不双计。 */
+  function syncGrandchildren(s) {
+    if (!s) return 0;
+    var v = ensureV4(s);
+    var kids = s.children || [];
+    var total = kids.reduce(function (sum, c) { return sum + ((c.adult && c.adult.kids) || 0); }, 0);
+    if (total >= (v.grandchildren || 0)) { v.grandchildren = total; return total; }
+    var eligible = kids.filter(function (c) { return c.adult || c.age >= 24; })
+      .sort(function (a, b) { return (b.age || 0) - (a.age || 0); })[0];
+    if (eligible) {
+      if (!eligible.adult) eligible.adult = { career: '', income: 0, married: true, spouse: '', kids: 0, city: s.loc ? s.loc.city : '', score: 60, stage: '就业' };
+      eligible.adult.kids = (eligible.adult.kids || 0) + ((v.grandchildren || 0) - total);
+      total = v.grandchildren;
+    }
+    return v.grandchildren || 0;
+  }
+  G.syncGrandchildren = syncGrandchildren;
   function stockValue(s) {
     var v = 0, f = s.finance || {};
     for (var code in (f.stocks || {})) {
@@ -107,8 +157,7 @@
     var sv = stockValue(s);
     if (sv > v.peakStock) v.peakStock = sv;
     if (s.biz && s.biz.rev > v.bizPeakRev) v.bizPeakRev = Math.round(s.biz.rev);
-    var my = marriageYears(s);
-    if (my > v.maxMarriageYears) v.maxMarriageYears = my;
+    trackLongestMarriage(s);
     return nw;
   }
   G.trackPeak = trackPeak;
@@ -296,7 +345,7 @@
     else route = '靠双手过日子';
     var famTxt;
     var my = Math.max(marriageYears(s), v.maxMarriageYears || 0);
-    var spouseName = s.marriage ? s.marriage.name : (v.lastSpouseName || '');
+    var spouseName = longestSpouseOf(s);
     if (my >= 50 && spouseName) famTxt = '与' + spouseName + '金婚相守' + my + '年';
     else if (my >= 25 && spouseName) famTxt = '与' + spouseName + '相伴' + my + '年';
     else if (s.marriage) famTxt = '与' + s.marriage.name + '相伴到老';
@@ -352,7 +401,10 @@
     if (fx.corr) st.corr = U.clamp(st.corr + fx.corr, 0, 100);
     if (fx.credit) s.edu.credits = Math.max(0, s.edu.credits + fx.credit);
     if (fx.rel && s.marriage) s.marriage.rel = U.clamp(s.marriage.rel + fx.rel, 0, 100);
-    if (fx.honor) s.honors.push({ name: fx.honor, year: s.date.y, age: s.age });
+    if (fx.honor) {
+      if (!Array.isArray(s.honors)) s.honors = [];
+      if (!s.honors.some(function (h) { return h && h.name === fx.honor; })) s.honors.push({ name: fx.honor, year: s.date.y, age: s.age });
+    }
     if (fx.flag) for (var k in fx.flag) s.flags[k] = fx.flag[k];
     if (fx.log) addLog(s, 'event', fx.log);
   }
@@ -390,7 +442,7 @@
 
   /* ---------------- 初始金融账户 ---------------- */
   function newFinance() {
-    var f = { loans: [], stocks: {}, mkt: {}, mktChg: {}, houses: [], cars: [], loanSeq: 1, houseSeq: 1, carSeq: 1, consumed: {} };
+    var f = { loans: [], stocks: {}, mkt: {}, mktChg: {}, houses: [], cars: [], loanSeq: 1, houseSeq: 1, carSeq: 1, consumed: {}, consumeLast: {} };
     G.STOCKS.forEach(function (st) { f.mkt[st.code] = st.price; f.mktChg[st.code] = 0; });
     return f;
   }
@@ -552,6 +604,10 @@
     addLog(s, 'family', '父亲' + (s.fam.father ? s.fam.father.name + '，' + s.fam.father.job : '不详') +
       '；母亲' + (s.fam.mother ? s.fam.mother.name + '，' + s.fam.mother.job : '不详') + '。');
 
+    var L0 = ensureLife(s);
+    L0.guide.seen = true;
+    if (cfg && cfg.quick) L0.guide.quick = true;
+    addLog(s, 'event', '【新手引导】首局目标路径：推进时间长大 → 6岁选兴趣/9岁友谊/12岁青春期/15岁志愿 → 中考高考大学（社团·室友·GPA·实习）→ 工作/考公/入伍/创业并定年度目标 → 恋爱结婚 → 传承规划。游戏每推进一次自动存档（独立自动槽，不覆盖手动档），关页不丢局。', true);
     G.state = s;
     return s;
   };
@@ -559,6 +615,7 @@
   /* ---------------- 存档迁移（保证旧存档可读） ---------------- */
   G.migrate = function (s) {
     if (!s) return s;
+    sanitizeSave(s); /* 嵌套损坏/NaN/类型错先清洗,不崩不软锁 */
     s.v = 2;
     if (!s.flags) s.flags = {};
     if (!s.eventSeen) s.eventSeen = {};
@@ -619,7 +676,8 @@
     if (!f.loanSeq) f.loanSeq = 1;
     if (!f.houseSeq) f.houseSeq = 1;
     if (!f.carSeq) f.carSeq = 1;
-    if (!f.consumed) f.consumed = {};
+    if (!f.consumed || typeof f.consumed !== 'object' || Array.isArray(f.consumed)) f.consumed = {};
+    if (!f.consumeLast || typeof f.consumeLast !== 'object' || Array.isArray(f.consumeLast)) f.consumeLast = {};
     G.STOCKS.forEach(function (st) {
       if (typeof f.mkt[st.code] !== 'number') f.mkt[st.code] = st.price;
       if (typeof f.mktChg[st.code] !== 'number') f.mktChg[st.code] = 0;
@@ -678,6 +736,7 @@
     }
     ensurePartyData(s);
     ensureV4(s);
+    ensureLife(s); /* 批次3新系统状态补默认，旧存档兼容 */
     if (s.marriage && typeof s.marriage.age !== 'number') s.marriage.age = s.age || 30;
     /* v17 旧存档学业卡死校正：如26岁仍高中/中专在校，读入自动毕业进职场，
        在校巨额负现金核销、压力封顶，不清档；未超硬上限但毕业出路丢失则重开选择 */
@@ -817,9 +876,11 @@
       }
       return false;
     }
-    if (s.phase === 'college' && s.age >= G.EDU_STAGE_LIMITS.college.maxAge) {
+    if (s.phase === 'college' && s.age >= G.EDU_STAGE_LIMITS.college.maxAge && !s.edu.isUpgrade) {
       return forceFinishEdu(s, '大学阶段已超龄（' + s.age + '岁），');
     }
+    /* 专升本在读豁免超龄守卫：29岁以上入学也允许读满2年拿到本科，不辞职后被踢回 */
+    if (s.phase === 'college' && s.edu.isUpgrade) return false;
     if (s.phase === 'grad') {
       var cap = s.edu.stage === 'phd' ? G.EDU_STAGE_LIMITS.phd.maxAge : G.EDU_STAGE_LIMITS.grad.maxAge;
       if (s.age >= cap) return forceFinishEdu(s, '研究生阶段已超龄（' + s.age + '岁），');
@@ -828,14 +889,16 @@
   };
 
   /* ---------------- 考试（弹窗） ---------------- */
-  /* 全游戏考试难度统一下调三分之一：及格正确率门槛降低 1/3，升学成绩按“虚拟加题”折算 */
-  G.EXAM_EASE = 1 / 3;
-  G.easedPass = function (p) {
-    if (!p) return 0;
-    return Math.max(0.15, Math.round((p - G.EXAM_EASE) * 100) / 100);
-  };
-  G.examRatio = function (ratio) {
-    return U.clamp(ratio + (1 - ratio) * G.EXAM_EASE, 0, 1);
+  /* 批次5 考试难度真实化：取消全局放水（旧版及格线统一下调1/3、升学虚拟加题），
+     通过线即真实正确率门槛；智力与备考积累以能力折算小幅加成（封顶±），
+     答对1题过线/随机猜过关不再可能，全对仍大概率通过。 */
+  G.EXAM_EASE = 0;
+  G.easedPass = function (p) { return p || 0; };
+  G.examRatio = function (ratio) { return U.clamp(ratio, 0, 1); };
+  /* 能力折算：智力高于55加分、低于扣分，备考积累另加；总加成封顶+0.12 */
+  G.examAbilityBonus = function (s, prepBonus) {
+    var b = ((s.attrs && s.attrs.int) || 55) - 55;
+    return U.clamp(b / 450, -0.05, 0.08) + U.clamp(prepBonus || 0, 0, 0.06);
   };
 
   /* opt: {title, eyebrow, desc, cat, count, pass, questions, reward, onDone} */
@@ -848,7 +911,8 @@
       eyebrow: opt.eyebrow || '考 试',
       desc: opt.desc || '',
       questions: qs,
-      pass: rawPass > 0 ? G.easedPass(rawPass) : 0,
+      pass: rawPass > 0 ? rawPass : 0,
+      abilityBonus: opt.abilityBonus || 0,
       reward: opt.reward || '',
       onDone: opt.onDone,
       cancellable: !!opt.cancellable,
@@ -865,10 +929,11 @@
     var right = 0;
     p.questions.forEach(function (q, i) { if (answers[i] === q.a) right++; });
     var ratio = right / p.questions.length;
-    var ok = ratio >= p.pass;
+    var effRatio = U.clamp(ratio + (p.abilityBonus || 0), 0, 1); /* 智力/备考折算 */
+    var ok = effRatio >= p.pass;
     s.stat.exams++;
     if (ok) s.stat.examPass++;
-    var res = { right: right, total: p.questions.length, ratio: ratio, ok: ok };
+    var res = { right: right, total: p.questions.length, ratio: ratio, effRatio: effRatio, ok: ok };
     var cb = p.onDone;
     s.pending = null;
     if (cb) cb(res);
@@ -905,12 +970,35 @@
   /* 随机事件额外属性成长：每次随机事件都可能提升各项属性 */
   var ATTR_CN = { int: '智力', con: '体质', cha: '魅力', eq: '情商', mor: '品德', luck: '运气' };
   function randomEventAttrBoost(s) {
+    var v = ensureV4(s);
+    if (v.boostYear !== s.date.y) { v.boostYear = s.date.y; v.boostCountYear = 0; }
+    if (v.boostCountYear >= 4) return ''; /* 每年至多4次,按天推进刷事件不再多拿属性 */
+    v.boostCountYear++;
     var keys = ['int', 'con', 'cha', 'eq', 'mor', 'luck'];
     var k = U.pick(keys);
     var g = Math.round(U.rand(0.6, 1.6) * 10) / 10;
     s.attrs[k] = U.clamp((s.attrs[k] || 0) + g, 1, 100);
     return '【随机成长】' + ATTR_CN[k] + ' +' + g + '。';
   }
+
+  /* 付费选项现金校验:有免费/低价替代或可取消时拦截并保留弹窗;
+     无替代且不可取消时按负债处理并明确提示,绝不白嫖生效。 */
+  function paidOptionGate(s, p, opt, options) {
+    if (!opt) return true;
+    var need = Math.max(0, U.finite(opt.cost, 0)) + Math.max(0, -U.finite(opt.fx && opt.fx.money, 0));
+    if (!need || s.st.money >= need) return true;
+    var hasAlt = (options || []).some(function (o) {
+      return o !== opt && Math.max(0, U.finite(o.cost, 0)) + Math.max(0, -U.finite(o.fx && o.fx.money, 0)) <= s.st.money;
+    });
+    if (p.cancellable || hasAlt) {
+      if (G.toast) G.toast('现金不足（需 ¥' + U.money(need) + '，现有 ¥' + U.money(Math.max(0, s.st.money)) + '），请选择花费更低的方案。', 'bad');
+      return false;
+    }
+    addLog(s, 'family', '【负债提示】现金不足以支付 ¥' + U.money(need) + '，差额将计入负债（现金变为负数），请尽快通过收入或贷款偿还。', true);
+    if (G.toast) G.toast('现金不足，差额已计入负债', 'bad');
+    return true;
+  }
+  G.paidOptionGate = paidOptionGate;
 
   G.resolvePending = function (payload) {
     var s = G.state, p = s.pending;
@@ -922,6 +1010,7 @@
       var idx = typeof payload === 'number' ? payload : (payload && typeof payload.index === 'number' ? payload.index : -1);
       var opt = p.options && p.options[idx];
       if (!opt) return; /* v13 无效下标不结算、不关弹窗 */
+      if (!paidOptionGate(s, p, opt, p.options)) return { ok: false, insufficient: true }; /* 现金不足保留弹窗改选 */
       s.pending = null;
       if (opt && opt.fx) applyFx(s, opt.fx);
       if (opt && opt.transfer && s.job && s.job.special === 'civil') G.civilLateralTransfer(s);
@@ -938,6 +1027,7 @@
       var i = p.idx;
       var ev = p.events[i];
       var op = ev && ev.opts[typeof payload === 'number' ? payload : 0];
+      if (op && !paidOptionGate(s, p, op, ev.opts)) return { ok: false, insufficient: true };
       if (op) {
         if (op.fx) applyFx(s, op.fx);
         var dBoost = randomEventAttrBoost(s);
@@ -1107,6 +1197,41 @@
     }
   }
   G.civilIntegrityYear = civilIntegrityYear;
+  /* 义务兵期满抉择：上等兵满12个月（服役满2年）当月触发，先于自动晋下士；
+     退役/考军校/转士官三分支都必须经玩家选择，不再被月度自动晋升抢先吞掉。 */
+  function offerConscriptChoice(s) {
+    if (!s.job || s.job.cat !== 'military' || s.job.id !== 'soldier' || s.job.rankI !== 1 ||
+        (s.job.months || 0) < 12 || s.pending || s.dead || s.flags.retired || G.isCadet(s)) return false;
+    if (s.job.conscriptAskedYear === s.date.y && s.job.conscriptChoiceMade) return false;
+    s.job.conscriptAskedYear = s.date.y;
+    var canAcademy = s.age <= 23 && G.eduRank(s) >= 3;
+    var conscriptOpts = [
+      { t: '转为军士（下士），走士官路线', d: '下士→中士→上士→四级军士长→三级/二级/一级军士长，满12年可转业安置', mode: 'nco' }
+    ];
+    if (canAcademy) conscriptOpts.push({ t: '报考军校提干转军官', d: '保留军籍军龄，毕业本科授少尉回部队', mode: 'academy' });
+    conscriptOpts.push({ t: '退役自主就业', d: '领取退役补助，回地方就业创业', mode: 'leave' });
+    s.pending = {
+      kind: 'choice', eyebrow: '义 务 兵 期 满', title: '两年义务兵服役期满',
+      desc: '你已服满2年义务兵。没有转军官的，默认转入士官（军士）路线继续服役晋升；也可以报考军校提干，或退役自主就业。',
+      options: conscriptOpts,
+      onPick: function (i, opt) {
+        if (s.job) s.job.conscriptChoiceMade = true;
+        if (opt.mode === 'academy') { milAcademy(s); if (!s.pending) addLog(s, 'work', '军校报考未成，你先转为下士走士官路线，保留军籍继续服役。', true); if (s.job && s.job.id === 'soldier' && s.job.rankI === 1 && !G.isCadet(s)) doPromote(s, s.job, s.job.ladder[2]); return; }
+        if (opt.mode === 'leave') {
+          var yrs = finishMilService(s, s.job);
+          var amt = 60000 + yrs * 15000;
+          s.st.money += amt; s.job = null; s.phase = 'work'; s.flags.transferred = true; startVeteranLife(s);
+          addLog(s, 'work', '你义务兵服役期满退役，领取退役补助 ' + U.money(amt) + ' 元，自主就业。', true);
+          s.jobHistory.push({ year: s.date.y, text: '义务兵退役自主就业' });
+          return;
+        }
+        doPromote(s, s.job, s.job.ladder[2]);
+        addLog(s, 'work', '你转为军士，走士官路线：下士→中士→上士→四级军士长→三级/二级/一级军士长，服役满12年可转业安置。', true);
+      }
+    };
+    return true;
+  }
+  G.offerConscriptChoice = offerConscriptChoice;
   function v5Yearly(s) {
     /* A6 28岁自动退团 */
     if (s.age >= 28 && isYouthMember(s)) {
@@ -1134,38 +1259,10 @@
       addLog(s, 'work', '军校' + cadetYears + '年毕业，你取得本科学历，被授予少尉军衔，回' + nj.service + '·' + nj.branch + '任排职军官，军籍军龄连续计算。', true);
       s.jobHistory.push({ year: s.date.y, text: '军校毕业授少尉（本科）' });
     }
-    /* 义务兵期满：未提干/未考军校转军官的，默认转入士官（军士）路线继续服役，不直接退役、不卡住 */
-    if (s.job && s.job.cat === 'military' && s.job.id === 'soldier' && s.job.rankI === 1 && (s.job.months || 0) >= 12 &&
-        !s.pending && !s.flags.retired && !G.isCadet(s) && s.job.conscriptAskedYear !== s.date.y) {
-      s.job.conscriptAskedYear = s.date.y;
-      var canAcademy = s.age <= 23 && G.eduRank(s) >= 3;
-      var conscriptOpts = [
-        { t: '转为军士（下士），走士官路线', d: '下士→中士→上士→四级军士长→三级/二级/一级军士长，满12年可转业安置', mode: 'nco' }
-      ];
-      if (canAcademy) conscriptOpts.push({ t: '报考军校提干转军官', d: '保留军籍军龄，毕业本科授少尉回部队', mode: 'academy' });
-      conscriptOpts.push({ t: '退役自主就业', d: '领取退役补助，回地方就业创业', mode: 'leave' });
-      s.pending = {
-        kind: 'choice', eyebrow: '义 务 兵 期 满', title: '两年义务兵服役期满',
-        desc: '你已服满2年义务兵。没有转军官的，默认转入士官（军士）路线继续服役晋升；也可以报考军校提干，或退役自主就业。',
-        options: conscriptOpts,
-        onPick: function (i, opt) {
-          if (opt.mode === 'academy') { milAcademy(s); if (!s.pending) addLog(s, 'work', '军校报考未成，你先转为下士走士官路线，保留军籍继续服役。', true); if (s.job && s.job.id === 'soldier' && s.job.rankI === 1 && !G.isCadet(s)) doPromote(s, s.job, s.job.ladder[2]); return; }
-          if (opt.mode === 'leave') {
-            var yrs = finishMilService(s, s.job);
-            var amt = 60000 + yrs * 15000;
-            s.st.money += amt; s.job = null; s.phase = 'work'; s.flags.transferred = true;
-            addLog(s, 'work', '你义务兵服役期满退役，领取退役补助 ' + U.money(amt) + ' 元，自主就业。', true);
-            s.jobHistory.push({ year: s.date.y, text: '义务兵退役自主就业' });
-            return;
-          }
-          doPromote(s, s.job, s.job.ladder[2]);
-          addLog(s, 'work', '你转为军士，走士官路线：下士→中士→上士→四级军士长→三级/二级/一级军士长，服役满12年可转业安置。', true);
-        }
-      };
-      return;
-    }
+    /* 义务兵期满：与月度晋升共用同一弹窗入口（见 offerConscriptChoice），年度结算只做兜底 */
+    if (offerConscriptChoice(s)) return;
     /* B7+v7 到龄未晋升分流:军官与士兵都覆盖,每年到龄都问,延期成功率看考核军功 */
-    if (s.job && s.job.cat === 'military' && !s.pending && !s.flags.retired) {
+    if (s.job && s.job.cat === 'military' && !s.pending && !s.flags.retired && !G.isCadet(s)) {
       var ceil = G.milCeilAge(s.job); /* 任职最高年龄：排30/连35/营40/团45/师50/军55/战区63 */
       var minRank = s.job.id === 'officer' ? 2 : 3;
       if (s.age >= ceil && s.job.rankI >= minRank && s.job.ceilingAskedYear !== s.date.y) {
@@ -1265,17 +1362,18 @@ function growYear(s) {
 
   /* ---------------- 中考 / 高考（真实考题，按答题计分） ---------------- */
   function startZhongkao(s) {
-    var qs = G.examQuestions ? G.examQuestions('zhongkao', null, 5) : G.questions('general', 5);
+    var qs = G.examQuestions ? G.examQuestions('zhongkao', null, 10) : G.questions('general', 10);
     beginQuiz(s, {
-      title: '中考（初中学业水平考试）', eyebrow: '中 考', questions: qs, count: 5, pass: 0,
-      desc: '共 5 题，从语文、数学、英语、物理、化学、历史、道德与法治中各科均衡抽取。按答对比例结合个人能力折算中考总分（满分 700 分）。考试难度已整体下调三分之一。',
+      title: '中考（初中学业水平考试）', eyebrow: '中 考', questions: qs, count: 10, pass: 0,
+      desc: '共 10 题，从语文、数学、英语、物理、化学、历史、道德与法治中各科均衡抽取。按答对比例结合个人能力、学校与家庭教育资源折算中考总分（满分 700 分）：重点高中线570、普通高中线460。',
       onDone: function (r) { zhongkaoFinal(s, r); }
     });
   }
 
   function zhongkaoFinal(s, r) {
-    var bonus = (s.attrs.int - 30) * 0.5 + (s.attrs.con - 30) * 0.2 + (s.attrs.luck - 30) * 0.25 + (4 - (s.edu.tier || 3)) * 8 + U.rand(-8, 8);
-    var score = Math.round(U.clamp(130 + Math.pow(G.examRatio(r.ratio), 1.35) * 470 + bonus * 0.8, 130, 700)); /* v7 分数转化拉开:满分需答题+能力+学校+运气俱佳 */
+    var famB = ({ business: 14, politics: 10, law: 10, military: 6, middle: 5, startup: 3, worker: -2, poor: -10 })[s.fam.clsKey] || 0;
+    var bonus = (s.attrs.int - 30) * 0.5 + (s.attrs.con - 30) * 0.2 + (s.attrs.luck - 30) * 0.25 + (4 - (s.edu.tier || 3)) * 8 + famB + U.rand(-10, 10);
+    var score = Math.round(U.clamp(115 + Math.pow(r.ratio, 1.45) * 480 + bonus * 0.8, 110, 700)); /* 批次5 真实折算:普通答题约普高线,全对+能力才进重点 */
     s.flags.zhongkaoScore = score;
     s.flags.zhongkaoRight = r.right;
     s.flags.zhongkaoTotal = r.total;
@@ -1327,11 +1425,17 @@ function growYear(s) {
             s.edu.school = s.loc.county.replace(/[区县市旗]/g, '') + '技工学校';
             s.phase = 'high'; s.edu.stageStart = s.date.y;
             addLog(s, 'edu', '你进入技校学习，三年后可以考中级工。', true);
+          } else if (s.age < 16) {
+            /* 未满16周岁禁止就业（童工拦截）：改读技校，满16岁后再就业 */
+            s.edu.stage = 'tech'; s.edu.level = '技校'; s.edu.degree = '技校';
+            s.edu.school = s.loc.county.replace(/[区县市旗]/g, '') + '技工学校';
+            s.phase = 'high'; s.edu.stageStart = s.date.y;
+            addLog(s, 'edu', '你才' + s.age + '岁，未满16周岁不能外出打工，家里送你进了技校学手艺，毕业后再就业。', true);
           } else {
             s.phase = 'dropout'; s.edu.stage = 'none';
             s.edu.degree = '初中';
-            s.ageWorkStart = 16;
-            addLog(s, 'work', '15 岁的你跟着同乡外出打工，第一份工作是在电子厂流水线。', true);
+            s.ageWorkStart = s.age;
+            addLog(s, 'work', s.age + ' 岁的你跟着同乡外出打工，第一份工作是在电子厂流水线。', true);
             s.job = makeJob(s, 'factory_worker', 0);
             s.job.months = 0;
             s.phase = 'work';
@@ -1343,10 +1447,10 @@ function growYear(s) {
 
   function startGaokao(s) {
     var track = s.edu.track || '理科';
-    var qs = G.examQuestions ? G.examQuestions('gaokao', track, 5) : G.questions('general', 5);
+    var qs = G.examQuestions ? G.examQuestions('gaokao', track, 10) : G.questions('general', 10);
     beginQuiz(s, {
-      title: G.isHMT(s) ? '港澳台侨联考（' + track + '）' : '普通高等学校招生全国统一考试（' + track + '）', eyebrow: G.isHMT(s) ? '联 考' : '高 考', questions: qs, count: 5, pass: 0,
-      desc: '共 5 题，按' + track + '科目均衡抽取：语文、数学、英语、' + (track === '文科' ? '文综（政治/历史/地理）' : '理综（物理/化学/生物）') + '。按答对比例结合个人能力折算总分（满分 750 分）。考试难度已整体下调三分之一。',
+      title: G.isHMT(s) ? '港澳台侨联考（' + track + '）' : '普通高等学校招生全国统一考试（' + track + '）', eyebrow: G.isHMT(s) ? '联 考' : '高 考', questions: qs, count: 10, pass: 0,
+      desc: '共 10 题，按' + track + '科目均衡抽取：语文、数学、英语、' + (track === '文科' ? '文综（政治/历史/地理）' : '理综（物理/化学/生物）') + '。按答对比例结合个人能力、学校层次、家庭与地区教育资源折算总分（满分 750 分）：一本线510、二本线440、专科线300。',
       onDone: function (r) { gaokaoFinal(s, r); }
     });
   }
@@ -1354,10 +1458,11 @@ function growYear(s) {
   function gaokaoFinal(s, r) {
     var attrBonus = s.attrs.int * 0.55 + s.attrs.con * 0.15 + s.attrs.luck * 0.35 + (s.edu.track === '文科' ? s.attrs.eq * 0.15 : s.attrs.int * 0.2);
     /* 学历长尾：学校层次/家庭教育投入/地区资源拉开分数分布（不改题目难度） */
-    var famBonus = ({ rich: 16, official: 12, business: 10, legal: 12, military: 8, middle: 6, worker: 0, poor: -8 })[s.fam.clsKey] || 0;
-    var regionBonus = s.loc.tier === 1 ? 10 : s.loc.tier === 2 ? 4 : s.loc.tier >= 4 ? -8 : 0;
+    /* 批次5:出身键与实际家庭类别对齐并拉开(旧键rich/official/legal永不命中,出身差异被抹平) */
+    var famBonus = ({ business: 22, politics: 16, law: 16, military: 10, middle: 8, startup: 5, worker: -2, poor: -14 })[s.fam.clsKey] || 0;
+    var regionBonus = s.loc.tier === 1 ? 14 : s.loc.tier === 2 ? 6 : s.loc.tier === 4 ? -10 : s.loc.tier >= 5 ? -16 : 0;
     var bonus = attrBonus + (s.flags.studyHard ? 14 : 0) + (4 - (s.edu.tier || 3)) * 14 + famBonus + regionBonus + U.rand(-26, 26);
-    var score = Math.round(U.clamp(135 + Math.pow(G.examRatio(r.ratio), 1.4) * 515 + bonus * 0.8, 135, 750)); /* v7 分数转化拉开分布,700+稀有(题目难度不变) */
+    var score = Math.round(U.clamp(95 + Math.pow(r.ratio, 1.5) * 480 + bonus * 0.75, 120, 750)); /* 批次5 真实折算:普通答题在二本线上下,本科不再人人有份 */
     s.flags.gaokaoScore = score;
     s.flags.gaokaoRight = r.right;
     s.flags.gaokaoTotal = r.total;
@@ -1543,6 +1648,7 @@ function growYear(s) {
       addLog(s, 'edu', '第' + s.edu.semIndex + '学期期末考 ' + score + ' 分，修得 ' + gain + ' 学分。');
     }
 
+    campusSemesterHook(s, score); /* 批次4校园 */
     if (U.chance(0.42)) {
       var evs = G.EVENTS.filter(function (e) {
         return e.cat === 'school' && e.cond && e.cond(s) && e.id.indexOf('col_') === 0;
@@ -1688,13 +1794,36 @@ function growYear(s) {
     if (!(s.edu.degree === '大专' || s.edu.degree === '专科')) { if (G.toast) G.toast('只有大专学历可以专升本。', 'bad'); return; }
     s.pending = {
       kind: 'choice', cancellable: true, cancelLabel: '取消报考', eyebrow: '专 升 本', title: '大专升本科（全日制2年）',
-      desc: '专升本需再读 2 年（4 个学期），毕业获得本科学历：校招薪资按本科系数 1.00 计算（大专 0.90），可报考要求本科学历的岗位与考研。' + (s.job ? '⚠ 你目前有工作，报考全日制专升本需要辞去现职。' : ''),
+      desc: '专升本需再读 2 年（4 个学期），毕业获得本科学历：校招薪资按本科系数 1.00 计算（大专 0.90），可报考要求本科学历的岗位与考研。无年龄上限，入学后可读满2年毕业。' + (s.job ? '⚠ 你目前有工作，报考全日制专升本需要辞去现职。' : ''),
       options: [
         { t: '报考统招专升本（全日制2年）', d: '2年后获得本科学历' + (s.job ? ' · 需辞去现有工作' : '') + ' · 在校期间不可领取失业补助', go: true },
         { t: '暂不专升本', d: '保留当前学历与工作状态', back: true }
       ],
       onPick: function (i, opt) {
         if (opt.back) return;
+        /* 批次5 专升本真实考试门:8题正确率58%过线,落榜明年再考,不再无答题必达 */
+        var upMk = monthKeyOf(s);
+        if (typeof s.flags.lastUpgradeMonth === 'number' && upMk - s.flags.lastUpgradeMonth < 12) {
+          if (G.toast) G.toast('统招专升本每年一次，今年已参加过，明年再考。', 'bad');
+          addLog(s, 'edu', '统招专升本每年组织一次，你今年已经参加过，先工作备考。', true);
+          return;
+        }
+        s.flags.lastUpgradeMonth = upMk;
+        beginQuiz(s, {
+          title: '统招专升本考试', eyebrow: '专 升 本', cat: 'general', count: 8, pass: 0.58,
+          abilityBonus: G.examAbilityBonus(s, 0),
+          cancellable: true, cancelLabel: '放弃考试',
+          onCancel: function () { addLog(s, 'edu', '你放弃了今年的专升本考试。'); },
+          desc: '公共课 + 专业课，共 8 题，正确率需达 58% 录取（智力有折算加成）。录取后全日制读 2 年本科。',
+          onDone: function (r) {
+            if (!r.ok) { addLog(s, 'edu', '专升本未过线（答对 ' + r.right + '/' + r.total + '），明年再战。', true); return; }
+            enrollUpgrade(s);
+          }
+        });
+      }
+    };
+  };
+  function enrollUpgrade(s) {
         if (s.job) {
           addLog(s, 'work', '为了专升本，你辞去了' + (s.job.company || s.job.rankName || '现有工作') + '。', true);
           s.job = null;
@@ -1714,9 +1843,7 @@ function growYear(s) {
         s.flags.collegeStarted = true;
         addLog(s, 'edu', '你通过统招专升本考试，进入' + s.edu.uni + '本科阶段学习（全日制 2 年，专业：' + (s.edu.major || '原专业') + '）。', true);
         if (G.toast) G.toast('专升本入学：2 年后本科毕业', 'good');
-      }
-    };
-  };
+  }
 
   /* ---------- 学历证书：大专及以上每晋升一次学历，均颁发毕业证书并记入个人档案 ---------- */
   G.awardDiploma = function (s, name, extra) {
@@ -1766,7 +1893,7 @@ function growYear(s) {
     }
     s.pending = {
       kind: 'choice', cancellable: true, cancelLabel: '取消报名', eyebrow: '自 考 成 人 大 学', title: '选择自考大专专业',
-      desc: '高等教育自学考试（成人大学）面向未考上大专的学生与社会人士，半工半读、不需要住校。\n学制 2 年共 4 个考期，每年 1 月与 6 月各组织一次考试（考试难度已下调三分之一）；通过全部 4 个考期后，颁发国家承认的成人高等教育大专毕业证书，并记入个人档案。\n在读期间可以正常工作、领工资，不影响找工作和创业。',
+      desc: '高等教育自学考试（成人大学）面向未考上大专的学生与社会人士，半工半读、不需要住校。\n学制 2 年共 4 个考期，每年 1 月与 6 月各组织一次考试，单科挂科需补考；通过全部 4 个考期后，颁发国家承认的成人高等教育大专毕业证书，并记入个人档案。\n在读期间可以正常工作、领工资，不影响找工作和创业。',
       options: SELF_STUDY_MAJORS.map(function (m) {
         return { t: m.t, d: m.d, note: '自考大专', major: m.t, res: '你报名了自考成人大学' + m.t + '专业。' };
       }),
@@ -1805,7 +1932,7 @@ function growYear(s) {
     if (!ss || !ss.active) return;
     if (G.eduRank(s) >= 4) { ss.active = false; return; }
     var term = ss.semIndex + 1;
-    var p = U.clamp(0.86 + (s.attrs.int || 30) / 500, 0.86, 0.96);
+    var p = U.clamp(0.68 + (s.attrs.int || 30) / 350, 0.68, 0.92); /* 批次5 自考单科通过率真实化,挂科补考延长期 */
     if (U.chance(p)) {
       ss.semIndex++;
       addLog(s, 'edu', '自考考期（第 ' + term + '/4 期）成绩合格，' + ss.major + '专业已通过 ' + ss.semIndex + '/4 个考期。');
@@ -2116,6 +2243,11 @@ function growYear(s) {
   };
 
   function hireIntoJob(s, op, campus) {
+    if (s.age < 16) { /* 未满16周岁禁止入职 */
+      addLog(s, 'work', '你才' + s.age + '岁，未满16周岁，用人单位不能招用，先完成学业。', true);
+      if (G.toast) G.toast('未满16周岁，不能入职', 'bad');
+      return null;
+    }
     var j = makeJob(s, op.careerId, 0);
     j.company = op.company; j.org = op.company;
     j.dept = op.deptName; j.deptKey = op.deptKey; j.position = op.position;
@@ -2129,6 +2261,8 @@ function growYear(s) {
     if (!isFinite(full)) full = 5000;
     var certBonus = (op.cert && G.hasCert(s, op.cert)) ? 0.08 : ((s.certs || []).some(function (c) { var r = CERT_RULES[c.name]; return r && r.careers.indexOf(op.careerId) >= 0; }) ? 0.05 : 0);
     if (certBonus) full = Math.round(full * (1 + certBonus) / 100) * 100; /* 证书红利：持证入职薪资加成 */
+    var campusBonus = campus ? Math.min(0.15, campusScoreOf(s) / 600) : 0; /* 批次4校招挂钩 */
+    if (campusBonus > 0.01) full = Math.round(full * (1 + campusBonus) / 100) * 100;
     j.salaryBase = full;
     j.salary = Math.round(full * 0.8);
     j.probation = true; j.regular = false;
@@ -2140,6 +2274,7 @@ function growYear(s) {
     stopUnemploymentOnJob(s);
     addLog(s, 'work', '你通过' + (op.fallback ? '基础就业渠道' : campus ? '校园招聘' : '社会招聘') + '入职' + op.company + '·' + op.deptName + '·' + op.position + '（' + (op.tierName || '') + '，薪资系数 ×' + factor.toFixed(2) + '）。转正后月薪 ¥' + U.money(full) + '，试用期按 80% 发放即 ¥' + U.money(j.salary) + '。' +
       (campus ? '试用期/实习期 ' + j.probationTotal + ' 个月，考核≥62分转正' : '试用期 ' + j.probationTotal + ' 个月，考核≥62分转正') +
+      (campusBonus > 0.01 ? '，校园综合分' + campusScoreOf(s) + '带来薪资加成' + Math.round(campusBonus * 100) + '%' : '') +
       (j.certNeed ? '，且须取得「' + j.certNeed + '」' + (campus ? '（校招可入职后考）' : '') : '') + '。', true);
     s.jobHistory.push({ year: s.date.y, text: '入职' + op.company + ' · ' + op.deptName + ' · ' + op.position + '（' + (campus ? '校招' : '社招') + '）' });
     return j;
@@ -2383,6 +2518,8 @@ function growYear(s) {
       '，已一次性到账。你进入待业状态，可通过「主动行动」重新找工作。', true);
     s.jobHistory.push({ year: s.date.y, text: '被' + company + '辞退（' + position + '），获2n+1补偿 ¥' + U.money(comp.amount) });
     if (G.toast) G.toast('被辞退，2n+1补偿 ¥' + U.money(comp.amount) + ' 已到账', 'bad');
+    /* 批次3：辞退常伴随加班费/年终奖争议，可走劳动维权流程追回 */
+    if (U.chance(0.35)) spawnDispute(s, 'labor', Math.round((comp.monthly || 6000) * U.rand(1.5, 3)), company, '公司辞退时未结清你的加班费与年终奖。');
     return comp;
   };
 
@@ -2921,14 +3058,15 @@ function growYear(s) {
       job.lastRankCheckYear = s.date.y;
       var nextRank = G.CIVIL_RANKS[job.rankI + 1];
       if (rk.mode === 'auto') {
-        if (U.chance(0.93)) civilPromoteRank(s, job, nextRank);
+        if (U.chance((job.perf || 60) >= 55 ? 0.86 : 0.45)) civilPromoteRank(s, job, nextRank); /* 批次5 职级自动晋升不再近必达 */
       } else if (rk.mode === 'exam') {
         job.examPending = true;
         beginQuiz(s, {
-          title: '职级晋升考核 · ' + nextRank.n, eyebrow: '组 织 考 核', cat: rk.exam || 'public', count: 3, pass: 0.66,
+          title: '职级晋升考核 · ' + nextRank.n, eyebrow: '组 织 考 核', cat: rk.exam || 'public', count: 5, pass: 0.6,
+          abilityBonus: G.examAbilityBonus(s, 0),
           cancellable: true, cancelLabel: '暂不参加考核',
           onCancel: function () { job.examPending = false; addLog(s, 'work', '你暂缓参加晋升' + nextRank.n + '的组织考核，明年再考。'); },
-          desc: '晋升' + nextRank.n + '需通过组织考核，答对 1/3 以上通过（难度已下调三分之一）。当前职级：' + rk.n + '（' + job.lv + '级，对应级别 ' + rk.lvMax + '—' + rk.lvMin + ' 级）。',
+          desc: '晋升' + nextRank.n + '需通过组织考核，共 5 题正确率达 60% 通过。当前职级：' + rk.n + '（' + job.lv + '级，对应级别 ' + rk.lvMax + '—' + rk.lvMin + ' 级）。',
           onDone: function (r) {
             job.examPending = false;
             if (r.ok) civilPromoteRank(s, job, nextRank);
@@ -2936,8 +3074,8 @@ function growYear(s) {
           }
         });
       } else {
-        var p = 0.20 + s.st.rep / 360 /* v9 职级晋升上调 */ + s.attrs.eq / 480 + (s.attrs.mor > 60 ? 0.05 : 0) + ((job.perf || 60) - 55) / 500;
-        p *= Math.max(0.15, 1 - job.rankI * 0.06) * (job.orgLuck || 1);
+        var p = 0.13 + s.st.rep / 550 /* 批次5 职级评审名额竞争 */ + s.attrs.eq / 700 + (s.attrs.mor > 60 ? 0.04 : 0) + ((job.perf || 60) - 55) / 420;
+        p *= Math.max(0.12, 1 - job.rankI * 0.075) * (job.orgLuck || 1);
         if (job.rankI >= 6) p *= Math.max(0.25, 1 - (job.rankI - 5) * 0.18); /* 三级调研员以上职数稀缺 */
         if (s.st.corr > 40) p *= 0.4;
         if (job.rankI >= 6) p *= 0.7;
@@ -2961,13 +3099,18 @@ function growYear(s) {
         job.lastPosCheckYear = s.date.y;
         /* v9 整体晋升概率上调一档+顶端适度增大(100万次蒙特卡洛校准,最优培养口径):
            科员→厅局全线因子上调约1.3-1.5倍;省部正约5.6%/国家副约1.3%/正国约0.021%(约1/4800局) */
-        var factors = [1, 0.90, 0.55, 0.42, 0.30, 0.07, 0.055, 0.16, 0.10, 0.055]; /* v22 党内软门槛压低顶端,同步上调省部正以上因子找平万分之几 */
-        var pp = (0.20 + s.st.rep / 500 + s.attrs.eq / 460 + ((job.perf || 60) - 55) / 260 + (s.attrs.mor - 50) / 900) * factors[targetPos] * (job.orgLuck || 1);
+        /* 批次5 登顶下调:乡科→厅局因子整体下调约四成(副县不再人人有份);
+           省部正以上因子不降反微升,正国通道保持极稀有可达,不堵死 */
+        var factors = [0.72, 0.50, 0.24, 0.15, 0.11, 0.09, 0.12, 0.30, 0.22, 0.14]; /* 厅正以上因子回调保顶端:最优培养正国约0.02% */
+        var pp = (0.14 + s.st.rep / 650 + s.attrs.eq / 580 + ((job.perf || 60) - 55) / 330 + (s.attrs.mor - 50) / 1200) * factors[targetPos] * (job.orgLuck || 1);
+        if ((job.perf || 60) < 55) pp *= 0.5; /* 考核平平者领导职务窗口收窄 */
         if ((job.perf || 60) < 45) pp *= 0.3; /* 年度考核不合格当年窗口收窄 */
         /* A3 天花板分层：中央/省级正厅、副部通道更宽，县乡更窄；年龄红线卡级 */
-        if (targetPos === 5 && job.orgLevel >= 4) pp *= 2.6;
-        if (targetPos === 6 && job.orgLevel >= 5) pp *= 2.8;
+        if (targetPos === 5 && job.orgLevel >= 4) pp *= 1.9;
+        if (targetPos === 6 && job.orgLevel >= 5) pp *= 2.1;
         if (targetPos >= 5 && job.orgLevel <= 2) pp *= 0.3;
+        if (targetPos >= 2 && job.orgLevel <= 2) pp *= 0.42; /* 批次5 县城领导职数稀缺:副县/县长名额竞争 */
+        if (targetPos >= 3 && job.orgLevel <= 2) pp *= 0.75;
         if (targetPos >= 7) {
           /* v8 国家级/省部正不再被52/55岁折扣截断,62岁后才打0.6折;党派支持拉满+党内最高职务乘数x2 */
           if (s.age > 62) pp *= 0.6;
@@ -3048,11 +3191,11 @@ function growYear(s) {
         ((job.posI >= range.max && job.posMonths >= 36) || (job.posI >= range.max - 1 && job.rankI >= civilOrgMaxRank(job) && job.posMonths >= 60))) {
       /* v7 副县长+四级调研员任满5年也可参加市级遴选,打破群众死循环 */
       job.lastTransferCheckYear = s.date.y;
-      var po = 0.035 + s.st.rep / 800 /* v9 遴选上调 */ + s.attrs.eq / 1000 + (job.orgLevel <= 2 ? 0.02 : 0); /* 基层遴选通道:一生约三四成 */
+      var po = 0.018 + s.st.rep / 1100 /* 批次5 遴选名额竞争 */ + s.attrs.eq / 1400 + (job.orgLevel <= 2 ? 0.012 : 0);
       var newLv = job.orgLevel + 1;
       var t = G.getOrgType(job.orgType);
       if (t && t.maxLv >= newLv && (t.minLv || 1) <= newLv && t.orgs && t.orgs[newLv]) {
-        if (U.chance(U.clamp(po, 0.05, 0.6))) {
+        if (U.chance(U.clamp(po, 0.025, 0.5))) {
           var oldOrg = job.org;
           job.orgLevel = newLv;
           job.org = U.pick(t.orgs[newLv]);
@@ -3211,15 +3354,17 @@ function growYear(s) {
 
   /* A1 岗位竞争：笔试过线≠上岸，层级竞争比决定录取概率，备考积累加成 */
   G.civilAdmissionChance = function (s, track, quizRatio) {
+    /* 批次5:录取率由竞争比主导——普通考生(答对7/10)国考约9%、省直约15%、市直约23%、县乡约35%;
+       全对+备考积累可把县乡推到八成、国考推到五成以上,靠实力与坚持而非过线即上岸 */
     var v = ensureV4(s);
-    var base = track.compete != null ? track.compete : 0.6;
-    var p = base + 0.08 /* v9 上岸率上调 */
-      + ((quizRatio != null ? quizRatio : 0.7) - 0.6) * 0.45
-      + (s.attrs.int - 60) / 400
-      + (G.eduRank(s) >= 6 ? 0.07 : G.eduRank(s) >= 5 ? 0.03 : -0.04)
-      + Math.min(0.30, (v.civilPrep || 0) * 0.075)
-      + Math.min(0.05, (s.st.rep || 0) / 1200);
-    return U.clamp(p, 0.08, 0.96);
+    var base = track.compete != null ? track.compete : 0.2;
+    var p = base
+      + ((quizRatio != null ? quizRatio : 0.7) - 0.7) * 1.0
+      + (s.attrs.int - 60) / 300
+      + (G.eduRank(s) >= 6 ? 0.06 : G.eduRank(s) >= 5 ? 0.03 : -0.04)
+      + Math.min(0.25, (v.civilPrep || 0) * 0.05)
+      + Math.min(0.04, (s.st.rep || 0) / 1500);
+    return U.clamp(p, 0.02, 0.92);
   };
   function civilFailChoice(s, track, why) {
     var v = ensureV4(s);
@@ -3261,10 +3406,11 @@ function growYear(s) {
     s.flags.civilExamYear = s.date.y;
     ensureV4(s).civilAttempts++; /* v15 报考次数在报名时统一计数(含成功/政审/放弃) */
     beginQuiz(s, {
-      title: '公务员录用考试 · ' + track.n, eyebrow: '笔 试', cat: 'public', count: 5, pass: track.pass,
+      title: '公务员录用考试 · ' + track.n, eyebrow: '笔 试', cat: 'public', count: 10, pass: track.pass,
+      abilityBonus: G.examAbilityBonus(s, Math.min(0.06, (ensureV4(s).civilPrep || 0) * 0.012)),
       cancellable: true, cancelLabel: '放弃本次考试（今年报考次数已用）',
       onCancel: function () { addLog(s, 'work', '你放弃了今年的公务员考试，今年报考次数已用，备考积累保留，明年可再战。', true); },
-      desc: '《行政职业能力测验》与《申论》综合测试，共 5 题。笔试过线后还要过岗位竞争关：' + track.n + ' 竞争比' + (track.ratio || '') + '，答得越好、备考积累越多，录取率越高。',
+      desc: '《行政职业能力测验》与《申论》综合测试，共 10 题，正确率需达 ' + Math.round(track.pass * 100) + '% 过线（智力与备考积累有折算加成）。过线后还要过岗位竞争关：' + track.n + ' 竞争比' + (track.ratio || '') + '，答得越好、备考积累越多，录取率越高；落榜积累备考点，明年再战。',
       onDone: function (r) {
         var ratio = r.total ? r.right / r.total : 0;
         if (!r.ok) {
@@ -3316,7 +3462,7 @@ function growYear(s) {
       kind: 'choice', cancellable: true, cancelLabel: '取消报考', eyebrow: '公 务 员 考 试', title: '选择报考层级',
       desc: '报考条件：18—35周岁（硕博40周岁）、大专以上、毕业后报考；国考/省直需本科以上。层级越高平台越大、竞争越激烈：国考竞争比约85:1，县乡约12:1。笔试过线后按竞争与备考积累决定录取。' + (xdOk.ok ? '你符合选调生条件（应届/28岁以下本科以上）。' : '选调生需28岁以下本科以上且为党员/青年团员或荣誉获得者，你暂不符合。') + '已报考 ' + v.civilAttempts + ' 次，备考积累 ' + (v.civilPrep || 0) + ' 点。',
       options: tracks.map(function (t) {
-        return { t: t.n, d: t.note + ' · 竞争比' + t.ratio + ' · 预计录取率约 ' + Math.round(G.civilAdmissionChance(s, t, 0.8) * 100) + '%（答对4/5时）', res: '你报名了' + t.n + '。', trackOpt: t };
+        return { t: t.n, d: t.note + ' · 竞争比' + t.ratio + ' · 预计录取率约 ' + Math.round(G.civilAdmissionChance(s, t, 0.8) * 100) + '%（答对8/10且过线时）', res: '你报名了' + t.n + '。', trackOpt: t };
       }),
       onPick: function (i, opt) { civilQuiz(s, opt.trackOpt); }
     };
@@ -3439,14 +3585,34 @@ function growYear(s) {
       if (G.eduRank(s) >= 6) { if (G.toast) G.toast('你已有硕士学位，可选择考博或就业。', 'bad'); return; }
       if (s.age > 40) { if (G.toast) G.toast('考研年龄上限40岁，请先就业。', 'bad'); addLog(s, 'edu', '你已超过考研年龄上限，决定先就业。', true); afterGraduate(s); return; }
     }
+    /* 考研/考博每年一次:连败/放弃后需间隔12个月备考,不能同日无限重试 */
+    var pgMk = monthKeyOf(s);
+    if (typeof s.flags.lastPostgradMonth === 'number' && pgMk - s.flags.lastPostgradMonth < 12) {
+      if (G.toast) G.toast((phd ? '考博' : '考研') + '每年一次，今年已参加过，还需 ' + (12 - (pgMk - s.flags.lastPostgradMonth)) + ' 个月才能再考。先就业或备考。', 'bad');
+      addLog(s, 'edu', '你今年已经参加过' + (phd ? '考博' : '考研') + '，下一次考试在明年，先安排就业与备考。', true);
+      afterGraduate(s);
+      return;
+    }
+    s.flags.lastPostgradMonth = pgMk;
     beginQuiz(s, {
-      title: phd ? '博士研究生入学考试' : '研究生入学考试', eyebrow: phd ? '考 博' : '考 研', cat: 'general', count: 4, pass: 0.55,
+      title: phd ? '博士研究生入学考试' : '研究生入学考试', eyebrow: phd ? '考 博' : '考 研', cat: 'general', count: 8, pass: phd ? 0.75 : 0.62,
+      abilityBonus: G.examAbilityBonus(s, Math.min(0.05, (s.flags.postgradPrep || 0) * 0.02)),
       cancellable: true, cancelLabel: '放弃考试，先就业',
       onCancel: function () { addLog(s, 'edu', '你放弃了' + (phd ? '考博' : '考研') + '，决定先就业。', true); afterGraduate(s); },
-      desc: (phd ? '专业课 + 英语 + 科研潜力面试。' : '政治 + 英语 + 专业课。') + '答对 27% 以上可上岸（考试难度已整体下调三分之一）。',
+      desc: (phd ? '专业课 + 英语 + 科研潜力面试，共 8 题，正确率需达 75% 过线。' : '政治 + 英语 + 专业课，共 8 题，正确率需达 62% 过线。') + '过线后按院校竞争录取：答得越好、智力越高、备考越久，录取率越高；落榜积累备考经验，明年可再战。',
       onDone: function (r) {
         if (!r.ok) {
-          addLog(s, 'edu', (phd ? '考博' : '考研') + '失败（答对 ' + r.right + '/' + r.total + '），你决定先工作。', true);
+          s.flags.postgradPrep = (s.flags.postgradPrep || 0) + 1;
+          addLog(s, 'edu', (phd ? '考博' : '考研') + '未过线（答对 ' + r.right + '/' + r.total + '），你决定先工作，备考经验已积累。', true);
+          afterGraduate(s);
+          return;
+        }
+        /* 批次5 录取竞争:过线≠上岸 */
+        var admitP = U.clamp((phd ? 0.48 : 0.55) + (r.ratio - (phd ? 0.75 : 0.62)) * 0.85
+          + (s.attrs.int - 60) / 350 + Math.min(0.16, (s.flags.postgradPrep || 0) * 0.05), 0.08, 0.93);
+        if (!U.chance(admitP)) {
+          s.flags.postgradPrep = (s.flags.postgradPrep || 0) + 1;
+          addLog(s, 'edu', (phd ? '考博' : '考研') + '过线（答对 ' + r.right + '/' + r.total + '）但复试排名靠后未被录取（本次录取率约 ' + Math.round(admitP * 100) + '%），先工作一年，明年再战。', true);
           afterGraduate(s);
           return;
         }
@@ -3593,10 +3759,11 @@ function growYear(s) {
     if (s.age > 23) { if (G.toast) G.toast('超过报考军校年龄（23周岁）。', 'bad'); return; }
     if (G.eduRank(s) < 3) { if (G.toast) G.toast('报考军校需高中（中专）以上学历。', 'bad'); return; }
     beginQuiz(s, {
-      title: '军队院校招生考试', eyebrow: '考 军 校', cat: 'military', count: 4, pass: 0.60,
+      title: '军队院校招生考试', eyebrow: '考 军 校', cat: 'military', count: 8, pass: 0.62,
+      abilityBonus: G.examAbilityBonus(s, 0),
       cancellable: true, cancelLabel: '放弃考试',
       onCancel: function () { addLog(s, 'work', '你放弃了军队院校招生考试，继续在部队服役。'); },
-      desc: '军事共同科目 + 文化科目，答对 42% 以上可被军校录取（考试难度已整体下调三分之一）。' + (G.eduRank(s) >= 4 ? '大专士兵走军校专升本，学制2年' : '高中士兵读军校本科，学制4年') + '：保留军籍与军龄，免学费、包吃住、每月津贴2200元，毕业取得本科学历并授少尉军衔回部队任军官，不参加地方专升本/自考。',
+      desc: '军事共同科目 + 文化科目，共 8 题，正确率需达 62% 可被军校录取（智力有折算加成）。' + (G.eduRank(s) >= 4 ? '大专士兵走军校专升本，学制2年' : '高中士兵读军校本科，学制4年') + '：保留军籍与军龄，免学费、包吃住、每月津贴2200元，毕业取得本科学历并授少尉军衔回部队任军官，不参加地方专升本/自考。',
       onDone: function (r) {
         if (!r.ok) { addLog(s, 'work', '军校招生考试未通过（答对 ' + r.right + '/' + r.total + '）。'); return; }
         /* 军校通道:大专士兵专升本2年/高中士兵本科4年;保留军籍军龄,免学费包吃住,
@@ -3628,12 +3795,22 @@ function growYear(s) {
         return { t: t.n, d: t.desc + (j.milTrack === t.k ? ' · 当前路径' : ''), trackK: t.k };
       }),
       onPick: function (i, opt) {
+        if (j.milTrack === opt.trackK) { if (G.toast) G.toast('你已在「' + G.milTrackName(opt.trackK) + '」路径，无需重复选择。'); return; }
+        var mk = monthKeyOf(s);
+        if (typeof j.lastMilTrackMonth === 'number' && mk - j.lastMilTrackMonth < 12) {
+          if (G.toast) G.toast('军旅路径调整需经组织批准，两次调整至少间隔 12 个月（还需 ' + (12 - (mk - j.lastMilTrackMonth)) + ' 个月）。', 'bad');
+          return;
+        }
+        /* 技术津贴状态制:进入技术路径+6%,离开时扣回,连点/来回切换不能叠加刷工资 */
+        if (j.milTechBonus && opt.trackK !== 'tech') { j.salary = Math.round(j.salary / 1.06); j.milTechBonus = false; }
+        if (!j.milTechBonus && opt.trackK === 'tech') { j.salary = Math.round(j.salary * 1.06); j.milTechBonus = true; }
         j.milTrack = opt.trackK;
+        j.lastMilTrackMonth = mk;
         j.track = (j.service || '军队') + '·' + (j.branch || '') + '·' + G.milTrackName(opt.trackK);
-        if (opt.trackK === 'tech') j.salary = Math.round(j.salary * 1.06);
-        if (opt.trackK === 'insp') { s.st.corr = Math.max(0, s.st.corr - 5); s.attrs.mor = U.clamp(s.attrs.mor + 1, 1, 100); }
-        if (opt.trackK === 'pol') s.st.rep = U.clamp(s.st.rep + 3, -50, 100);
-        addLog(s, 'work', '你调整了军旅发展路径，专攻「' + G.milTrackName(opt.trackK) + '」方向。', true);
+        j.milTrackBonus = j.milTrackBonus || {};
+        if (opt.trackK === 'insp' && !j.milTrackBonus.insp) { j.milTrackBonus.insp = true; s.st.corr = Math.max(0, s.st.corr - 5); s.attrs.mor = U.clamp(s.attrs.mor + 1, 1, 100); }
+        if (opt.trackK === 'pol' && !j.milTrackBonus.pol) { j.milTrackBonus.pol = true; s.st.rep = U.clamp(s.st.rep + 3, -50, 100); }
+        addLog(s, 'work', '你调整了军旅发展路径，专攻「' + G.milTrackName(opt.trackK) + '」方向' + (opt.trackK === 'tech' ? '，技术岗位津贴使月薪上调6%（离开技术路径时取消）' : '') + '。', true);
         if (G.toast) G.toast('已选择路径：' + G.milTrackName(opt.trackK), 'good');
       }
     };
@@ -3778,7 +3955,7 @@ function growYear(s) {
             addLog(s, 'work', '你服役' + years + '年后选择自主择业，领取一次性补助 ' + U.money(selfBonus) + ' 元，并按月领取退役金约 ' + U.money(s.transferPension) + ' 元（5年）。接下来靠自己闯。', true);
             s.jobHistory.push({ year: s.date.y, text: '自主择业退役' });
           }
-          s.flags.transferred = true;
+          s.flags.transferred = true; startVeteranLife(s);
           s.flags.transferOldSalary = oldSalary;
           s.flags.transferNewSalary = opt.mode === 'plan' ? newSalary + subsidy : s.transferPension;
         }
@@ -3811,7 +3988,7 @@ function growYear(s) {
             s.jobHistory.push({ year: s.date.y, text: '自主就业退役' });
             s.flags.transferNewSalary = 0;
           }
-          s.flags.transferred = true;
+          s.flags.transferred = true; startVeteranLife(s);
           s.flags.transferOldSalary = oldSalary;
         }
       };
@@ -3881,30 +4058,57 @@ function growYear(s) {
     s.phase = 'work';
     addLog(s, 'work', '你在' + s.loc.city + '创办了' + j.company + '，' + (useFund ? '启动资金 50 万元来自大学生创业扶持基金' : '投入自有资金 ' + U.money(own) + ' 元') + '，预计月营收约 ' + U.money(rev) + ' 元。', true);
     s.jobHistory.push({ year: s.date.y, text: '创办' + t.n + '（' + (useFund ? '50万创业基金' : '自有资金') + '）' });
+    legacyPrompt(s, '创办公司');
   }
 
   function bizFinancing(s) {
     var b = s.biz;
-    if (!b) return;
-    if (b.stage < 1 && b.months < 6) { if (G.toast) G.toast('公司刚起步满半年后可尝试种子轮融资。', 'bad'); return; } /* v10 种子轮提前 */
-    if (b.equity <= 30) { if (G.toast) G.toast('股权稀释过多，无法再进行融资。', 'bad'); return; }
-    var raise = Math.max(200000, Math.min(20000000, Math.round(U.finite(b.val, 0) * 0.2))); /* v10 种子轮保底融资额 */
+    if (!b) return { ok: false };
+    if (b.stage < 1 && b.months < 6) { if (G.toast) G.toast('公司刚起步满半年后可尝试种子轮融资。', 'bad'); return { ok: false }; } /* v10 种子轮提前 */
+    if (b.equity <= 30) { if (G.toast) G.toast('股权稀释过多，无法再进行融资。', 'bad'); return { ok: false }; }
+    /* 融资冷却:两轮之间至少12个月经营验证,不能同日连点刷钱 */
+    if (typeof b.lastFinanceMonth === 'number' && b.months - b.lastFinanceMonth < 12) {
+      if (G.toast) G.toast('上一轮融资刚完成不久，投资人要求至少经营 12 个月再谈下一轮（还需 ' + (12 - (b.months - b.lastFinanceMonth)) + ' 个月）。', 'bad');
+      return { ok: false, cooldown: 12 - (b.months - b.lastFinanceMonth) };
+    }
+    /* 融资额与估值/年营收挂钩并封顶,种子轮保底保留 */
+    var raise = Math.max(200000, Math.min(20000000, Math.round(U.finite(b.val, 0) * 0.2), Math.max(200000, Math.round(U.finite(b.rev, 0) * 12 * 0.6))));
     b.cash = U.finite(b.cash, 0) + raise;
+    b.lastFinanceMonth = b.months;
     b.equity -= 12;
     b.val = Math.round(U.finite(b.val, raise) * 1.4);
-    addLog(s, 'work', '你完成新一轮融资，获得投资 ' + U.money(raise) + ' 元，出让 12% 股权，公司估值升至 ' + U.money(b.val) + ' 元（你持股 ' + b.equity + '%）。', true);
+    addLog(s, 'work', '你完成新一轮融资，获得投资 ' + U.money(raise) + ' 元，出让 12% 股权，公司估值升至 ' + U.money(b.val) + ' 元（你持股 ' + b.equity + '%，今后分红按持股比例计算）。下一轮融资需经营满 12 个月。', true);
     s.jobHistory.push({ year: s.date.y, text: '融资 ' + U.money(raise) });
+    return { ok: true, raise: raise, equity: b.equity };
   }
+  G.bizFinancing = bizFinancing;
 
   function bizClose(s) {
-    if (!s.biz) return;
-    var name = s.biz.typeName;
-    var staff = (s.biz.employees || []).length;
-    s.st.money = U.finite(s.st.money, 0) + Math.max(0, U.finite(s.biz.cash, 0));
-    addLog(s, 'work', '你关闭了' + name + '，结清账款' + (staff ? '并遣散了 ' + staff + ' 名员工' : '') + '，剩余资金 ' + U.money(Math.max(0, s.biz.cash)) + ' 元已转为个人存款。', true);
+    if (!s.biz) return null;
+    var b = s.biz, name = b.typeName;
+    var emps = b.employees || [], staff = emps.length;
+    var bizCash = U.finite(b.cash, 0);
+    var equity = U.clamp(U.finite(b.equity, 100), 0, 100) / 100;
+    /* 清算遣散:每名员工按 2n+1 补偿(n按在本公司月数折算),先从公司账上支付 */
+    var severance = emps.reduce(function (a, e) {
+      return a + Math.round(Math.max(0, U.finite(e.salary, 0)) * (2 * G.severanceYears(e.months || 0) + 1));
+    }, 0);
+    var net = bizCash - severance;
+    /* 剩余资金按持股分配(其他股东份额不归个人);亏空由创始人承担,不凭空消失 */
+    var share = net > 0 ? Math.round(net * equity) : net;
+    var tax = share > 0 ? Math.round(share * 0.20) : 0; /* 清算所得20%税费,不能无税全额提现金 */
+    var toPersonal = share - tax;
+    s.st.money = U.finite(s.st.money, 0) + toPersonal;
+    addLog(s, 'work', '你关闭了' + name + '并完成清算：公司账面资金 ' + U.money(bizCash) + ' 元' +
+      (staff ? '，遣散 ' + staff + ' 名员工按 2n+1 支付补偿共 ' + U.money(severance) + ' 元' : '') +
+      (net > 0
+        ? '，剩余 ' + U.money(net) + ' 元按你持股 ' + Math.round(equity * 100) + '% 分得 ' + U.money(share) + ' 元，缴纳清算税费 ' + U.money(tax) + ' 元，实际到账 ' + U.money(toPersonal) + ' 元。'
+        : '，清算后亏空 ' + U.money(-net) + ' 元由你个人承担偿还，债务不因关公司消失。'), true);
     s.biz = null;
     if (s.job && s.job.special === 'biz') s.job = null;
+    return { bizCash: bizCash, severance: severance, net: net, share: share, tax: tax, toPersonal: toPersonal, equity: Math.round(equity * 100) };
   }
+  G.bizClose = bizClose;
 
   /* ---------------- 公司模块：组织架构 / 招聘 / 经营 / 上市 ---------------- */
   function bizHasHR(b) {
@@ -4051,9 +4255,10 @@ function growYear(s) {
     for (var i = 0; i < b.employees.length; i++) {
       if (b.employees[i].id === eid) {
         var e = b.employees.splice(i, 1)[0];
-        var comp = Math.round(U.finite(e.salary, 0) * 0.5);
+        var nY = G.severanceYears(e.months || 0);
+        var comp = Math.round(Math.max(0, U.finite(e.salary, 0)) * (2 * nY + 1)); /* 辞退补偿 2n+1,与玩家被辞退同口径 */
         b.cash = U.finite(b.cash, 0) - comp;
-        addLog(s, 'work', '公司辞退了' + e.name + '（' + e.deptName + e.position + '），支付补偿金 ' + U.money(comp) + ' 元。');
+        addLog(s, 'work', '公司辞退了' + e.name + '（' + e.deptName + e.position + '，在本公司工作 ' + (e.months || 0) + ' 个月，n=' + nY + '），按 2n+1 支付补偿金 ' + U.money(comp) + ' 元。');
         G.toast('已辞退 ' + e.name);
         return;
       }
@@ -4075,6 +4280,11 @@ function growYear(s) {
         bizOp: op.k, res: ''
       };
     });
+    if (!b.partner) opts.push({ t: '招募合伙人', d: '让出15%分红权，换合伙人能力加成（增长/毛利/渠道）', bizOp: 'partner_recruit', res: '' });
+    else {
+      opts.push({ t: '合伙人分工：' + b.partner.name + '（' + b.partner.role + '·关系' + Math.round(b.partner.rel) + '）', d: '合伙人占分红' + b.partner.share + '%，能力' + b.partner.skill + '，分工磨合提升关系与效率', bizOp: 'partner_work', res: '' });
+      opts.push({ t: '回购合伙人份额', d: '按估值回购15%分红权，恢复独资分红', bizOp: 'partner_buyout', res: '' });
+    }
     s.pending = {
       kind: 'choice', cancellable: true, cancelLabel: '取消', eyebrow: '公 司 经 营', title: '今天如何经营公司',
       desc: '公司当前月营收 ¥' + U.money(b.rev) + '，账上现金 ¥' + U.money(b.cash) + '，品牌值 ' + Math.round(b.brand) + '，技术值 ' + Math.round(b.tech) + '。',
@@ -4083,9 +4293,38 @@ function growYear(s) {
     };
   };
 
+  function bizPartnerAct(s, k) {
+    var b = s.biz;
+    if (k === 'partner_recruit') {
+      if (b.partner) { G.toast('已经有合伙人了'); return; }
+      var roles = ['渠道合伙人', '技术合伙人', '运营合伙人', '财务合伙人'];
+      b.partner = { name: G.randomName(U.chance(0.5) ? '男' : '女'), role: U.pick(roles), share: 15, skill: U.int(55, 92), rel: U.int(55, 75), sinceYear: s.date.y };
+      b.brand = Math.min(100, (b.brand || 0) + 4);
+      addLog(s, 'work', b.partner.name + '以' + b.partner.role + '身份加入公司（能力' + b.partner.skill + '），占分红权15%。合伙人带来渠道与能力，增长与毛利获得加成，分红相应让出。', true);
+      G.toast('合伙人' + b.partner.name + '加入', 'good');
+      return;
+    }
+    if (!b.partner) return;
+    if (k === 'partner_work') {
+      b.partner.rel = U.clamp(b.partner.rel + U.int(4, 9), 0, 100);
+      b.growthBoost = Math.min(0.15, (b.growthBoost || 0) + 0.004);
+      s.st.stress = U.clamp(s.st.stress - 3, 0, 100);
+      addLog(s, 'work', '你和合伙人' + b.partner.name + '重新分工磨合（关系' + Math.round(b.partner.rel) + '/100），公司运转更顺了。');
+      return;
+    }
+    if (k === 'partner_buyout') {
+      var price = Math.round(Math.max(50000, U.finite(b.val, 0) * 0.15));
+      if (b.cash < price) { G.toast('公司现金不足以回购（需 ' + U.money(price) + ' 元）', 'bad'); return; }
+      b.cash -= price;
+      addLog(s, 'work', '你以 ' + U.money(price) + ' 元回购合伙人' + b.partner.name + '的15%分红权，好聚好散，恢复独资分红。', true);
+      b.partner = null;
+    }
+  }
+  G.bizPartnerAct = bizPartnerAct;
   function bizOpEffect(s, k) {
     var b = s.biz;
     if (!b) return;
+    if (k === 'partner_recruit' || k === 'partner_work' || k === 'partner_buyout') { bizPartnerAct(s, k); return; }
     var op = G.bizOp(k);
     if (!op) return;
     if (b.lastOps[k] != null && b.months - b.lastOps[k] < op.cd) {
@@ -4113,10 +4352,12 @@ function growYear(s) {
       addLog(s, 'work', '公司加大研发投入 ' + U.money(cost) + ' 元，产品竞争力提升：毛利率上限 +' + (bonus * 100).toFixed(1) + '%，技术值升至 ' + Math.round(b.tech) + '。', true);
       G.toast('产品升级完成', 'good');
     } else if (k === 'marketing') {
-      var mboost = U.rand(0.04, 0.10) * (0.22 + 0.78 * bizSaturation(b));
+      b.mktFatigue = U.finite(b.mktFatigue, 0);
+      var mboost = U.rand(0.04, 0.10) * (0.22 + 0.78 * bizSaturation(b)) / (1 + b.mktFatigue * 0.55); /* 营销边际递减 */
+      b.mktFatigue += 1;
       b.rev = Math.min(Math.round(bizRevCap(b) * 1.05), Math.round(b.rev * (1 + mboost)));
       b.brand = Math.min(100, (b.brand || 0) + U.int(4, 10));
-      addLog(s, 'work', '公司投入 ' + U.money(cost) + ' 元做市场投放，品牌值升至 ' + Math.round(b.brand) + '，月营收增长 ' + Math.round(mboost * 100) + '%。', true);
+      addLog(s, 'work', '公司投入 ' + U.money(cost) + ' 元做市场投放，品牌值升至 ' + Math.round(b.brand) + '，月营收增长 ' + Math.round(mboost * 100) + '%（投放疲劳' + b.mktFatigue.toFixed(1) + '，连投递减，停投逐月恢复）。', true);
       G.toast('市场投放带来营收增长', 'good');
     } else if (k === 'subsidy') {
       var succ = U.chance(U.clamp(0.52 + s.st.rep / 200 + s.attrs.eq / 350 + b.stage * 0.06, 0.25, 0.93) /* v9 补贴成功率上调 */);
@@ -4237,13 +4478,20 @@ function growYear(s) {
     var s = G.state;
     if (!s || s.dead) return;
     if (s.marriage) { G.toast('你已婚，不能再进相亲市场。'); return; }
+    if (ensureLife(s).romance.cand) { G.toast('你正在和' + ensureLife(s).romance.cand.name + '交往，先处理好这段感情。'); return; }
     if (s.age < G.marryAge(s)) {
       G.toast('未到法定婚龄（' + (s.gender === '女' ? '女20' : '男22') + '周岁）。', 'bad');
       return;
     }
+    var vEnd = ensureV4(s);
+    var gapNeed = vEnd.lastMarriageEndType === 'widowed' ? 6 : 12;
+    if (vEnd.lastMarriageEndMonth && monthKeyOf(s) - vEnd.lastMarriageEndMonth < gapNeed) {
+      G.toast('上一段婚姻刚结束不久，先调整一段时间再相亲吧（还需 ' + (gapNeed - (monthKeyOf(s) - vEnd.lastMarriageEndMonth)) + ' 个月）。', 'bad');
+      return;
+    }
     s.pending = {
       kind: 'market', eyebrow: '相 亲 市 场', title: '相亲市场',
-      desc: '根据你的条件（年龄、所在地、学历、收入、资产、魅力、情商）为你推荐了 4 位对象。可先「约见」加深了解，再「提亲」；也可以花费 200 元「换一批」。注意：' +
+      desc: '根据你的条件（年龄、所在地、学历、收入、资产、魅力、情商）为你推荐了 4 位对象。可先「约见」加深了解，再「表白交往」进入恋爱期（约会→确定关系→见家长→订婚→结婚，不再相亲当天领证）；也可以花费 200 元「换一批」。注意：' +
         (s.gender === '男' ? '你作为男方，结婚需向女方支付彩礼（按女方所在省份习俗）。' : '你作为女方，相亲对象均为男性；结婚时男方需按习俗向你给付彩礼。'),
       round: 1, source: s.loc.prov, cands: genCandidates(s, 4)
     };
@@ -4268,7 +4516,8 @@ function growYear(s) {
     if (s.st.money < 200) { G.toast('余额不足 200 元，约见需要 200 元。', 'bad'); return; }
     s.st.money -= 200;
     c.looked = true;
-    c.chance = U.clamp(c.chance + 0.14 + (s.attrs.eq > 60 ? 0.05 : 0), 0.08, 0.96);
+    c.meetBoost = Math.min(0.19, (c.meetBoost || 0) + 0.14 + (s.attrs.eq > 60 ? 0.05 : 0)); /* 约见加成封顶，提亲时叠加不被重算清零 */
+    c.chance = U.clamp(proposeChance(s, c) + c.meetBoost, 0.08, 0.96);
     addLog(s, 'family', '你与' + c.name + '约见了一次，聊得' + (c.chance >= 0.5 ? '还算投缘' : '有些拘谨') + '，提亲成功率提升至 ' + Math.round(c.chance * 100) + '%。');
     G.toast('约见了' + c.name + '，了解加深');
   };
@@ -4283,58 +4532,26 @@ function growYear(s) {
     if (!p || p.kind !== 'market') return { ok: false };
     var c = p.cands[i];
     if (!c) return { ok: false };
-    c.chance = proposeChance(s, c);
+    var vHist = ensureV4(s);
+    var sameRecent = vHist.spouseHistory.some(function (h) { return h.name === c.name && monthKeyOf(s) - h.endMonth < 60; });
+    if (sameRecent) {
+      G.toast('你与' + c.name + '此前有过婚姻，短期内不能与同一人重复结婚套取彩礼。', 'bad');
+      p.cands.splice(i, 1);
+      if (!p.cands.length) s.pending = null;
+      return { ok: false, samePerson: true };
+    }
+    c.chance = U.clamp(proposeChance(s, c) + (c.meetBoost || 0), 0.02, 0.96); /* 基础成功率重算 + 约见加成保留 */
     if (Math.random() > c.chance) {
-      addLog(s, 'family', '你向' + c.name + '提亲，被对方婉拒了。');
-      G.toast(c.name + '婉拒了你的提亲', 'bad');
+      addLog(s, 'family', '你向' + c.name + '表白交往，被对方婉拒了。');
+      G.toast(c.name + '婉拒了你的表白', 'bad');
       p.cands.splice(i, 1);
       if (!p.cands.length) s.pending = null;
       return { ok: false };
     }
-    /* 提亲成功 → 彩礼结算 */
-    var bp = Math.round(c.bridePrice * 10000);
-    var loaned = 0;
-    if (s.gender === '男') {
-      if (s.st.money < bp) {
-        var short = bp - Math.max(0, s.st.money);
-        var amt = Math.ceil(short / 10000) * 10000;
-        var r = G.fin.takeLoan(s, 'consumer', amt, amt > 150000 ? 5 : 3, '彩礼消费贷');
-        if (!r.ok) {
-          addLog(s, 'family', '你向' + c.name + '提亲，但' + c.name + '父母坚持彩礼 ' + U.money(bp) + ' 元，你凑不齐，只能作罢。', true);
-          G.toast('彩礼不足：' + r.msg, 'bad');
-          p.cands.splice(i, 1);
-          if (!p.cands.length) s.pending = null;
-          return { ok: false, insufficient: true };
-        }
-        loaned = amt;
-        addLog(s, 'family', '为凑齐彩礼，你向银行申请了' + U.money(amt) + '元消费贷。');
-      }
-      s.st.money -= bp;
-    } else {
-      /* 玩家为女性：男方按习俗向玩家给付彩礼 */
-      s.st.money += bp;
-      addLog(s, 'family', c.name + '（男方）按' + c.province + '习俗向你给付彩礼 ' + U.money(bp) + ' 元，彩礼已存入你的个人账户。', true);
-    }
-    var wedding = Math.round(50000 * (s.loc.tier <= 2 ? 1.5 : 1));
-    if (s.gender === '男') s.st.money -= wedding; /* 女方玩家：婚礼由男方承担，彩礼全额归玩家 */
-    s.marriage = {
-      name: c.name, age: c.age, gender: c.gender, job: c.job, edu: c.edu, income: c.income,
-      cha: c.cha, eq: c.eq, mor: c.mor, family: c.family, famDetail: c.famDetail || '',
-      houseDesc: c.houseDesc || '', carDesc: c.carDesc || '',
-      rel: Math.round(U.clamp(62 + ((c.eq || 55) + (c.mor || 55) - 100) * 0.08, 55, 78)), /* v10 初始感情差异化 */
-      compat: Math.round(U.clamp(((c.eq || 55) + (c.mor || 55) - s.attrs.eq - s.attrs.mor) * 0.12 + U.rand(-6, 6), -10, 10)), /* v10 相容性 */
-      marryYear: s.date.y, province: c.province, city: c.city,
-      bridePrice: bp, brideCustom: c.brideNote, wealth: 0, source: '相亲市场'
-    };
-    s.partner = null;
+    /* 表白成功 → 进入恋爱期，不再相亲当天结婚；彩礼婚礼在订婚后结算。
+       成功率口径不变：基础重算 + 约见加成保留。 */
     s.pending = null;
-    ensureV4(s).marriages++;
-    ensureV4(s).lastSpouseName = c.name;
-    addLog(s, 'family', '你和' + c.name + '（' + c.age + '岁 · ' + c.job + ' · ' + c.edu + (c.houseDesc ? ' · ' + c.houseDesc : '') + '）结婚了。' +
-      (s.gender === '男' ? '按' + c.province + '习俗支付彩礼 ' + U.money(bp) + ' 元，' + (loaned ? '其中部分来自银行贷款，' : '') : '男方按' + c.province + '习俗给付你彩礼 ' + U.money(bp) + ' 元，') +
-      '婚礼花费 ' + U.money(wedding) + ' 元' + (s.gender === '女' ? '（由男方承担）' : '') + '。', true);
-    s.jobHistory.push({ year: s.date.y, text: '与' + c.name + '结婚（彩礼' + U.money(bp) + '）' });
-    return { ok: true, bridePrice: bp };
+    return startRomance(s, c, '相亲市场');
   };
 
   G.haveChild = function () {
@@ -4368,6 +4585,7 @@ function growYear(s) {
     });
     s.st.money -= 30000;
     s.st.stress += 8;
+    legacyPrompt(s, '孩子出生');
     addLog(s, 'family', '你们的孩子出生了，取名' + s.children[s.children.length - 1].name + '，天生' + tl.n + '天赋。', true);
   };
 
@@ -4483,8 +4701,10 @@ function growYear(s) {
     for (var i = 0; i < s.children.length; i++) {
       var c = s.children[i];
       var age = c.age;
-      if (!MS[age] || c.milestones[MS[age].key]) continue;
-      var def = MS[age];
+      /* 22岁择业允许22-24岁补触发：当年有其他弹窗占位时不被时序吞掉 */
+      var msAge = MS[age] ? age : (age > 22 && age <= 24 && !c.milestones['择业'] ? 22 : null);
+      if (!msAge || c.milestones[MS[msAge].key]) continue;
+      var def = MS[msAge];
       c.milestones[def.key] = true;
       s.pending = {
         kind: 'choice', eyebrow: '子 女 大 事', title: c.name + ' · ' + def.title,
@@ -4501,7 +4721,16 @@ function growYear(s) {
             ch.talentScore = U.clamp(ch.talentScore + opt.score, 0, 100);
           } else if (opt.score) ch.talentScore = U.clamp(ch.talentScore + opt.score, 0, 100);
           ch.bond = U.clamp(ch.bond + (opt.bond || 0), 0, 100);
-          if (opt.path) ch.futurePath = opt.path;
+          if (opt.path) {
+            ch.futurePath = opt.path;
+            /* 选择立即生效：成年人生线按所选方向落职业，不再被年度自动择业抢先随机分配 */
+            if (!ch.adult) ch.adult = { career: '', income: 0, married: false, spouse: '', kids: 0, city: s.loc.city, score: 60, stage: '求学' };
+            if (!ch.adult.career && opt.path !== '考研深造') {
+              ch.adult.career = opt.path === '公务员' ? '公务员' : opt.path === '自主创业' ? '创业者' : '企业白领';
+              ch.adult.income = ch.adult.income || Math.round(U.rand(4500, 9000) * (0.7 + (ch.talentScore || 50) / 100));
+              ch.adult.stage = '就业';
+            } else if (opt.path === '考研深造') ch.adult.stage = '考研深造';
+          }
           if (opt.fx) G.applyFx(s, opt.fx);
           ch.lifeLog = ch.lifeLog || [];
           ch.lifeLog.push(s.date.y + '年：' + def.title + ' → ' + opt.t);
@@ -4513,27 +4742,99 @@ function growYear(s) {
   }
   G.checkChildMilestones = checkChildMilestones;
 
+  /* 婚姻结束记录:再婚间隔/同人重复/彩礼循环限制的依据 */
+  function recordMarriageEnd(s, name, type) {
+    var v = ensureV4(s);
+    v.lastMarriageEndMonth = monthKeyOf(s);
+    v.lastMarriageEndType = type || 'divorce';
+    v.spouseHistory.push({ name: name || '', endMonth: monthKeyOf(s), type: type || 'divorce' });
+    if (v.spouseHistory.length > 20) v.spouseHistory.shift();
+  }
+  G.recordMarriageEnd = recordMarriageEnd;
+
+  /* 婚前财产快照（结婚时记录；旧存档无快照则按婚后共同财产处理并在日志注明） */
+  function premaritalSnapshot(s) {
+    var f = s.finance || {};
+    var stocks = {};
+    for (var code in (f.stocks || {})) stocks[code] = (f.stocks[code] && f.stocks[code].shares) || 0;
+    return {
+      cash: Math.round(s.st.money || 0),
+      houseIds: (f.houses || []).map(function (h) { return h.id; }),
+      carIds: (f.cars || []).map(function (c) { return c.id; }),
+      loanIds: (f.loans || []).map(function (l) { return l.id; }),
+      stocks: stocks,
+      bizEquityValue: s.biz ? G.bizEquityValue(s) : 0,
+      bizFoundedYear: s.biz ? (s.biz.foundedYear || 0) : 0
+    };
+  }
+  G.premaritalSnapshot = premaritalSnapshot;
+
+  /* 离婚分割：夫妻共同财产净额对半分，资产/债务保留在本人名下以现金找平，不重复扣减。
+     共同财产 = 婚后现金增量 + 婚后房产/车辆/股票增量 + 公司股权（婚后创办全额/婚前创办只分增值）
+                - 婚后债务；婚前财产（快照内）不分割。 */
   G.divorce = function () {
     var s = G.state;
     if (!s.marriage) return;
-    var half = Math.max(0, s.st.money * 0.5);
-    s.st.money -= half;
-    /* v10 房产/股票等共同财产一并分割,不再只分现金 */
-    var assetShare = 0;
-    (s.finance.houses || []).forEach(function (h) { assetShare += h.value * 0.5; });
-    if (G.stockValue) assetShare += G.stockValue(s) * 0.5;
-    if (assetShare > 0) {
-      if (s.finance.houses && s.finance.houses.length > 1) s.finance.houses.splice(0, Math.floor(s.finance.houses.length / 2));
-      s.st.money -= Math.round(assetShare * 0.6); /* 折价补偿对方,保留住房 */
+    trackLongestMarriage(s);
+    var m = s.marriage, name = m.name;
+    var pre = m.premarital || null;
+    var marryYear = m.marryYear || 0;
+    var f = s.finance || { houses: [], cars: [], loans: [], stocks: {}, mkt: {} };
+    function isJointAsset(item, preIds) {
+      if (pre && preIds) return preIds.indexOf(item.id) < 0;
+      return !marryYear || (item.buyYear || marryYear) >= marryYear;
     }
-    var name = s.marriage.name;
+    var jointCash = Math.round((s.st.money || 0) - (pre ? pre.cash : 0));
+    var jointHouses = (f.houses || []).filter(function (h) { return isJointAsset(h, pre && pre.houseIds); })
+      .reduce(function (sum, h) { return sum + (h.value || 0); }, 0);
+    var jointCars = (f.cars || []).filter(function (c) { return isJointAsset(c, pre && pre.carIds); })
+      .reduce(function (sum, c) { return sum + (c.value || 0); }, 0);
+    var jointStocks = 0;
+    for (var code in (f.stocks || {})) {
+      var held = (f.stocks[code] && f.stocks[code].shares) || 0;
+      var preShares = pre && pre.stocks ? (pre.stocks[code] || 0) : 0;
+      if (held > preShares) jointStocks += (f.mkt[code] || 0) * (held - preShares);
+    }
+    jointStocks = Math.round(jointStocks);
+    var jointBiz = 0;
+    if (s.biz) {
+      var bizVal = G.bizEquityValue(s);
+      jointBiz = (pre && pre.bizFoundedYear && pre.bizFoundedYear < marryYear)
+        ? Math.max(0, bizVal - (pre.bizEquityValue || 0)) : bizVal;
+    }
+    var jointDebt = (f.loans || []).filter(function (l) {
+      if (pre && pre.loanIds) return pre.loanIds.indexOf(l.id) < 0;
+      return !marryYear || (l.year || marryYear) >= marryYear;
+    }).reduce(function (sum, l) { return sum + (l.balance || 0); }, 0);
+    var jointNet = jointCash + jointHouses + jointCars + jointStocks + jointBiz - jointDebt;
+    var spouseShare = Math.round(jointNet / 2);
+    /* 短期婚姻彩礼返还:婚龄<24个月时,未共同生活消耗的彩礼按比例返还给付方,
+       与共同财产对半叠加后,闪婚闪离套彩礼无利可图(女玩家返还/男玩家获返还) */
+    var marryMk = typeof m.marryMonthKey === 'number' ? m.marryMonthKey : (marryYear ? marryYear * 12 + 1 : monthKeyOf(s));
+    var marriageMonths = Math.max(0, monthKeyOf(s) - marryMk);
+    var brideRefund = 0;
+    if ((m.bridePrice || 0) > 0 && marriageMonths < 24) {
+      brideRefund = Math.round(m.bridePrice * 0.5 * (1 - marriageMonths / 24));
+      if (s.gender === '女') s.st.money = Math.round((s.st.money || 0) - brideRefund);
+      else s.st.money = Math.round((s.st.money || 0) + brideRefund);
+    }
+    s.st.money = Math.round((s.st.money || 0) - spouseShare); /* 现金找平：对方得共同净额一半，本人保留资产与债务 */
     trackPeak(s);
     ensureV4(s).divorces++;
     ensureV4(s).lastSpouseName = name;
+    recordMarriageEnd(s, name, 'divorce');
     s.marriage = null;
+    s.affair = null;
     s.flags.divorced = true;
-    s.st.stress += 15;
-    addLog(s, 'family', '你和' + name + '离婚了，现金与共同财产对半分割，元气大伤。', true);
+    s.st.stress = U.clamp(s.st.stress + 15, 0, 100);
+    addLog(s, 'family', '你和' + name + '离婚了。夫妻共同财产净额约 ' + U.money(jointNet) + ' 元（婚后现金增量 ' + U.money(jointCash) +
+      ' + 房产 ' + U.money(jointHouses) + ' + 车辆 ' + U.money(jointCars) + ' + 股票 ' + U.money(jointStocks) +
+      ' + 公司股权 ' + U.money(jointBiz) + ' - 共同债务 ' + U.money(jointDebt) + '），对半分割，对方分得约 ' + U.money(spouseShare) +
+      ' 元以现金找平，房产车辆股票公司与债务保留在你名下' + (pre ? '，婚前财产未分割' : '（旧存档无婚前快照，按共同财产处理）') +
+      (brideRefund ? '。婚姻仅持续 ' + marriageMonths + ' 个月，未共同消耗的彩礼按比例' + (s.gender === '女' ? '返还男方 ' : '由女方返还你 ') + U.money(brideRefund) + ' 元' : '') + '。元气大伤。', true);
+    return { jointNet: jointNet, spouseShare: spouseShare, jointCash: jointCash, jointHouses: jointHouses,
+      jointCars: jointCars, jointStocks: jointStocks, jointBiz: jointBiz, jointDebt: jointDebt,
+      brideRefund: brideRefund, marriageMonths: marriageMonths };
   };
 
   /* ==========================================================
@@ -5270,8 +5571,10 @@ function growYear(s) {
     var posI = job.posI, type = job.orgType || 'gov', lv = job.orgLevel || 2;
     var leading = G.civilIsLeadingPost ? G.civilIsLeadingPost(job) : false;
     if (pi.party !== 'ccp') {
-      if (type === 'democratic') return Math.max(floor, posI >= 5 ? 3 : posI >= 4 ? 2 : posI >= 2 ? 1 : floor);
-      return floor;
+      /* 民主党派成员在任何机关任领导职务都同步党派内身份，不再长期 partyPos=-1；
+         民主党派机关职务映射更高一档 */
+      if (type === 'democratic') return Math.max(floor, posI >= 7 ? 6 : posI >= 5 ? 3 : posI >= 4 ? 2 : posI >= 2 ? 1 : posI >= 0 ? 0 : floor);
+      return Math.max(floor, posI >= 7 ? 3 : posI >= 5 ? 2 : posI >= 3 ? 1 : posI >= 1 ? 0 : floor);
     }
     if (posI >= 9) return type === 'party' ? 9 : (type === 'gov' || type === 'npc' || type === 'cppcc') ? 8 : 7;
     if (posI >= 8) return type === 'party' ? 8 : 7;
@@ -5307,6 +5610,24 @@ function growYear(s) {
     }
     if (pi.partyPos >= 4 && (pi.delegateLevel == null || pi.delegateLevel < 3)) pi.delegateLevel = 3;
     pi.delegate = typeof pi.delegateLevel === 'number' && pi.delegateLevel >= 0; /* v22修复:县代表level=0不能被||吞掉 */
+    /* 总书记/中央主席与现职对齐：当选后职务同步为党中央最高职务，不再党内身份与职务脱钩 */
+    if (pi.partyPos >= 9 && s.job && s.job.special === 'civil' && !s.flags.retired) {
+      var isCcp = pi.party === 'ccp';
+      var topTitle = isCcp ? '中共中央总书记' : ((G.partyByKey(pi.party) || {}).short || '') + '中央主席';
+      if (s.job.posTitle !== topTitle) {
+        s.job.orgType = isCcp ? 'party' : 'democratic';
+        s.job.orgLevel = 5;
+        s.job.org = isCcp ? '中共中央' : ((G.partyByKey(pi.party) || {}).n || '民主党派中央');
+        s.job.posI = Math.max(s.job.posI || 0, 9);
+        s.job.posMonths = s.job.posMonths || 0;
+        s.job.concurrent = [];
+        refreshCivilJob(s.job);
+        s.job.posTitle = topTitle;
+        s.job.rankName = topTitle;
+        if (logIt) addLog(s, 'work', '你当选' + topTitle + '，职务同步调整为' + s.job.org + '·' + topTitle + '，党内身份与职务一致。', true);
+      }
+      if (s.politics) s.politics.leaders[pi.party] = s.name;
+    }
   };
   G.partyPosTitle = function (s, idx) {
     var pi = s && s.partyInfo;
@@ -5448,6 +5769,7 @@ function growYear(s) {
       if (now.kind === 'delegate') {
         pi.delegateLevel = now.delegateLevel; pi.delegate = true;
         if (now.delegateLevel >= 3 && pi.party === 'ccp') pi.partyPos = Math.max(pi.partyPos, 4);
+        if (pi.party !== 'ccp') pi.partyPos = Math.max(pi.partyPos, [0, 1, 2, 4][now.delegateLevel] || 0); /* 民主党派代表逐级同步党内身份 */
         pi.regionTitle = pos.title;
         pi.regionHistory.push({ year: s.date.y, pos: pi.partyPos, title: pos.title, region: reg.path });
         gain = 4 + now.delegateLevel * 3;
@@ -5455,6 +5777,7 @@ function growYear(s) {
         if (G.toast) G.toast('当选' + pos.n + '！', 'good');
       } else {
         pi.partyPos = now.nextIdx; pi.delegateLevel = 3; pi.delegate = true; pi.regionTitle = pos.title;
+        if (G.syncPartyIdentity) G.syncPartyIdentity(s, false); /* 总书记当选即同步职务 */
         pi.regionHistory.push({ year: s.date.y, pos: now.nextIdx, title: pos.title, region: reg.path });
         gain = 4 + now.nextIdx * 2;
         if (pos.isLeader) s.politics.leaders[pi.party] = s.name;
@@ -5503,7 +5826,7 @@ function growYear(s) {
     pol.lastPolicyYear[partyKey] = rec.year;
     var short = p ? p.short : '党派';
     var tail = good ? '群众反响良好，满意度与公信力上升。' : bad ? '政策落实不佳，群众不满，满意度与公信力下降。' : '社会反响较为平淡。';
-    if (rec.byPlayer || partyKey === pol.ruling || bad) {
+    if (!opt.quietLog && (rec.byPlayer || bad || (partyKey === pol.ruling && s.date.y % 3 === 0))) {
       addLog(s, 'event', (rec.byPlayer ? '你代表' + short : short) + '在' + rec.region + '发布政策「' + ag.n + '」（质量 ' + q + ' 分）：' + tail, !!rec.byPlayer);
     }
     return rec;
@@ -5511,8 +5834,13 @@ function growYear(s) {
 
   function yearlyAutoPolicies(s) {
     var pol = s.politics;
-    G.PARTIES.forEach(function (p) {
+    /* 降频:执政党每年发布,其他党派每三年轮换发布一次,不再九党同年刷屏;
+       玩家本人有发布资格时,本党当年留给玩家亲自发布,不被自动政策占满 */
+    var playerParty = (isPartyMember(s) && G.policyScopeOf && G.policyScopeOf(s)) ? s.partyInfo.party : null;
+    G.PARTIES.forEach(function (p, idx) {
       if (pol.lastPolicyYear[p.k] === s.date.y) return;
+      if (p.k === playerParty) return;
+      if (p.k !== pol.ruling && (idx + s.date.y) % 3 !== 0) return;
       var ag = U.pick(G.POLICY_AGENDA);
       var q = ag.base + U.rand(-ag.risk, ag.risk) + ((pol.cred[p.k] || 60) - 55) * 0.08 + (pol.approval[p.k] || 5) * 0.04;
       if (pol.leaders[p.k] === s.name) q += 4;
@@ -5742,9 +6070,11 @@ function growYear(s) {
       s.finance.houses = [];
       s.finance.cars = [];
       s.finance.stocks = {};
+      trackLongestMarriage(s);
       trackPeak(s);
       ensureV4(s).divorces++;
       ensureV4(s).lastSpouseName = spouseName;
+      recordMarriageEnd(s, spouseName, 'divorce');
       s.marriage = null;
       s.affair = null;
       s.st.stress = U.clamp(s.st.stress + 30, 0, 100);
@@ -5764,9 +6094,11 @@ function growYear(s) {
         if (G.toast) G.toast('你原谅了配偶这一次，感情大受打击', 'bad');
         return;
       }
+      trackLongestMarriage(s);
       trackPeak(s);
       v4e.divorces++;
       v4e.lastSpouseName = spouseName;
+      recordMarriageEnd(s, spouseName, 'divorce');
       s.marriage = null;
       s.st.stress = U.clamp(s.st.stress + 12, 0, 100);
       s.flags.divorced = true;
@@ -5796,7 +6128,8 @@ function growYear(s) {
     var other = who === 'father' ? s.fam.mother : s.fam.father;
     var otherAlive = !!(other && other.alive);
     if (typeof s.fam.estateLeft !== 'number') s.fam.estateLeft = Math.max(0, s.fam.wealth || 0);
-    var estate = Math.round(s.fam.estateLeft * (otherAlive ? 0.5 : 1));
+    var sibN = (s.fam.siblings || []).length;
+    var estate = Math.round(s.fam.estateLeft * (otherAlive ? 0.5 : 1) / (1 + sibN)); /* 批次5 遗产与兄弟姐妹均分 */
     if (estate <= 0) return;
     s.fam.estateLeft = Math.max(0, s.fam.estateLeft - estate);
     var tax = G.inheritanceTax(estate);
@@ -5806,6 +6139,46 @@ function growYear(s) {
     addLog(s, 'family', (who === 'father' ? '父亲' : '母亲') + '去世，留下遗产约 ' + U.money(estate) + ' 元。你依法缴纳继承税 ' + U.money(tax) + ' 元（10%—30% 超额累进），实际继承 ' + U.money(net) + ' 元，已存入个人账户。', true);
   }
   G.inheritFromParent = inheritFromParent;
+
+  /* 遗产份额归一化：不存在的受益人（无配偶/无子女）份额归剩余受益人，绝不蒸发；
+     无遗嘱配偶与子女均分（第一顺序继承人），无子女配偶可全额继承（捐赠份额除外）。 */
+  G.estateShares = function (prev) {
+    var pv = ensureV4(prev);
+    var nKids = (prev.children || []).length;
+    var hasSpouse = !!prev.marriage;
+    var spouse = 0, childrenTotal = 0, donate = 0, perChild = [], grandchildren = 0;
+    var nGrand = (prev.children || []).reduce(function (a, c) { return a + ((c.adult && c.adult.kids) || 0); }, 0);
+    if (pv.will) {
+      spouse = Math.max(0, (pv.will.spouse || 0) / 100);
+      childrenTotal = Math.max(0, (pv.will.children || 0) / 100);
+      donate = Math.max(0, (pv.will.donate || 0) / 100);
+      grandchildren = Math.max(0, (pv.will.grandchildren || 0) / 100);
+      if (!nGrand && grandchildren > 0) { if (nKids) childrenTotal += grandchildren; else if (hasSpouse) spouse += grandchildren; else donate += grandchildren; grandchildren = 0; }
+      if (!hasSpouse && spouse > 0) { if (nKids) childrenTotal += spouse; else donate += spouse; spouse = 0; }
+      if (!nKids && childrenTotal > 0) { if (hasSpouse) spouse += childrenTotal; else donate += childrenTotal; childrenTotal = 0; }
+      var total = spouse + childrenTotal + donate + grandchildren;
+      if (total <= 0) { donate = 1; total = 1; }
+      spouse /= total; childrenTotal /= total; donate /= total; grandchildren /= total;
+      if (nKids) {
+        if (pv.will.favoredIdx >= 0 && pv.will.favoredIdx < nKids && nKids > 1) {
+          var fav = Math.min(childrenTotal, 0.50);
+          var rest = (childrenTotal - fav) / (nKids - 1);
+          for (var i = 0; i < nKids; i++) perChild.push(i === pv.will.favoredIdx ? fav : rest);
+        } else {
+          for (var j = 0; j < nKids; j++) perChild.push(childrenTotal / nKids);
+        }
+      }
+    } else {
+      var heirs = nKids + (hasSpouse ? 1 : 0);
+      if (!heirs) donate = 1;
+      else {
+        spouse = hasSpouse ? 1 / heirs : 0;
+        childrenTotal = nKids / heirs;
+        for (var k = 0; k < nKids; k++) perChild.push(1 / heirs);
+      }
+    }
+    return { spouse: spouse, childrenTotal: childrenTotal, donate: donate, grandchildren: grandchildren, perChild: perChild, hasSpouse: hasSpouse, nKids: nKids, nGrand: nGrand };
+  };
 
   /* ==========================================================
      世代传承：继承子女继续游玩
@@ -5838,17 +6211,11 @@ function growYear(s) {
     ns.fam.mother.alive = prev.gender !== '女';
     /* 继承遗产并缴纳继承税：有遗嘱按遗嘱分配（捐赠/配偶份额不归子女），
        无遗嘱多子女均分；被选中的孩子只拿到自己那一份 */
-    var estateAll = Math.max(0, G.netWorth(prev));
+    var estateAll = Math.max(0, G.netWorth(prev)); /* 含公司股权估值，带公司去世不蒸发 */
     var pv = ensureV4(prev);
     var nKids = Math.max(1, prev.children.length);
-    var shareRatio;
-    if (pv.will) {
-      if (pv.will.favoredIdx === idx) shareRatio = 0.50;
-      else if (pv.will.favoredIdx >= 0) shareRatio = Math.max(0, (pv.will.children - 50) / 100) / Math.max(1, nKids - 1);
-      else shareRatio = (pv.will.children / 100) / nKids;
-    } else {
-      shareRatio = 1 / nKids;
-    }
+    var shares = G.estateShares(prev);
+    var shareRatio = shares.perChild[idx] || 0;
     var estate = Math.round(estateAll * shareRatio);
     var tax = G.inheritanceTax(estate);
     var net = estate - tax;
@@ -5883,16 +6250,68 @@ function growYear(s) {
     ns.pending = null;
     ns.dead = false;
     addLog(ns, 'family', '你以' + c.name + '（' + ns.age + '岁）的身份继续' + prev.name + '未能走完的人生。' + prev.name + '享年' + prev.age + '岁，留下遗产约 ' + U.money(estateAll) + ' 元' +
-      (pv.will ? '，按遗嘱「' + pv.will.label + '」分配（捐赠' + pv.will.donate + '%、配偶' + pv.will.spouse + '%、子女共' + pv.will.children + '%）' : (nKids > 1 ? '，由' + nKids + '名子女均分' : '')) +
+      (prev.biz ? '（含公司股权估值约 ' + U.money(Math.max(0, G.bizEquityValue(prev))) + ' 元）' : '') +
+      (pv.will ? '，按遗嘱「' + pv.will.label + '」分配（实际份额：捐赠' + Math.round(shares.donate * 100) + '%、配偶' + Math.round(shares.spouse * 100) + '%、子女共' + Math.round(shares.childrenTotal * 100) + '%、孙辈共' + Math.round((shares.grandchildren || 0) * 100) + '%，不存在的受益人份额已归剩余受益人）'
+               : '，无遗嘱由' + (shares.hasSpouse ? '配偶与' : '') + nKids + '名子女均分') +
       '，你分得约 ' + U.money(estate) + ' 元，缴纳继承税 ' + U.money(tax) + ' 元后实际继承 ' + U.money(net) + ' 元。', true);
     ns.honors.push({ name: '第' + ns.generation + '代 · 继承' + prev.name + '家业', year: ns.date.y, age: ns.age });
     G.state = ns;
     return ns;
   };
 
+  /* 无子女时配偶继承继续游玩：份额按 estateShares（无遗嘱全额，有遗嘱不存在子女份额归配偶） */
+  G.inheritAsSpouse = function (prev) {
+    prev = prev || G.state;
+    if (!prev || !prev.marriage) return null;
+    var sp = prev.marriage;
+    var spAge = Math.max(18, sp.age || prev.age || 40);
+    var ns = G.newGame({
+      gender: sp.gender || (prev.gender === '男' ? '女' : '男'), name: sp.name,
+      birthYear: prev.date.y - spAge,
+      province: prev.loc.prov, city: prev.loc.city, county: prev.loc.county,
+      clsKey: prev.fam.clsKey, structKey: 'both', generation: prev.generation || 1
+    });
+    ns.date = { y: prev.date.y, m: prev.date.m, d: prev.date.d };
+    ns.age = spAge;
+    ns.generation = prev.generation || 1;
+    ns.ancestors = (prev.ancestors || []).concat([{
+      name: prev.name, gender: prev.gender, age: prev.age, year: prev.date.y,
+      job: prev.job ? prev.job.rankName : (prev.biz ? '经营' + prev.biz.typeName : (prev.flags.retired ? '退休' : '无')),
+      estate: Math.max(0, G.netWorth(prev))
+    }]);
+    var estateAll = Math.max(0, G.netWorth(prev));
+    var shares = G.estateShares(prev);
+    var estate = Math.round(estateAll * shares.spouse);
+    var tax = G.inheritanceTax(estate);
+    ns.st.money = estate - tax;
+    ns.social = newSocial();
+    ns.honors = [];
+    ns.children = prev.children || [];
+    ns.marriage = null;
+    ns.edu.degree = sp.edu || '本科'; ns.edu.level = ns.edu.degree; ns.edu.stage = 'none';
+    ns.phase = spAge >= 60 ? 'retired' : 'work';
+    ns.flags.retired = spAge >= 60;
+    ns.flags.decided16 = true; ns.flags.gaokaoDone = true; ns.flags.adult = true;
+    var nv = ensureV4(ns);
+    nv.marriages = 1; nv.widowed = 1; nv.lastSpouseName = prev.name;
+    nv.longestSpouseName = prev.name; nv.maxMarriageYears = marriageYears(prev);
+    ns.pending = null; ns.dead = false;
+    addLog(ns, 'family', '你以配偶' + sp.name + '（' + spAge + '岁）的身份继续人生。' + prev.name + '享年' + prev.age + '岁，留下遗产约 ' + U.money(estateAll) + ' 元' +
+      (prev.biz ? '（含公司股权估值约 ' + U.money(Math.max(0, G.bizEquityValue(prev))) + ' 元）' : '') +
+      '，你作为配偶继承约 ' + U.money(estate) + ' 元（份额 ' + Math.round(shares.spouse * 100) + '%），缴纳继承税 ' + U.money(tax) + ' 元后实际继承 ' + U.money(estate - tax) + ' 元。', true);
+    ns.honors.push({ name: '继承配偶' + prev.name + '家业', year: ns.date.y, age: ns.age });
+    G.state = ns;
+    return ns;
+  };
+
   G.openInheritChoice = function (prev) {
     prev = prev || G.state;
-    if (!prev || !prev.children || !prev.children.length) { if (G.toast) G.toast('没有子女可以继承。'); return; }
+    if (!prev || ((!prev.children || !prev.children.length) && !prev.marriage)) { if (G.toast) G.toast('没有子女或配偶可以继承。'); return; }
+    if (!prev.children || !prev.children.length) {
+      var ns0 = G.inheritAsSpouse(prev);
+      if (G.toast && ns0) G.toast('你继承了配偶 ' + ns0.name + ' 的人生', 'good');
+      return ns0;
+    }
     if (prev.children.length === 1) {
       var ns = G.nextGeneration(prev, 0);
       if (G.toast) G.toast('你继承了子女 ' + ns.name + ' 的人生', 'good');
@@ -5930,7 +6349,7 @@ function growYear(s) {
 
   function monthlyIncome(s) {
     var inc = (s.job && s.job.special !== 'biz' ? s.job.salary : 0) + (s.pension || 0);
-    if (s.biz) inc += Math.max(0, Math.round(s.biz.rev * 0.2));
+    if (s.biz) inc += Math.max(0, Math.round(s.biz.rev * 0.2 * U.clamp(U.finite(s.biz.equity, 100), 0, 100) / 100)); /* 分红口径按持股 */
     return inc;
   }
   G.monthlyIncome = monthlyIncome;
@@ -5944,34 +6363,60 @@ function growYear(s) {
   G.loanMax = loanMax;
 
   var fin = G.fin = {};
+  /* 财务年龄门：未满18周岁不能贷款/买房/买车/炒股（卖出退出不受限） */
+  function finAgeGate(s) {
+    return (s && typeof s.age === 'number' && s.age < 18) ? '未满18周岁，不能办理贷款、购房、购车或股票交易' : '';
+  }
+  G.finAgeGate = finAgeGate;
 
-  fin.addLoan = function (s, type, amount, years, customName) {
+  /* 家庭月收入(偿付能力口径):本人+配偶并入+出租租金 */
+  function householdIncome(s) {
+    var inc = monthlyIncome(s);
+    if (s.marriage) inc += Math.max(0, Math.round((s.marriage.income || 0) * 0.65));
+    ((s.finance && s.finance.houses) || []).forEach(function (h) { if (h.rented) inc += Math.round((h.value || 0) * G.FIN.rentYield / 12); });
+    return inc;
+  }
+  G.householdIncome = householdIncome;
+  G.DEBT_SERVICE_CAP = 0.65; /* 全部月供/家庭月收入上限 */
+
+  fin.addLoan = function (s, type, amount, years, customName, opts) {
+    opts = opts || {};
+    var ageMsg = finAgeGate(s); if (ageMsg) return { ok: false, msg: ageMsg };
     var product = G.LOAN_PRODUCTS[type];
     if (!product) return { ok: false, msg: '未知贷款产品' };
-    amount = Math.round(amount);
+    amount = Math.round(U.finite(amount, 0));
+    years = Math.floor(U.finite(years, 0));
     if (amount <= 0) return { ok: false, msg: '金额无效' };
+    if (years < 1 || years > 30) return { ok: false, msg: '贷款期限无效' };
     if (amount > product.maxAmount) return { ok: false, msg: '超过该产品最高额度 ' + U.money(product.maxAmount) + ' 元' };
     var cs = creditScore(s);
     if (cs < 35) return { ok: false, msg: '信用评分不足（' + Math.round(cs) + '），银行拒绝放贷' };
     if (!s.job && !s.biz && s.age < 60 && s.st.money < amount * 0.5) return { ok: false, msg: '没有稳定收入来源，银行拒绝放贷' };
     if (cs < 55 && amount > loanMax(s, product)) return { ok: false, msg: '超出可贷额度（' + U.money(loanMax(s, product)) + ' 元），请提高信用或减少金额' };
+    if ((type === 'house' || type === 'car') && !opts.payToSeller) return { ok: false, msg: '房贷/车贷由银行直接支付卖方，不能提现到个人账户' };
     var rate = product.rate + (cs < 60 ? 0.015 : cs > 80 ? -0.004 : 0) - (amount >= 300000 ? 0.002 : 0);
     rate = Math.max(0.025, Math.round(rate * 10000) / 10000);
     var months = years * 12;
     var monthly = Math.round(G.monthlyPayment(amount, rate, months));
+    /* 偿付能力审批:全部月供(含存量)不得超过家庭月收入65%;大额现金可作补充偿付证明 */
+    var existMonthly = (s.finance.loans || []).reduce(function (a, l) { return a + U.finite(l.monthly, 0); }, 0);
+    var incomeForDebt = Math.max(householdIncome(s), Math.min(Math.max(0, s.st.money), amount) / 120);
+    if (existMonthly + monthly > incomeForDebt * G.DEBT_SERVICE_CAP) {
+      return { ok: false, msg: '偿付能力不足：月供合计 ¥' + U.money(existMonthly + monthly) + ' 超过家庭月收入 ¥' + U.money(incomeForDebt) + ' 的65%上限，银行拒绝放贷' };
+    }
     var loan = {
       id: 'L' + (s.finance.loanSeq++), type: type, name: customName || product.n,
       rate: rate, principal: amount, balance: amount, monthly: monthly,
       monthsLeft: months, totalMonths: months, year: s.date.y
     };
     s.finance.loans.push(loan);
-    s.st.money += amount;
-    addLog(s, 'family', '你向银行申请了' + loan.name + ' ' + U.money(amount) + ' 元，期限 ' + years + ' 年，年利率 ' + (rate * 100).toFixed(2) + '%，月供 ' + U.money(monthly) + ' 元。', true);
+    if (!opts.payToSeller) s.st.money += amount; /* 按揭本金直付卖方,不进个人现金,杜绝即买即卖套现 */
+    if (!opts.quiet) addLog(s, 'family', '你向银行申请了' + loan.name + ' ' + U.money(amount) + ' 元，期限 ' + years + ' 年，年利率 ' + (rate * 100).toFixed(2) + '%，月供 ' + U.money(monthly) + ' 元' + (opts.payToSeller ? '（贷款由银行直接支付卖方）' : '') + '。', true);
     return { ok: true, loan: loan };
   };
 
-  fin.takeLoan = function (s, type, amount, years, customName) {
-    return fin.addLoan(s, type, amount, years, customName);
+  fin.takeLoan = function (s, type, amount, years, customName, opts) {
+    return fin.addLoan(s, type, amount, years, customName, opts);
   };
 
   G.takeLoan = function (type, amount, years) {
@@ -6000,6 +6445,9 @@ function growYear(s) {
   };
 
   fin.buyStock = function (s, code, lots) {
+    var ageMsg = finAgeGate(s); if (ageMsg) return { ok: false, msg: ageMsg };
+    lots = Math.floor(U.finite(lots, 0));
+    if (lots <= 0) return { ok: false, msg: '买入数量必须为正整数手' }; /* 负手数刷钱拦截 */
     var price = s.finance.mkt[code];
     var st = G.stockByCode(code);
     if (!price || !st) return { ok: false, msg: '股票不存在' };
@@ -6019,6 +6467,8 @@ function growYear(s) {
   };
 
   fin.sellStock = function (s, code, lots) {
+    lots = Math.floor(U.finite(lots, 0));
+    if (lots <= 0) return { ok: false, msg: '卖出数量必须为正整数手' };
     var h = s.finance.stocks[code];
     if (!h || h.shares <= 0) return { ok: false, msg: '你没有持有这只股票' };
     var lotsAvail = Math.floor(h.shares / G.FIN.stockLot);
@@ -6040,25 +6490,29 @@ function growYear(s) {
   };
 
   fin.buyHouse = function (s, area, mode) {
+    var ageMsg = finAgeGate(s); if (ageMsg) return { ok: false, msg: ageMsg };
+    area = U.finite(area, 0);
+    if (area <= 0 || area > 1000) return { ok: false, msg: '购房面积无效' };
     var unit = G.houseUnitPrice(s.loc.tier);
     var total = Math.round(unit * area);
     var tax = Math.round(total * 0.015);
     var down = mode === 'loan' ? Math.round(total * 0.3) : total;
     var need = down + tax;
     if (s.st.money < need) return { ok: false, msg: '首付+税费需 ' + U.money(need) + ' 元，现金不足' };
-    s.st.money -= down + tax;
     var house = {
       id: 'H' + (s.finance.houseSeq++), name: s.loc.city + ' · ' + area + '㎡', city: s.loc.city, tier: s.loc.tier,
       area: area, buyPrice: total, value: total, buyYear: s.date.y, rented: false, loanId: null, rent: Math.round(total * G.FIN.rentYield / 12)
     };
     if (mode === 'loan') {
-      var r = fin.addLoan(s, 'house', total - down, 30, '住房按揭贷款');
-      if (!r.ok) { s.st.money += down + tax; return r; }
+      var r = fin.addLoan(s, 'house', total - down, 30, '住房按揭贷款', { payToSeller: true, quiet: true });
+      if (!r.ok) return r; /* 审批不过不扣首付 */
       house.loanId = r.loan.id;
     }
+    s.st.money -= down + tax;
     s.finance.houses.push(house);
     s.assets.house = s.finance.houses.length;
     s.flags.house = true;
+    legacyPrompt(s, '购置房产');
     addLog(s, 'family', '你在' + s.loc.city + '购买了 ' + area + '㎡ 住房，总价 ' + U.money(total) + ' 元，' +
       (mode === 'loan' ? '首付 ' + U.money(down) + ' 元，贷款 ' + U.money(total - down) + ' 元（30年）' : '全款付清') + '，另付税费 ' + U.money(tax) + ' 元。', true);
     return { ok: true, house: house };
@@ -6098,13 +6552,18 @@ function growYear(s) {
 
   fin.toggleRent = function (s, idx) {
     var h = s.finance.houses[idx];
-    if (!h) return;
+    if (!h) return { ok: false, msg: '房产不存在' };
     h.rented = !h.rented;
-    addLog(s, 'family', h.rented ? '你将' + h.name + '出租，每月租金约 ' + U.money(h.rent) + ' 元。' : '你收回了' + h.name + '，不再出租。');
+    var selfHome = s.finance.houses.some(function (x) { return !x.rented; });
+    addLog(s, 'family', h.rented
+      ? '你将' + h.name + '出租，每月租金约 ' + U.money(h.rent) + ' 元。' + (selfHome ? '' : '这是你唯一的住房，出租后你需另行租房居住并支付房租（自住与出租互斥）。')
+      : '你收回了' + h.name + '，不再出租。');
+    return { ok: true, rented: h.rented, selfOccupied: selfHome };
   };
   G.toggleRent = function (idx) { var s = G.state; if (!s) return; fin.toggleRent(s, idx); };
 
   fin.buyCar = function (s, carId, mode) {
+    var ageMsg = finAgeGate(s); if (ageMsg) return { ok: false, msg: ageMsg };
     var def = null;
     for (var i = 0; i < G.CARS.length; i++) if (G.CARS[i].id === carId) def = G.CARS[i];
     if (!def) return { ok: false, msg: '车型不存在' };
@@ -6112,13 +6571,13 @@ function growYear(s) {
     var down = mode === 'loan' ? Math.round(def.price * 0.3) : def.price;
     var need = down + tax;
     if (s.st.money < need) return { ok: false, msg: '需支付 ' + U.money(need) + ' 元，现金不足' };
-    s.st.money -= need;
     var car = { id: 'C' + (s.finance.carSeq++), name: def.name, level: def.level, buyPrice: def.price, value: Math.round(def.price * 0.86), buyYear: s.date.y, upkeep: def.upkeep, loanId: null };
     if (mode === 'loan') {
-      var r = fin.addLoan(s, 'car', def.price - down, 3, '汽车消费贷');
-      if (!r.ok) { s.st.money += need; return r; }
+      var r = fin.addLoan(s, 'car', def.price - down, 3, '汽车消费贷', { payToSeller: true, quiet: true });
+      if (!r.ok) return r;
       car.loanId = r.loan.id;
     }
+    s.st.money -= need;
     s.finance.cars.push(car);
     s.assets.car = s.finance.cars.length;
     s.st.rep = U.clamp(s.st.rep + (def.price >= 300000 ? 2 : 0.5), -50, 100);
@@ -6152,14 +6611,27 @@ function growYear(s) {
     G.toast(r.ok ? '车辆已出售' : r.msg, r.ok ? 'good' : 'bad');
   };
 
+  G.consumeCooldown = function (s, key) {
+    var item = null;
+    for (var i = 0; i < G.CONSUMPTION.length; i++) if (G.CONSUMPTION[i].k === key) item = G.CONSUMPTION[i];
+    if (!item || !item.cd) return 0;
+    var last = s.finance && s.finance.consumeLast ? s.finance.consumeLast[key] : null;
+    if (last == null) return 0;
+    return Math.max(0, item.cd - (monthKeyOf(s) - last));
+  };
   fin.consume = function (s, key) {
     var item = null;
     for (var i = 0; i < G.CONSUMPTION.length; i++) if (G.CONSUMPTION[i].k === key) item = G.CONSUMPTION[i];
     if (!item) return { ok: false, msg: '消费项目不存在' };
+    var cdLeft = G.consumeCooldown(s, key);
+    if (cdLeft > 0) return { ok: false, cooldown: cdLeft, msg: '「' + item.n + '」效果仍在持续/冷却中，还需 ' + cdLeft + ' 个月才能再次购买（年卡/体检/换新等不能连点叠加）' };
     var cost = Math.round(item.cost * (s.loc.tier <= 2 ? 1.2 : s.loc.tier >= 5 ? 0.8 : 1));
     if (s.st.money < cost) return { ok: false, msg: '现金不足，需要 ' + U.money(cost) + ' 元' };
     s.st.money -= cost;
     applyFx(s, item.fx);
+    if (!s.finance.consumeLast || typeof s.finance.consumeLast !== 'object') s.finance.consumeLast = {};
+    s.finance.consumeLast[key] = monthKeyOf(s);
+    if (!s.finance.consumed || typeof s.finance.consumed !== 'object') s.finance.consumed = {};
     s.finance.consumed[key] = (s.finance.consumed[key] || 0) + 1;
     addLog(s, 'family', '你在「' + item.n + '」上消费了 ' + U.money(cost) + ' 元。' + (item.fx.stress ? '心情舒畅了不少。' : ''));
     return { ok: true, cost: cost };
@@ -6172,6 +6644,13 @@ function growYear(s) {
     G.toast(r.ok ? '已消费 ' + U.money(r.cost) + ' 元' : r.msg, r.ok ? 'good' : 'bad');
   };
 
+  /* 公司股权价值：估值×持股比例，公司负现金（债务）按持股比例扣减；去世/离婚/净资产共用同一口径 */
+  G.bizEquityValue = function (s) {
+    if (!s || !s.biz) return 0;
+    var b = s.biz;
+    var equity = U.clamp(U.finite(b.equity, 100), 0, 100) / 100;
+    return Math.round((Math.max(0, U.finite(b.val, 0)) + Math.min(0, U.finite(b.cash, 0))) * equity);
+  };
   G.netWorth = function (s) {
     if (!s) return 0;
     var v = s.st.money;
@@ -6184,6 +6663,7 @@ function growYear(s) {
     f.cars.forEach(function (c) { v += c.value; });
     f.loans.forEach(function (l) { v -= l.balance; });
     if (s.social) v += (s.social.fund || 0); /* 养老/医疗个人账户不计入可支配净资产，住房公积金计入 */
+    v += G.bizEquityValue(s); /* 公司股权计入净资产/遗产，带公司去世不蒸发 */
     return Math.round(v);
   };
 
@@ -6194,6 +6674,11 @@ function growYear(s) {
     var job = s.job;
     if (job && job.probation) return; /* 试用期未转正，不参与晋升 */
     if (!job) return;
+    if (G.isCadet && G.isCadet(s)) return; /* 军校学员在校不晋升士官/军衔，毕业统一授少尉 */
+    if (job.cat === 'military' && job.id === 'soldier' && job.rankI === 1 && (job.months || 0) >= 12) {
+      offerConscriptChoice(s); /* 期满先抉择，禁止自动晋下士抢先 */
+      return;
+    }
     if (job.special === 'civil') { tryCivilPromote(s, job); return; }
     if (job.special === 'biz') return;
     var ladder = job.ladder;
@@ -6238,23 +6723,32 @@ function growYear(s) {
 
     var next = ladder[job.rankI + 1];
     if (cur.mode === 'auto') {
-      if (U.chance(((job.perf || 70) >= 55 && s.age < 45) ? 0.94 : 0.35)) doPromote(s, job, next); /* v10 躺平/高龄晋升停滞 */
+      /* 批次5 资历晋升看绩效:优秀快、平平慢、躺平停滞 */
+      var pa = (job.perf || 60) >= 80 ? 0.86 : (job.perf || 60) >= 65 ? 0.68 : (job.perf || 60) >= 50 ? 0.42 : 0.16;
+      if (s.age >= 50) pa *= 0.65;
+      if (U.chance(pa)) doPromote(s, job, next);
     } else if (cur.mode === 'exam') {
       job.examPending = true;
       beginQuiz(s, {
-        title: '晋升考试 · ' + next.n, eyebrow: '考 核', cat: cur.exam || 'general', count: 3, pass: 0.66,
+        title: '晋升考试 · ' + next.n, eyebrow: '考 核', cat: cur.exam || 'general', count: 5, pass: 0.6,
+        abilityBonus: G.examAbilityBonus(s, 0),
         cancellable: true, cancelLabel: '暂不参加考核',
         onCancel: function () { job.examPending = false; addLog(s, 'work', '你暂缓参加晋升' + next.n + '的资格考核，明年再考。'); },
-        desc: '晋升' + next.n + '需要通过资格考核，答对 1/3 即可通过（考试难度已整体下调三分之一）。',
+        desc: '晋升' + next.n + '需要通过资格考核，共 5 题正确率达 60% 过线；过线后还有岗位名额竞争，绩效越好名额越稳。',
         onDone: function (r) {
           job.examPending = false;
-          if (r.ok) doPromote(s, job, next);
-          else addLog(s, 'work', '晋升' + next.n + '的考核没有通过，明年再考。');
+          if (!r.ok) { addLog(s, 'work', '晋升' + next.n + '的考核没有通过，明年再考。'); return; }
+          /* 批次5 过线≠晋升:名额竞争,层级越高名额越少 */
+          var quotaP = U.clamp((0.42 + ((job.perf || 60) - 60) / 160 + (s.st.rep || 0) / 600)
+            * Math.max(0.42, 1 - job.rankI * 0.09), 0.12, 0.94);
+          if (U.chance(quotaP)) doPromote(s, job, next);
+          else addLog(s, 'work', '晋升' + next.n + '考核过线，但今年名额被同事拿走，明年再争。');
         }
       });
     } else {
-      var p = 0.16 + s.st.rep / 320 + s.attrs.eq / 420 + (s.attrs.mor > 60 ? 0.05 : 0);
+      var p = 0.06 + s.st.rep / 620 + s.attrs.eq / 760 + ((job.perf || 60) - 60) / 380 + (s.attrs.mor > 60 ? 0.03 : 0); /* 批次5 评审晋升基准下调 */
       if (job.cat === 'military') {
+        p += 0.10; /* 军衔晋升基准不随企业下调,上将通道保持极稀有可达 */
         if (job.milTrack === 'cmd') p += 0.05;
         if (job.milTrack === 'pol') p += 0.025;
         if (job.milTrack === 'insp' && s.st.corr < 20) p += 0.03;
@@ -6266,11 +6760,26 @@ function growYear(s) {
           : [1, 0.97, 0.90, 0.80, 0.62, 0.45, 0.30, 0.16][job.rankI];
         p *= quota != null ? quota : 0.05;
       }
-      if (job.cat !== 'military') p *= 1.6; /* v9 企业职场晋升上调 */
-      p *= Math.max(0.12, 1 - job.rankI * 0.055);
+      if (job.cat !== 'military') {
+        /* 批次5 名额竞争随层级递减:越往上坑越少,登顶不再人人有份 */
+        var quota = [1, 0.82, 0.60, 0.42, 0.30, 0.20, 0.13, 0.09][job.rankI];
+        p *= quota != null ? quota : 0.10;
+        if (job.cat === 'public' && job.rankI >= 3) p *= 0.55; /* 事业单位高级职称名额(副高/正高)稀缺 */
+        if (job.cat === 'public' && job.rankI >= 4) p *= 0.6;
+        if (['actor', 'singer', 'streamer', 'athlete'].indexOf(job.id) >= 0) {
+          /* 明星靠魅力/天赋吃饭:魅力平平者很难登顶,一线名额极少 */
+          p *= U.clamp((s.attrs.cha - 32) / 48, 0.06, 1.2);
+          if (job.rankI >= ladder.length - 2) p *= s.attrs.cha >= 72 ? 0.55 : 0.22;
+        }
+        if ((job.perf || 60) < 50) p *= 0.4;
+        if ((job.perf || 60) >= 85) p *= 1.45;
+        if (s.age >= 48 && job.cat !== 'public') p *= 0.6; /* 企业高龄晋升窗口收窄(职称可晚评) */
+        if (s.age >= 57 && job.cat !== 'public') p *= 0.6;
+      }
+      p *= Math.max(0.12, 1 - job.rankI * 0.04);
       /* v8 高级军衔取消3%概率下限,否则上将概率被下限灌水 */
       var pFloor = (job.cat === 'military' && job.special === 'officer' && job.rankI >= 6) ? 0.001 : 0.03;
-      if (U.chance(U.clamp(p, pFloor, 0.65))) doPromote(s, job, next);
+      if (U.chance(U.clamp(p, pFloor, 0.55))) doPromote(s, job, next);
     }
   }
 
@@ -6288,7 +6797,7 @@ function growYear(s) {
       job.salary = Math.round(next.pay * G.wageFactor(s.loc.tier));
     }
     /* 晋升绝不降薪：职级表算出的新薪若低于现薪，至少在现薪基础上上浮 5% */
-    if (oldSalary > 0) job.salary = Math.max(job.salary, Math.round(oldSalary * 1.05));
+    if (oldSalary > 0) job.salary = Math.max(job.salary, Math.round(oldSalary * 1.02)); /* 批次5 保底上浮2%,抑制工资通胀 */
     job.leader = isLeaderTitle(next.n);
     addLog(s, 'work', '你晋升为' + job.rankName + '，月薪 ' + U.money(job.salary) + ' 元。', true);
     s.jobHistory.push({ year: s.date.y, text: '晋升：' + job.rankName });
@@ -6311,14 +6820,17 @@ function growYear(s) {
     if (s.phase !== 'college' && s.phase !== 'grad') return 0;
     if (s.fam && s.fam.structKey === 'orphan') return Math.round(cost * 0.5);
     var inc = (s.fam && s.fam.income) || 0;
-    var ratio = inc >= 400000 ? 0.9 : inc >= 150000 ? 0.75 : inc >= 60000 ? 0.55 : 0.3;
-    return Math.round(cost * ratio);
+    /* 批次5 出身差异:富裕家庭生活费全额+零花,贫困家庭助学金兜底但覆盖不足一半 */
+    var ratio = inc >= 400000 ? 1.15 : inc >= 150000 ? 0.85 : inc >= 60000 ? 0.6 : inc >= 30000 ? 0.42 : 0.3;
+    var aid = inc < 30000 ? Math.round(cost * 0.18) : 0; /* 国家助学金 */
+    return Math.round(cost * ratio) + aid;
   };
 
   /* ==========================================================
      月度结算
      ========================================================== */
   function monthlySettle(s) {
+    s.st.money = U.finite(s.st.money, 0); /* NaN 现金先清洗,不毒化全账 */
     var cost = G.livingCost(s.loc.tier);
     if (!s.social) s.social = newSocial();
     var income = s.pension || 0;
@@ -6373,7 +6885,7 @@ function growYear(s) {
     }
     /* ---- 夫妻共同财产：婚后配偶收入并入家庭账户 ---- */
     if (s.marriage) {
-      var spInc = Math.max(0, Math.round((s.marriage.income || 0) * 0.65)); /* v10 配偶并入下调,家庭储蓄率校准 */ /* 配偶收入扣社保个税后并入 */
+      var spInc = Math.max(0, Math.round((s.marriage.income || 0) * 0.58)); /* 批次5 配偶收入部分留作其个人/父母支出 */ /* 配偶收入扣社保个税后并入 */
       if (spInc > 0) {
         income += spInc;
         s.marriage.jointTotal = (s.marriage.jointTotal || 0) + spInc;
@@ -6396,9 +6908,9 @@ function growYear(s) {
     }
     /* 存款边际收益递减：100万内1.5%，100万-1000万0.8%，1000万以上0.3%（年化） */
     var cashPos = Math.max(0, s.st.money);
-    var interest = Math.round((Math.min(cashPos, 1000000) * 0.015 +
-      Math.min(Math.max(cashPos - 1000000, 0), 9000000) * 0.008 +
-      Math.max(cashPos - 10000000, 0) * 0.003) / 12);
+    var interest = Math.round((Math.min(cashPos, 1000000) * 0.011 +
+      Math.min(Math.max(cashPos - 1000000, 0), 9000000) * 0.005 +
+      Math.max(cashPos - 10000000, 0) * 0.002) / 12); /* 批次5 低利率环境 */
     s.st.money += income + interest;
 
     /* ---- 创业经营 ---- */
@@ -6462,12 +6974,12 @@ function growYear(s) {
     if (s.job && s.job.cat === 'military') cost = Math.round(cost * (s.job.id === 'soldier' ? 0.25 : 0.55)); /* 部队包吃住 */
     var familyCost = s.marriage ? cost * 0.65 : 0;
     var childCost = (s.children || []).filter(function (c) { return c.age < 22; }).length * cost * 0.58; /* v10 子女成本真实化 */
-    /* 无房成年人的房租（有房则免租，买房的长期价值在此体现） */
-    if (s.age >= 22 && !G.isStudent(s) && !(s.finance.houses && s.finance.houses.length) && !(s.job && s.job.cat === 'military')) childCost += cost * ({ 1: 1.35, 2: 1.1, 3: 0.92, 4: 0.75, 5: 0.6 }[s.loc.tier] || 0.85); /* v10 房租按城市分档 */
+    /* 无自住房成年人的房租（自住与出租互斥:唯一住房出租后仍需租房,不能双吃） */
+    if (s.age >= 22 && !G.isStudent(s) && !(s.finance.houses || []).some(function (h) { return !h.rented; }) && !(s.job && s.job.cat === 'military')) childCost += cost * ({ 1: 1.35, 2: 1.1, 3: 0.92, 4: 0.75, 5: 0.6 }[s.loc.tier] || 0.85); /* v10 房租按城市分档 */
     /* 富裕家庭生活方式成本：资产越大日常开销越高（边际收益递减的一部分） */
-    if (s.age >= 18 && s.st.money > 1900000) childCost += Math.min(80000, (s.st.money - 1900000) * 0.0035); /* v10 中位守恒 */
+    if (s.age >= 18 && s.st.money > 1200000) childCost += Math.min(150000, (s.st.money - 1200000) * 0.0065); /* 批次5 富裕生活方式成本提前触发 */
     /* v7 消费升级:家庭支出随收入增长,储蓄率不再结构性过高 */
-    if (s.age >= 22 && income > 0) childCost += Math.max(0, income * 0.34 - (cost + familyCost + childCost)) * 0.85; /* v10 中位守恒 */
+    if (s.age >= 22 && income > 0) childCost += Math.max(0, income * 0.47 - (cost + familyCost + childCost)) * 0.88; /* 批次5 消费随收入升级,储蓄率回归现实 */
     if ((s.age < 18 || ['primary', 'junior', 'high', 'vocational', 'tech'].indexOf(s.phase) >= 0) && !s.job && !s.biz && !s.marriage) {
       /* 未成年/基础教育在校：生活开支由家庭账户承担，个人现金不扣成负数 */
       s.fam.childCostTotal = (s.fam.childCostTotal || 0) + cost;
@@ -6494,7 +7006,7 @@ function growYear(s) {
     if (s.attrs.con < 35) hpHit += 0.06;
     if (s.attrs.con > 72) hpHit *= 0.7;
     var hpGain = (s.st.stress < 40 ? 0.5 : s.st.stress < 70 ? 0.32 : 0.15) * (age < 45 ? 1.2 : age < 65 ? 0.8 : 0.5);
-    s.st.hp = U.clamp(s.st.hp - hpHit + hpGain, 0, 100);
+    s.st.hp = (s.flags && s.flags.martyr) ? 0 : U.clamp(s.st.hp - hpHit + hpGain, 0, 100); /* 烈士不回血复活 */
 
     /* ---- 婚外情风险 ---- */
     if (s.affair) {
@@ -6559,6 +7071,17 @@ function growYear(s) {
       }
     }
 
+    /* 批次5 出身差异:父母首付资助——家庭财富决定能否啃老上车,贫困家庭无此选项 */
+    if (!s.flags.parentHouseAid && s.age >= 25 && s.age <= 34 && s.fam && s.fam.father && s.fam.mother
+        && (s.fam.father.alive || s.fam.mother.alive) && !(s.finance.houses || []).length
+        && (s.fam.wealth || 0) >= 600000 && !s.pending) {
+      s.flags.parentHouseAid = true;
+      var aidAmt = Math.round(Math.min(800000, s.fam.wealth * 0.3) / 10000) * 10000;
+      s.fam.wealth -= aidAmt;
+      if (typeof s.fam.estateLeft === 'number') s.fam.estateLeft = Math.max(0, s.fam.estateLeft - aidAmt);
+      s.st.money += aidAmt;
+      addLog(s, 'family', '父母拿出积蓄资助你买房首付 ¥' + U.money(aidAmt) + '（' + (s.fam.clsName || '家庭') + '的底子，很多人没有）。', true);
+    }
     /* ---- 晋升判定 ---- */
     if (s.job && !s.pending) tryPromote(s);
 
@@ -6568,6 +7091,7 @@ function growYear(s) {
     if (s.st.money < -200000) {
       s.st.stress = U.clamp(s.st.stress + 10, 0, 100);
     }
+    lifeMonthly(s); /* 批次3：自媒体/赡养月付/纠纷/保费/子女年度/迁居后果 */
     trackPeak(s);
     if (s.date.m === 1) G.checkAchievements(s);
   }
@@ -6615,6 +7139,11 @@ function growYear(s) {
     });
     b.payrollMonth = payroll;
     b.socialMonth = corpSocial;
+    b.fixedCostMonth = Math.round((2500 + (b.stage || 0) * 6500 + b.employees.length * 600) * (s.loc.tier <= 2 ? 1.7 : s.loc.tier === 3 ? 1.15 : 0.8)); /* 固定成本:房租水电物业 */
+    b.mktFatigue = Math.max(0, U.finite(b.mktFatigue, 0) * 0.82); /* 营销疲劳衰减 */
+    b.empContribution = Math.round(b.employees.reduce(function (a, e) { return a + (e.skill || 60) * Math.max(0, U.finite(e.salary, 0)) * 0.011; }, 0)); /* 员工贡献显性化 */
+    if (b.partner) { staffGrowth += 0.02 * (b.partner.skill / 100); staffMargin += 0.006 * (b.partner.skill / 100); }
+    if (b.successor) staffGrowth += ((b.successorTalent || 60) - 60) / 4000;
 
     /* 增长随市场饱和衰减 + 竞争侵蚀：营收越接近行业天花板，增长越慢甚至倒退 */
     var sat = bizSaturation(b);
@@ -6644,11 +7173,11 @@ function growYear(s) {
     /* 规模越大管理成本越高，毛利率被摊薄 */
     var scaleDrag = b.rev > 100000 ? Math.log(b.rev / 100000) / Math.LN10 * 0.022 : 0;
     var marginNow = U.clamp(t.margin + (b.marginBonus || 0) + staffMargin - scaleDrag + U.rand(-0.10, 0.10), 0.04, 0.52);
-    var profit = Math.round(U.finite(b.rev * marginNow - payroll - corpSocial, 0));
+    var profit = Math.round(U.finite(b.rev * marginNow + (b.empContribution || 0) * 0.35 - payroll - corpSocial - (b.fixedCostMonth || 0), 0)); /* 员工贡献兑现+固定成本扣除 */
     b.totalProfit += profit;
     if (profit >= 0) {
-      /* 创始人分红比例与累进税：利润越大，个人到手边际比例越低 */
-      var personal = Math.round(profit * (b.listed ? 0.22 : 0.28)); /* v7 分红校准 */
+      /* 创始人分红:先按持股比例分配(融资稀释真实影响分红),再按累进税 */
+      var personal = Math.round(profit * (b.listed ? 0.22 : 0.28) * U.clamp(U.finite(b.equity, 100), 0, 100) / 100 * (b.partner ? (1 - b.partner.share / 100) : 1)); /* 合伙人分红让出 */
       var bizTax = Math.round(Math.min(personal, 100000) * 0.20 +
         Math.min(Math.max(personal - 100000, 0), 200000) * 0.35 +
         Math.max(personal - 300000, 0) * 0.45);
@@ -6712,7 +7241,7 @@ function growYear(s) {
         addLog(s, 'family', m.name + '办理了退休，今后每月养老金约 ' + U.money(m.income) + ' 元并入家庭账户。');
       }
       var yrs = marriageYears(s);
-      if (yrs > v.maxMarriageYears) v.maxMarriageYears = yrs;
+      trackLongestMarriage(s);
       var milestones = { 10: '锡婚', 20: '瓷婚', 25: '银婚', 30: '珍珠婚', 40: '红宝石婚', 50: '金婚', 60: '钻石婚' };
       m.annivSeen = m.annivSeen || {};
       if (milestones[yrs] && !m.annivSeen[yrs]) {
@@ -6726,10 +7255,12 @@ function growYear(s) {
       var spDeathP = m.age < 55 ? 0.0012 : m.age < 65 ? 0.004 : m.age < 75 ? 0.012 : m.age < 85 ? 0.035 : m.age < 95 ? 0.09 : 0.18;
       if ((m.mor || 55) > 70) spDeathP *= 0.85;
       if (U.chance(spDeathP)) {
+        trackLongestMarriage(s);
         var spName = m.name, spYrs = yrs;
         trackPeak(s);
         v.widowed++;
         v.lastSpouseName = spName;
+        recordMarriageEnd(s, spName, 'widowed');
         s.marriage = null;
         s.affair = null;
         s.st.stress = U.clamp(s.st.stress + 18, 0, 100);
@@ -6740,15 +7271,8 @@ function growYear(s) {
         if (G.toast) G.toast(spName + '去世了', 'bad');
       }
     }
-    /* ---- 孙辈 ---- */
-    if (s.children && s.children.length && v.grandchildren < s.children.length * 2) {
-      var adultKids = s.children.filter(function (c) { return c.age >= 26; });
-      if (adultKids.length && U.chance(0.16)) {
-        v.grandchildren++;
-        var pk = U.pick(adultKids);
-        addLog(s, 'family', pk.name + '有了孩子，你升级当了' + (s.gender === '男' ? '爷爷/外公' : '奶奶/外婆') + '，家里添了第 ' + v.grandchildren + ' 个孙辈。', true);
-      }
-    }
+    /* ---- 孙辈：单轨计数，出生只在子女成年人生线（已婚才生育）记 adult.kids，这里只同步缓存 ---- */
+    syncGrandchildren(s);
     /* ---- 疾病：与年龄/压力/体质/职业/体检相关 ---- */
     if (s.age >= 35 && !s.dead) {
       var disP = s.age < 50 ? 0.028 : s.age < 65 ? 0.055 : s.age < 80 ? 0.095 : 0.13;
@@ -6768,12 +7292,14 @@ function growYear(s) {
         var cost = sev === 1 ? U.int(5000, 30000) : sev === 2 ? U.int(30000, 120000) : U.int(100000, 420000);
         var hpLoss = sev === 1 ? U.int(4, 8) : sev === 2 ? U.int(10, 18) : U.int(20, 36);
         cost = Math.min(U.finite(cost, 0), Math.max(0, U.finite(s.st.money, 0)) + 200000); /* v10 重病可因病返贫 */
-        s.st.money = U.finite(s.st.money, 0) - cost;
+        var settleD = medicalSettle(s, cost, 'disease', dName, sev); /* 批次3：医保报销+商业保险理赔 */
+        s.st.money = U.finite(s.st.money, 0) - settleD.net;
         s.st.hp = U.clamp(s.st.hp - hpLoss, 0, 100);
         s.st.stress = U.clamp(s.st.stress + sev * 4, 0, 100);
         v.diseases.push({ name: dName, year: s.date.y, age: s.age, sev: sev });
         addLog(s, 'health', '你被确诊' + dName + (sev === 3 ? '，病情较重，住院治疗了很久' : sev === 2 ? '，住院治疗了一段时间' : '，门诊调理中') +
-          '，医疗支出约 ' + U.money(cost) + ' 元，健康下降。', sev >= 2);
+          '，医疗总费用约 ' + U.money(cost) + ' 元' + (settleD.note ? '，' + settleD.note : '（' + settleD.type + '，无报销）') +
+          (settleD.net >= 0 ? '，自付 ¥' + U.money(settleD.net) : '，理赔超出医疗费，净到账 ¥' + U.money(-settleD.net)) + '，健康下降。', sev >= 2);
         if (s.st.hp <= 0) { die(s, (sev >= 3 && !/骨关节炎|腰椎|高血压|脂肪肝|胃溃疡|支气管炎/.test(dName)) ? '因' + dName + '去世' : '因病去世'); return true; }
       }
     }
@@ -6788,9 +7314,15 @@ function growYear(s) {
           U.pick(['交通事故受伤', '工作中意外受伤', '运动时韧带撕裂', '高处坠落受伤']);
         if (U.chance(0.07)) { die(s, '意外事故（' + accName.replace(/受伤|骨折|摔伤|撕裂/g, '') + '）'); return true; }
         var accCost = U.int(8000, 90000);
-        s.st.money -= Math.min(accCost, Math.max(0, s.st.money) + 30000);
+        var accGross = Math.min(accCost, Math.max(0, s.st.money) + 30000);
+        var settleA = medicalSettle(s, accGross, 'accident', accName, 2); /* 批次3：医保+意外险 */
+        s.st.money -= settleA.net;
         s.st.hp = U.clamp(s.st.hp - U.int(8, 20), 0, 100);
-        addLog(s, 'health', '你' + accName + '，治疗康复花了约 ' + U.money(accCost) + ' 元，健康受损。', true);
+        addLog(s, 'health', '你' + accName + '，治疗康复总费用约 ' + U.money(accGross) + ' 元' + (settleA.note ? '，' + settleA.note : '') +
+          (settleA.net >= 0 ? '，自付 ¥' + U.money(settleA.net) : '，理赔净到账 ¥' + U.money(-settleA.net)) + '，健康受损。', true);
+        if (/交通事故/.test(accName) && s.age >= 18 && U.chance(0.65)) {
+          spawnDispute(s, 'traffic', Math.round(accGross * U.rand(0.8, 1.6)), '肇事方及保险公司', '交通事故责任认定对方主责，你的医疗与误工损失可向对方索赔。');
+        }
         if (s.st.hp <= 0) { die(s, '因意外重伤去世'); return true; }
       }
     }
@@ -6836,7 +7368,14 @@ function growYear(s) {
           { t: '报名出发', d: '花费约1万元', fx: { stress: -16, hp: 3, money: -10000 }, res: '山清水秀，你拍了很多照片。' },
           { t: '在家门口转转', d: '不花钱', fx: { stress: -6, hp: 1 }, res: '公园里的花开得正好。' } ] }
       ];
-      var ev = U.pick(retireEvents);
+      var retirePool = retireEvents.filter(function (e) {
+        if (e.title === '子女回家') return (s.children || []).length > 0;
+        return true;
+      });
+      var ev = U.pick(retirePool);
+      if (ev.title === '子女回家' && !syncGrandchildren(s)) {
+        ev = { title: ev.title, desc: ev.desc, opts: ev.opts.filter(function (o) { return !/孙辈/.test(o.t); }) };
+      }
       s.pending = {
         kind: 'choice', eyebrow: '退 休 生 活', title: ev.title, desc: ev.desc,
         options: ev.opts,
@@ -6858,18 +7397,10 @@ function growYear(s) {
 
   /* ---------------- 年度结算 ---------------- */
   function yearlySettle(s) {
+    if (s.flags && s.flags.martyr && !s.dead) { die(s, '因公牺牲（烈士）'); return; }
     if (s.age < 16 && s.phase !== 'work' && s.phase !== 'dropout') growYear(s);
 
-    if (s.fam.father && s.fam.father.alive && U.chance(s.age > 30 ? 0.03 : 0.006)) {
-      s.fam.father.alive = false;
-      addLog(s, 'family', '父亲去世了。', true);
-      inheritFromParent(s, 'father');
-    }
-    if (s.fam.mother && s.fam.mother.alive && U.chance(s.age > 30 ? 0.03 : 0.006)) {
-      s.fam.mother.alive = false;
-      addLog(s, 'family', '母亲去世了。', true);
-      inheritFromParent(s, 'mother');
-    }
+    parentsYearly(s); /* 批次3：父母年龄/健康衰减/疾病/照护链/丧葬/继承 */
 
     (s.children || []).forEach(function (c) { c.age = s.date.y - c.birthYear; });
 
@@ -6926,9 +7457,11 @@ function growYear(s) {
         if (U.chance(layP)) {
           G.snapshotJob(s);
           addLog(s, 'work', '公司经营调整，你被裁员了。' + (s.age >= 45 ? '这个年纪再找工作，明显比年轻时难。' : '你收拾东西离开，准备重新找工作。'), true);
+          var laySalary = s.job.salary || 6000, layCompany = s.job.company || s.job.org || '公司';
           s.job = null; s.phase = 'work';
           s.flags.laidOff = (s.flags.laidOff || 0) + 1;
           s.st.stress = U.clamp(s.st.stress + 12, 0, 100);
+          if (U.chance(0.4)) spawnDispute(s, 'labor', Math.round(laySalary * U.rand(1, 2.5)), layCompany, '公司裁员未依法支付经济补偿。');
         }
       }
     }
@@ -6944,8 +7477,10 @@ function growYear(s) {
 
     if (s.age > 55 && U.chance(0.05)) {
       s.st.hp = U.clamp(s.st.hp - U.int(4, 12), 0, 100);
-      addLog(s, 'health', '身体检查出问题，住院治疗了一段时间。');
-      s.st.money -= U.int(10000, 80000);
+      var hospGross = U.int(10000, 80000);
+      var settleH = medicalSettle(s, hospGross, 'disease', '', 2);
+      s.st.money -= settleH.net;
+      addLog(s, 'health', '身体检查出问题，住院治疗了一段时间，医疗总费用约 ¥' + U.money(hospGross) + (settleH.note ? '，' + settleH.note + '，自付 ¥' + U.money(Math.max(0, settleH.net)) : '（无报销，全自费）') + '。');
     }
 
     /* 成年后运气也有成长途径：每年有机会积累一点好运，并写明变化 */
@@ -6977,8 +7512,13 @@ function growYear(s) {
     }
     /* 子女成长大事：征求父母意见 */
     if (!s.pending && s.children && s.children.length) checkChildMilestones(s);
-    /* 党派势力博弈：其他党派可能发起夺权 */
-    if (!s.pending && s.age >= 18 && U.chance(0.16)) politicsCoup(s);
+    /* 党派势力博弈:只问相关人群(党派成员/体制内),老人/退休/港澳台不表态,五年冷却 */
+    var coupRelevant = isPartyMember(s) || (s.job && (s.job.special === 'civil' || s.job.cat === 'gov' || s.job.cat === 'public'));
+    if (!s.pending && coupRelevant && s.age >= 25 && s.age <= 65 && !s.flags.retired && !G.isHMT(s) &&
+        s.date.y - (ensureV4(s).lastCoupYear || 0) >= 5 && U.chance(0.06)) {
+      ensureV4(s).lastCoupYear = s.date.y;
+      politicsCoup(s);
+    }
 
     if (yearlyV4(s)) return;
     v5Yearly(s);
@@ -7005,6 +7545,7 @@ function growYear(s) {
 
     if (s.age >= 100) return die(s, '寿终正寝');
     if (s.st.hp <= 0) {
+      if (s.flags && s.flags.martyr) return die(s, '因公牺牲（烈士）');
       var lastDis = ensureV4(s).diseases.slice(-1)[0];
       return die(s, (lastDis && lastDis.sev >= 3 && !/骨关节炎|腰椎|高血压|脂肪肝|胃溃疡|支气管炎/.test(lastDis.name)) ? '因' + lastDis.name + '去世' : '因病去世');
     }
@@ -7088,11 +7629,12 @@ function growYear(s) {
     var gl = s.generation || 1;
     /* 遗嘱捐赠结算（评语与继承金额受影响） */
     var donateAmt = 0;
-    if (v.will && nw > 0 && v.will.donate > 0) {
-      donateAmt = Math.round(nw * v.will.donate / 100);
+    var deathShares = G.estateShares(s);
+    if (nw > 0 && deathShares.donate > 0) {
+      donateAmt = Math.round(nw * deathShares.donate);
       v.donated += donateAmt;
-      if (v.will.donate >= 20) s.honors.push({ name: '遗爱人间（捐赠' + U.money(donateAmt) + '元）', year: s.date.y, age: s.age });
-      addLog(s, 'family', '按遗嘱，你的遗产中约 ' + U.money(donateAmt) + ' 元（' + v.will.donate + '%）捐赠给社会公益事业。', true);
+      if (deathShares.donate >= 0.20) s.honors.push({ name: '遗爱人间（捐赠' + U.money(donateAmt) + '元）', year: s.date.y, age: s.age });
+      addLog(s, 'family', '按' + (v.will ? '遗嘱' : '法定继承（无配偶子女）') + '，你的遗产中约 ' + U.money(donateAmt) + ' 元（' + Math.round(deathShares.donate * 100) + '%）捐赠给社会公益事业。', true);
     }
     /* 五维 + 幸福评分 */
     var sc = G.lifeScore(s);
@@ -7101,9 +7643,9 @@ function growYear(s) {
     addLog(s, 'family', '【墓志铭】' + epitaph, true);
     var my = Math.max(marriageYears(s), v.maxMarriageYears || 0);
     var places = [];
-    if (my >= 25) places.push('与' + (s.marriage ? s.marriage.name : v.lastSpouseName) + '相伴' + my + '年' + (my >= 50 ? '（金婚）' : ''));
+    if (my >= 25) places.push('与' + longestSpouseOf(s) + '相伴' + my + '年' + (my >= 50 ? '（金婚）' : ''));
     else if (s.marriage) places.push('与' + s.marriage.name + '相伴到老');
-    else if (v.widowed > 0) places.push('与' + v.lastSpouseName + '相伴' + my + '年后丧偶');
+    else if (v.widowed > 0) places.push('与' + longestSpouseOf(s) + '相伴' + my + '年后丧偶');
     if (s.children.length) places.push('养育子女 ' + s.children.map(function (c) { return c.name; }).join('、'));
     if (v.grandchildren) places.push('孙辈 ' + v.grandchildren + ' 人');
     if (s.biz) places.push('创办/经营' + s.biz.typeName + (s.biz.listed ? '（已上市）' : ''));
@@ -7135,11 +7677,12 @@ function growYear(s) {
         generation: gl, highlights: places,
         party: partyNameOf(s)
       },
-      canInherit: s.children.length > 0,
+      canInherit: s.children.length > 0 || !!s.marriage,
       onClose: function () { }
     };
   }
 
+  G.die = die;
   /* ---------------- 生日与里程碑 ---------------- */
   function onBirthday(s) {
     s.age++;
@@ -7205,6 +7748,7 @@ function growYear(s) {
   G.advance = function (kind) {
     var s = G.state;
     if (!s || s.dead) return;
+    s.st.money = U.finite(s.st.money, 0); /* 异常现金先清洗,弹窗挡住月结也不留 NaN */
     if (s.pending) return;
     var n = { day: 1, ten: 10, month: 30, quarter: 90 }[kind] || 1;
     var interactive = kind === 'day' || kind === 'ten';
@@ -7227,12 +7771,21 @@ function growYear(s) {
       check16(s);
       if (s.dead) break;
       if (s.pending) break;
-      /* 今日事件：随机触发，不是每天都有 */
-      if (interactive && s.age >= 16 && !s.dead && U.chance(0.10)) { /* v7 弹窗减负 */
-        openDaily(s);
+      /* 今日事件:按天/按月推进归一化——每年至多6次、间隔至少40天,
+         按天推进不再比按月推进多刷事件与属性(评分不由推进方式决定) */
+      var dailyP = interactive ? 0.10 : 0.022;
+      if (s.age >= 16 && !s.dead && U.chance(dailyP)) {
+        var vd = ensureV4(s);
+        if (vd.dailyYear !== s.date.y) { vd.dailyYear = s.date.y; vd.dailyCountYear = 0; }
+        if (vd.dailyCountYear < 6 && s.stat.days - vd.lastDailyDay >= 40) {
+          vd.dailyCountYear++;
+          vd.lastDailyDay = s.stat.days;
+          openDaily(s);
+        }
       }
       if (s.pending) break;
     }
+    if (G.autoSave) G.autoSave(s); /* 自动存档:关页/崩溃不丢局(独立槽,不覆盖手动档) */
     return s;
   };
 
@@ -7269,6 +7822,7 @@ function growYear(s) {
     if (s.phase === 'college' && s.edu.semIndex === 0 && !s.flags.collegeStarted) {
       s.flags.collegeStarted = true;
       addLog(s, 'edu', '大学开学了。你拖着行李箱走进' + s.edu.uni + '。', true);
+      campusInit(s);
     }
     if (s.phase === 'high' && !s.edu.track && s.date.y <= (s.edu.stageStart || 0) + 1) {
       beginChoice(s, {
@@ -7305,6 +7859,7 @@ function growYear(s) {
 
   /* v7 基层职业分流:按属性/专业/家庭分流,不再清一色商超督导 */
   function entryJobFor(s, isTech) {
+    if (s.age < 16) return null; /* 未满16周岁禁止就业 */
     var pool = [];
     function add(id, w, company) { pool.push({ id: id, w: Math.max(0.2, w), company: company }); }
     add('factory_worker', 2 + s.attrs.con / 25 + (isTech ? 3 : 0), s.loc.city + '机械厂');
@@ -7336,15 +7891,16 @@ function growYear(s) {
           onPick: function () {
             s.job = entryJobFor(s, isTech);
             s.phase = 'work';
-            addLog(s, 'work', '你入职' + s.job.company + '，' + s.job.name + '。', true);
+            addLog(s, 'work', s.job ? ('你入职' + s.job.company + '，' + s.job.name + '。') : '你未满16周岁，暂不能就业，先继续学习。', true);
           }
         },
         {
           t: '考高职（单招）', d: '有机会拿大专文凭', res: '你报考了高职院校。',
           onPick: function () {
             beginQuiz(s, {
-              title: '高职单招考试', eyebrow: '升 学', cat: 'general', count: 3, pass: 0.6,
-              desc: '文化素质 + 职业技能测试，答对 1/3 可被高职录取（难度已下调三分之一）。',
+              title: '高职单招考试', eyebrow: '升 学', cat: 'general', count: 6, pass: 0.58,
+              abilityBonus: G.examAbilityBonus(s, 0),
+              desc: '文化素质 + 职业技能测试，共 6 题，正确率需达 58% 可被高职录取。',
               onDone: function (r) {
                 if (r.ok) {
                   s.edu.stage = 'college'; s.edu.uni = (s.loc.prov || s.loc.city || '本地') + '职业技术学院';
@@ -7380,6 +7936,7 @@ function growYear(s) {
         {
           t: '自己创业', d: '开个小店', res: '你盘下了一个小门面。',
           onPick: function () {
+            if (s.age < 16) { s.edu.stageStart = s.date.y; s.phase = 'high'; addLog(s, 'edu', '你未满16周岁，不能开店就业，先继续在校学习。', true); return; }
             s.job = makeJob(s, 'self_employed', 0);
             s.job.company = '自营小店'; s.phase = 'work';
             addLog(s, 'work', '你在' + s.loc.city + '开了个小店。', true);
@@ -7406,10 +7963,17 @@ function growYear(s) {
       openEventPending(s, ev, '今 日 事 件');
       return;
     }
-    /* 动态随机生成事件：模板 + 随机场景与人物，避免总是重复同样的几个事件 */
+    /* 动态随机生成事件：模板 + 随机场景与人物;同题3年冷却(拾金不昧不能年年刷) */
     if (G.makeDynamicEvent && U.chance(0.55)) {
       var dev = G.makeDynamicEvent(s);
-      if (dev) { openEventPending(s, dev, '今 日 事 件'); return; }
+      if (dev) {
+        if (!s.eventSeen) s.eventSeen = {};
+        var dynKey = 'dyn_' + dev.title;
+        if (!(s.eventSeen[dynKey] && s.date.y - s.eventSeen[dynKey] < 3)) {
+          s.eventSeen[dynKey] = s.date.y;
+          openEventPending(s, dev, '今 日 事 件'); return;
+        }
+      }
     }
     /* 通用日常事件：按年龄与条件过滤，并避免短时间内重复 */
     function poolFn(useSeen) {
@@ -7426,8 +7990,7 @@ function growYear(s) {
       });
     }
     var dpool = poolFn(true);
-    if (!dpool.length) dpool = poolFn(false);
-    if (!dpool.length) return; /* 没有符合当前年龄与条件的事件就跳过 */
+    if (!dpool.length) return; /* 全部在冷却中就跳过,不回退复用刷同一事件 */
     var d = U.pick(dpool);
     if (!s.eventSeen) s.eventSeen = {};
     s.eventSeen['daily_' + (d.title || '')] = s.date.y;
@@ -7480,7 +8043,7 @@ function growYear(s) {
     var v = ensureV4(s);
     var monthKey = s.date.y * 12 + s.date.m;
     if (monthKey - v.lastRetireMonth < 2) { if (G.toast) G.toast('刚活动过，休息两个月再安排。'); return; }
-    var hasGrand = v.grandchildren > 0 || (s.children || []).some(function (c) { return c.age >= 24; });
+    var hasGrand = syncGrandchildren(s) > 0;
     var opts = [];
     if (hasGrand) opts.push({ t: '带孙子/孙女', d: '天伦之乐 · 花费 ¥3,000，亲子关系提升', k: 'grand', cost: 3000 });
     opts.push({ t: '广场舞 / 太极晨练', d: '免费 · 健康+4，压力下降', k: 'dance' });
@@ -7488,7 +8051,8 @@ function growYear(s) {
     if (s.retireJob || s.biz || (s.stat && s.stat.yearsWorked > 15)) {
       opts.push({ t: '返聘做顾问', d: v.rehireYear === s.date.y ? '今年已返聘过' : '发挥余热 · 一次性收入 3万-8万，略增压力', k: 'rehire' });
     }
-    opts.push({ t: '写回忆录', d: '已完成 ' + v.memoir + '/3 个阶段 · 声誉提升', k: 'memoir' });
+    if (v.memoir < 3) opts.push({ t: '写回忆录', d: '已完成 ' + v.memoir + '/3 个阶段 · 声誉提升', k: 'memoir' });
+    else opts.push({ t: '修订回忆录再版', d: '回忆录已完稿 · 修订润色，放松心情（不再重复发放荣誉/声誉）', k: 'memoir_revise' });
     opts.push({ t: '老年大学', d: '花费 ¥4,000 · 学新东西，结识朋友', k: 'school', cost: 4000 });
     opts.push({ t: '全面体检与养生', d: '花费 ¥3,000 · 健康+5，降低患病风险', k: 'checkup', cost: 3000 });
     opts.push({ t: '社区志愿服务', d: '免费 · 声誉+4', k: 'volunteer' });
@@ -7498,9 +8062,19 @@ function growYear(s) {
       options: opts,
       onPick: function (i, opt) {
         if (opt.k === 'rehire' && v.rehireYear === s.date.y) { if (G.toast) G.toast('今年已经返聘过了。'); return; }
+        /* 分项冷却:同一退休活动不能高频连刷属性/声誉 */
+        var kindCd = { grand: 3, dance: 3, travel: 12, memoir: 6, memoir_revise: 12, school: 6, checkup: 12, volunteer: 3 }[opt.k] || 0;
+        var lastKind = v.retireKindLast[opt.k];
+        if (kindCd && typeof lastKind === 'number' && monthKey - lastKind < kindCd) {
+          if (G.toast) G.toast('这项活动刚安排过不久，还需 ' + (kindCd - (monthKey - lastKind)) + ' 个月，换个活动吧。', 'bad');
+          return;
+        }
+        if (opt.k === 'checkup' && v.lastCheckupYear === s.date.y) { if (G.toast) G.toast('今年已经做过全面体检了，明年再复查。', 'bad'); return; }
         if (opt.cost && s.st.money < opt.cost) { if (G.toast) G.toast('现金不足。', 'bad'); return; }
         if (opt.cost) s.st.money -= opt.cost;
         v.lastRetireMonth = monthKey;
+        v.retireKindLast[opt.k] = monthKey;
+        v.retireKindCount[opt.k] = (v.retireKindCount[opt.k] || 0) + 1;
         v.retireActs++;
         if (opt.k === 'grand') {
           s.st.stress = U.clamp(s.st.stress - 10, 0, 100); s.st.hp = U.clamp(s.st.hp + 1, 0, 100);
@@ -7519,15 +8093,20 @@ function growYear(s) {
           s.st.money += pay; s.st.stress = U.clamp(s.st.stress + 6, 0, 100);
           s.st.rep = U.clamp(s.st.rep + 2, -50, 100);
           addLog(s, 'work', '你被返聘为顾问，发挥余热，获得报酬 ' + U.money(pay) + ' 元。', true);
+        } else if (opt.k === 'memoir_revise') {
+          s.st.stress = U.clamp(s.st.stress - 4, 0, 100);
+          addLog(s, 'event', '你修订了回忆录再版，补了几段年轻时的细节，心里很安宁。');
         } else if (opt.k === 'memoir') {
           v.memoir = Math.min(3, v.memoir + 1);
           s.st.rep = U.clamp(s.st.rep + 3, -50, 100); s.st.stress = U.clamp(s.st.stress - 5, 0, 100);
           if (v.memoir >= 3) {
-            s.honors.push({ name: '回忆录《浮生' + s.age + '年》完稿', year: s.date.y, age: s.age });
+            var honorName = '回忆录《浮生' + s.age + '年》完稿';
+            if (!s.honors.some(function (h) { return /^回忆录《/.test(h.name || ''); })) s.honors.push({ name: honorName, year: s.date.y, age: s.age });
             addLog(s, 'event', '你的回忆录《浮生' + s.age + '年》终于写完了。这一生的故事，有了安放之处。', true);
           } else addLog(s, 'event', '你伏案写回忆录，完成了第 ' + v.memoir + '/3 个阶段。往事一幕幕浮现。');
         } else if (opt.k === 'school') {
-          s.attrs.int = U.clamp(s.attrs.int + 1, 1, 100); s.attrs.eq = U.clamp(s.attrs.eq + 1, 1, 100);
+          var schoolGain = v.retireKindCount.school <= 6 ? 1 : 0.5; /* 长期重复边际递减 */
+          s.attrs.int = U.clamp(s.attrs.int + schoolGain, 1, 100); s.attrs.eq = U.clamp(s.attrs.eq + schoolGain, 1, 100);
           s.st.stress = U.clamp(s.st.stress - 6, 0, 100);
           addLog(s, 'edu', '你在老年大学报了书法/摄影班，活到老学到老。');
         } else if (opt.k === 'checkup') {
@@ -7535,7 +8114,7 @@ function growYear(s) {
           s.st.hp = U.clamp(s.st.hp + 5, 0, 100);
           addLog(s, 'health', '你做了全面体检并按医嘱养生调理，健康状况改善。');
         } else if (opt.k === 'volunteer') {
-          s.st.rep = U.clamp(s.st.rep + 4, -50, 100); s.st.stress = U.clamp(s.st.stress - 5, 0, 100);
+          s.st.rep = U.clamp(s.st.rep + (v.retireKindCount.volunteer <= 10 ? 4 : 2), -50, 100); s.st.stress = U.clamp(s.st.stress - 5, 0, 100);
           addLog(s, 'event', '你参加社区志愿服务，邻里都夸你热心肠。');
         }
         G.checkAchievements(s);
@@ -7592,6 +8171,2169 @@ function growYear(s) {
   };
 
   /* ---------------- 玩家主动行为 ---------------- */
+  /* ==========================================================
+     批次3：新增玩法核心（副业自媒体 / 迁居落户 / 父母赡养 /
+     子女双向金钱流 / 医保保险 / 法律维权）
+     统一状态 s.life，ensureLife 补默认兼容旧存档；
+     月结 lifeMonthly、年结 parentsYearly + 子女年度（2月）钩子。
+     ========================================================== */
+  function lifeDefaults(s) {
+    var loc = (s && s.loc) || { prov: '', city: '', county: '', tier: 3 };
+    return {
+      media: { active: false, niche: '', followers: 0, heat: 0, risk: 0, strikes: 0, throttledUntil: 0, lastPostMonth: -99, months: 0, totalIncome: 0, warnedYear: 0, openedMonth: 0 },
+      move: { hukouProv: loc.prov || '', hukouCity: loc.city || '', hukouTier: loc.tier || 3, settled: true, lastMoveMonth: -99, kidsMode: '', moves: 0 },
+      parents: { father: null, mother: null },
+      ins: { residentYear: 0, policies: {}, totalPremium: 0, totalClaim: 0, totalReimburse: 0, lastSettle: null },
+      legal: { cases: [], seq: 1, totalRecovered: 0, totalPaid: 0, evidenceUntil: 0, lastSpawnMonth: -99 },
+      kidYear: 0, urgeYear: 0, premiumYear: 0,
+      hobby: { items: {}, main: '' },
+      pet: { active: false, name: '', species: '', ageMonths: 0, hp: 0, bond: 0, lastCareMonth: -99, adoptedMonth: 0, ill: false, totalCost: 0 },
+      sport: { items: {}, lastMonth: -99, injuryUntil: 0, races: { best: {}, lastYear: {}, done: [] } },
+      plan: { year: 0, goal: null, doneCount: 0, totalDone: 0, remindedYear: 0 },
+      legacy: { plan: null, gifts: [], giftTotal: 0, bizPlan: '', prompted: {} },
+      aiArc: { lastChoice: null, history: [], echoes: 0, echoHinted: false },
+      childhood: { bond: 70, interest: '', friend: { name: '', rel: 55 }, done: {}, trauma: 0, track: '' },
+      romance: { stage: 0, cand: null, affection: 0, dates: 0, stageMonth: 0, startedMonth: 0, lastDateMonth: -99, familyOk: false, source: '' },
+      campus: { club: { name: '', role: 0, xp: 0 }, roommates: [], gpa: 0, scholarships: 0, intern: { active: false, months: 0, pay: 0, sinceMonth: 0 }, lastClubMonth: -99, lastRoomMonth: -99 },
+      veteran: { adaptUntil: 0, adapt: 0, comrades: [], gatherYear: 0, helpYear: 0, lastTrainMonth: -99, dischargedMonth: 0 },
+      guide: { seen: false, done: {}, quick: false }
+    };
+  }
+  function parentLifeInit(s, who) {
+    var p = s.fam && s.fam[who];
+    if (!p) return null;
+    var offset = who === 'father' ? 29 : 27; /* 固定偏移，不消耗随机流（种子复现稳定） */
+    return {
+      birthYear: (s.born ? s.born.y : s.date.y - s.age) - offset,
+      hp: U.clamp(U.finite(p.hp, 80), 5, 100), bond: 70, care: 'none',
+      supportAmt: 0, lastVisitMonth: monthKeyOf(s), totalPaid: 0, illYear: 0, funeralDone: false
+    };
+  }
+  function ensureLife(s) {
+    if (!s || typeof s !== 'object') return lifeDefaults(s);
+    if (!s.life || typeof s.life !== 'object' || Array.isArray(s.life)) s.life = lifeDefaults(s);
+    var L = s.life, defs = lifeDefaults(s);
+    ['media', 'move', 'parents', 'ins', 'legal', 'hobby', 'pet', 'sport', 'plan', 'legacy', 'aiArc', 'childhood', 'romance', 'campus', 'veteran', 'guide'].forEach(function (k) {
+      if (!L[k] || typeof L[k] !== 'object' || Array.isArray(L[k])) L[k] = defs[k];
+      for (var kk in defs[k]) if (typeof L[k][kk] === 'undefined') L[k][kk] = defs[k][kk];
+    });
+    ['kidYear', 'urgeYear', 'premiumYear'].forEach(function (k) { if (typeof L[k] !== 'number' || !isFinite(L[k])) L[k] = 0; });
+    var m = L.media;
+    m.followers = Math.max(0, U.finite(m.followers, 0));
+    m.heat = U.clamp(U.finite(m.heat, 0), 0, 100);
+    m.risk = U.clamp(U.finite(m.risk, 0), 0, 100);
+    if (!L.ins.policies || typeof L.ins.policies !== 'object' || Array.isArray(L.ins.policies)) L.ins.policies = {};
+    if (!Array.isArray(L.legal.cases)) L.legal.cases = [];
+    if (!L.hobby.items || typeof L.hobby.items !== 'object' || Array.isArray(L.hobby.items)) L.hobby.items = {};
+    if (!L.sport.items || typeof L.sport.items !== 'object' || Array.isArray(L.sport.items)) L.sport.items = {};
+    if (!L.sport.races || typeof L.sport.races !== 'object') L.sport.races = { best: {}, lastYear: {}, done: [] };
+    if (!L.sport.races.best) L.sport.races.best = {};
+    if (!L.sport.races.lastYear) L.sport.races.lastYear = {};
+    if (!Array.isArray(L.sport.races.done)) L.sport.races.done = [];
+    if (!Array.isArray(L.legacy.gifts)) L.legacy.gifts = [];
+    if (!L.legacy.prompted || typeof L.legacy.prompted !== 'object') L.legacy.prompted = {};
+    if (!Array.isArray(L.aiArc.history)) L.aiArc.history = [];
+    if (!L.childhood.done || typeof L.childhood.done !== 'object') L.childhood.done = {};
+    if (!L.childhood.friend || typeof L.childhood.friend !== 'object') L.childhood.friend = { name: '', rel: 55 };
+    if (s.age > 17) [6, 9, 12, 15].forEach(function (a) { if (typeof L.childhood.done[a] === 'undefined') L.childhood.done[a] = true; });
+    if (!L.campus.club || typeof L.campus.club !== 'object') L.campus.club = { name: '', role: 0, xp: 0 };
+    if (!Array.isArray(L.campus.roommates)) L.campus.roommates = [];
+    if (!L.campus.intern || typeof L.campus.intern !== 'object') L.campus.intern = { active: false, months: 0, pay: 0, sinceMonth: 0 };
+    if (!Array.isArray(L.veteran.comrades)) L.veteran.comrades = [];
+    if (!L.guide.done || typeof L.guide.done !== 'object') L.guide.done = {};
+    if (L.pet.active && typeof PET_TYPES !== 'undefined' && PET_TYPES && !PET_TYPES[L.pet.species]) L.pet.active = false;
+    L.legal.cases = L.legal.cases.filter(function (c) { return c && typeof c === 'object' && c.stage >= 0; });
+    ['father', 'mother'].forEach(function (who) {
+      var fam = s.fam && s.fam[who];
+      if (fam && !L.parents[who]) L.parents[who] = parentLifeInit(s, who);
+      var pl = L.parents[who];
+      if (pl && typeof pl === 'object') {
+        pl.hp = U.clamp(U.finite(pl.hp, 70), 0, 100);
+        pl.bond = U.clamp(U.finite(pl.bond, 70), 0, 100);
+        if (typeof pl.birthYear !== 'number' || !isFinite(pl.birthYear)) pl.birthYear = (s.born ? s.born.y : s.date.y - s.age) - 28;
+        if (['none', 'support', 'together', 'nurse', 'home'].indexOf(pl.care) < 0) pl.care = 'none';
+      } else if (pl) L.parents[who] = fam ? parentLifeInit(s, who) : null;
+    });
+    return L;
+  }
+  G.ensureLife = ensureLife;
+  function parentAge(s, who) {
+    var pl = ensureLife(s).parents[who];
+    return pl ? Math.max(0, s.date.y - pl.birthYear) : 0;
+  }
+  G.parentAge = parentAge;
+  function isCivilJob(s) { return !!(s.job && (s.job.special === 'civil' || s.job.cat === 'gov')); }
+  function lifeToast(msg, kind) { if (G.toast) G.toast(msg, kind); }
+
+  /* ---------------- 1) 副业自媒体 ---------------- */
+  var MEDIA_NICHES = {
+    knowledge: { n: '知识科普', growth: 0.9, income: 0.030, risk: 0.6, desc: '涨粉稳、变现靠课程与广告，违规风险低' },
+    food: { n: '美食探店', growth: 1.1, income: 0.038, risk: 0.8, desc: '探店广告多，食品安全话题易翻车' },
+    travel: { n: '旅行记录', growth: 1.0, income: 0.032, risk: 0.7, desc: '风景吸粉，旺季流量大' },
+    career: { n: '职场经验', growth: 0.85, income: 0.042, risk: 1.0, desc: '付费咨询变现强，言论需谨慎' },
+    comedy: { n: '搞笑日常', growth: 1.5, income: 0.026, risk: 1.3, desc: '涨粉最快，低俗/争议限流风险高' },
+    finance: { n: '财经解读', growth: 0.8, income: 0.055, risk: 1.6, desc: '变现最强，荐股荐基红线多' }
+  };
+  G.MEDIA_NICHES = MEDIA_NICHES;
+  function mediaIncomeOf(s) {
+    var m = ensureLife(s).media;
+    if (!m.active) return 0;
+    var niche = MEDIA_NICHES[m.niche] || MEDIA_NICHES.knowledge;
+    var inc = m.followers * niche.income * (0.25 + m.heat / 100);
+    if (monthKeyOf(s) < m.throttledUntil) inc *= 0.2; /* 限流期流量与收入打两折 */
+    if (isCivilJob(s)) inc = Math.min(inc, 3000); /* 公务员不得营利性兼职，收益封顶并面临纪律风险 */
+    return Math.round(inc);
+  }
+  G.mediaIncomeOf = mediaIncomeOf;
+  function openMedia(s) {
+    s = s || G.state;
+    var L = ensureLife(s), m = L.media;
+    if (G.isMilitary(s)) {
+      lifeToast('现役军人严禁开设营利性自媒体账号（纪律红线）', 'bad');
+      addLog(s, 'work', '你想开自媒体副业，但现役军人严禁经商办企业、开设营利性账号，部队纪律不允许，只能作罢。');
+      return;
+    }
+    if (!m.active) {
+      var opts = Object.keys(MEDIA_NICHES).map(function (k) {
+        var nc = MEDIA_NICHES[k];
+        return { t: '开「' + nc.n + '」账号', d: nc.desc, niche: k };
+      });
+      beginChoice(s, {
+        cancellable: true, cancelLabel: '先不开', eyebrow: '副 业 自 媒 体', title: '选择账号赛道',
+        desc: '副业与主业并行：每月有粉丝与收入结算，也占精力（压力上升）。' +
+          (isCivilJob(s) ? '注意：你是公务员，不得从事营利性兼职——账号收益将被封顶，粉丝/收入过高会引来纪检谈话甚至处分。' : '持续更新涨粉，断更掉粉；带货/接广告来钱快但积累限流风险。'),
+        options: opts,
+        onPick: function (i, opt) {
+          m.active = true; m.niche = opt.niche; m.followers = U.int(80, 600); m.heat = 18; m.risk = 0;
+          m.openedMonth = monthKeyOf(s); m.lastPostMonth = monthKeyOf(s);
+          addLog(s, 'work', '你开设了「' + MEDIA_NICHES[opt.niche].n + '」自媒体账号，起步粉丝 ' + m.followers + '。副业与主业并行，每月结算粉丝与收入。', true);
+        }
+      });
+      return;
+    }
+    var throttled = monthKeyOf(s) < m.throttledUntil;
+    var postedThisMonth = m.lastPostMonth === monthKeyOf(s);
+    beginChoice(s, {
+      cancellable: true, cancelLabel: '关闭', eyebrow: '副 业 自 媒 体',
+      title: MEDIA_NICHES[m.niche].n + '账号 · 粉丝 ' + U.money(m.followers),
+      desc: '热度 ' + Math.round(m.heat) + '/100 · 限流风险 ' + Math.round(m.risk) + '/100' +
+        (throttled ? ' · 【限流中】流量与收入打两折，还剩 ' + (m.throttledUntil - monthKeyOf(s)) + ' 个月' : '') +
+        ' · 上月预估月收入约 ¥' + U.money(mediaIncomeOf(s)) + ' · 累计副业收入 ¥' + U.money(m.totalIncome) +
+        (isCivilJob(s) ? ' · 公务员身份：收益封顶 ¥3,000/月，粉丝超50万或收入过高将面临纪检谈话。' : ''),
+      options: [
+        { t: '更新一期作品', d: postedThisMonth ? '本月已更新，再更边际收益低' : '涨粉+热度，压力+3', act: 'post' },
+        { t: '直播带货', d: '粉丝≥1万可开 · 一场收入可观，限流/翻车风险大涨', act: 'live' },
+        { t: '接一条广告', d: '粉丝≥5000可接 · 恰饭收入，口碑与风险此消彼长', act: 'ad' },
+        { t: '停更注销账号', d: '结束副业，粉丝清零，不再有收入与风险', act: 'close' }
+      ],
+      onPick: function (i, opt) { mediaAct(s, opt.act); }
+    });
+  }
+  G.openMedia = openMedia;
+  function mediaAct(s, act) {
+    var m = ensureLife(s).media;
+    if (!m.active) return;
+    var niche = MEDIA_NICHES[m.niche] || MEDIA_NICHES.knowledge;
+    if (act === 'close') {
+      addLog(s, 'work', '你注销了自媒体账号（粉丝 ' + U.money(m.followers) + '，累计副业收入 ¥' + U.money(m.totalIncome) + '），专注主业。', true);
+      m.active = false; m.followers = 0; m.heat = 0; m.risk = 0;
+      return;
+    }
+    if (act === 'post') {
+      var gain = Math.round((120 + m.followers * 0.06) * niche.growth * (0.6 + (s.attrs.cha || 50) / 80) * U.rand(0.6, 1.7));
+      if (monthKeyOf(s) < m.throttledUntil) gain = Math.round(gain * 0.25);
+      m.followers += gain;
+      m.heat = U.clamp(m.heat + U.rand(6, 14), 0, 100);
+      m.lastPostMonth = monthKeyOf(s);
+      s.st.stress = U.clamp(s.st.stress + 3, 0, 100);
+      addLog(s, 'work', '你更新了一期' + niche.n + '作品，新增粉丝 ' + U.money(gain) + '，总粉丝 ' + U.money(m.followers) + '。');
+      return;
+    }
+    if (act === 'live') {
+      if (m.followers < 10000) { lifeToast('粉丝不足1万，直播带货没人看', 'bad'); return; }
+      var sales = Math.round(m.followers * U.rand(0.10, 0.45) * (0.4 + m.heat / 100));
+      if (isCivilJob(s)) sales = Math.min(sales, 3000);
+      s.st.money += sales; m.totalIncome += sales;
+      m.risk = U.clamp(m.risk + 16 * niche.risk, 0, 100);
+      m.heat = U.clamp(m.heat + 8, 0, 100);
+      m.lastPostMonth = monthKeyOf(s);
+      s.st.stress = U.clamp(s.st.stress + 5, 0, 100);
+      addLog(s, 'work', '你开了一场直播带货，佣金收入 ¥' + U.money(sales) + '。选品与话术的合规风险也随之累积（限流风险 ' + Math.round(m.risk) + '/100）。');
+      return;
+    }
+    if (act === 'ad') {
+      if (m.followers < 5000) { lifeToast('粉丝不足5000，还没有广告主找上门', 'bad'); return; }
+      var fee = Math.round(m.followers * U.rand(0.05, 0.16));
+      if (isCivilJob(s)) fee = Math.min(fee, 3000);
+      s.st.money += fee; m.totalIncome += fee;
+      m.risk = U.clamp(m.risk + 9 * niche.risk, 0, 100);
+      m.followers = Math.max(0, Math.round(m.followers * U.rand(0.985, 0.999)));
+      s.st.rep = U.clamp(s.st.rep - 1, -50, 100);
+      addLog(s, 'work', '你接了一条广告，收入 ¥' + U.money(fee) + '，有粉丝留言「恰饭了」，口碑小幅受损。');
+    }
+  }
+  G.mediaAct = mediaAct;
+  function mediaMonthly(s) {
+    var m = ensureLife(s).media;
+    if (!m.active || s.age < 16) return;
+    var niche = MEDIA_NICHES[m.niche] || MEDIA_NICHES.knowledge;
+    var mk = monthKeyOf(s), throttled = mk < m.throttledUntil;
+    m.months++;
+    /* 粉丝自然增长/流失：热度驱动，断更掉粉，限流期增长打折 */
+    var idleMonths = mk - m.lastPostMonth;
+    var growthRate = (m.heat / 100) * 0.10 * niche.growth - 0.012;
+    if (idleMonths >= 3) growthRate -= 0.05;
+    if (throttled) growthRate = Math.min(growthRate, 0.002) - 0.02;
+    var delta = Math.round(m.followers * growthRate + (idleMonths < 2 ? U.rand(20, 160) * niche.growth : 0));
+    m.followers = Math.max(0, m.followers + delta);
+    /* 爆款：小概率热度暴涨 */
+    if (!throttled && idleMonths < 2 && U.chance(0.045 + (s.attrs.luck || 50) / 4000)) {
+      var boom = Math.round(m.followers * U.rand(0.25, 0.9) + U.int(2000, 30000));
+      m.followers += boom;
+      m.heat = U.clamp(m.heat + 30, 0, 100);
+      addLog(s, 'work', '【爆款】你的一期' + niche.n + '作品火了，单月涨粉 ' + U.money(boom) + '，总粉丝 ' + U.money(m.followers) + '！', true);
+    }
+    m.heat = U.clamp(m.heat - 7 + (idleMonths < 1 ? 4 : 0), 0, 100);
+    /* 收入结算（与主业并行） */
+    var inc = mediaIncomeOf(s);
+    if (inc > 0) { s.st.money += inc; m.totalIncome += inc; }
+    if (s.job || s.biz) s.st.stress = U.clamp(s.st.stress + 0.7, 0, 100); /* 主副业并行的精力成本 */
+    /* 限流：风险积累触发，风险越高越容易被限流/警告 */
+    m.risk = U.clamp(m.risk - 2.5, 0, 100);
+    if (!throttled && m.risk > 25 && U.chance((m.risk - 25) / 220)) {
+      m.throttledUntil = mk + U.int(2, 3);
+      m.strikes++;
+      m.heat = Math.round(m.heat * 0.45);
+      m.followers = Math.round(m.followers * 0.94);
+      m.risk = Math.max(10, m.risk - 35);
+      s.st.rep = U.clamp(s.st.rep - 3, -50, 100);
+      addLog(s, 'work', '【账号限流】你的' + niche.n + '账号因内容争议/带货投诉被平台限流 ' + (m.throttledUntil - mk) + ' 个月，流量与收入打两折，粉丝流失一批（累计违规 ' + m.strikes + ' 次）。', true);
+      if (m.strikes >= 3 && U.chance(0.5)) {
+        addLog(s, 'work', '多次违规后平台封禁了你的账号，副业被迫结束。', true);
+        m.active = false; m.followers = 0; m.heat = 0;
+      }
+      return;
+    }
+    /* 公务员营利兼职纪律后果 */
+    if (isCivilJob(s) && (m.followers >= 500000 || inc >= 3000) && m.warnedYear !== s.date.y && U.chance(0.30)) {
+      m.warnedYear = s.date.y;
+      s.st.corr = U.clamp(s.st.corr + 12, 0, 100);
+      s.st.rep = U.clamp(s.st.rep - 6, -50, 100);
+      ensureV4(s).discipline = (ensureV4(s).discipline || 0) + 1;
+      addLog(s, 'corruption', '【纪检谈话】组织发现你以公务员身份运营营利性自媒体（粉丝 ' + U.money(m.followers) + '），对你诫勉谈话并责令整改，廉政风险上升。再犯将面临处分，建议注销账号。', true);
+      if (U.chance(0.45)) {
+        addLog(s, 'corruption', '整改要求下，你被迫注销了自媒体账号。', true);
+        m.active = false; m.followers = 0; m.heat = 0;
+      }
+    }
+    if (m.months % 12 === 0 && inc > 0) {
+      addLog(s, 'work', '副业自媒体满 ' + (m.months / 12) + ' 年：粉丝 ' + U.money(m.followers) + '，本月收入约 ¥' + U.money(inc) + '，累计收入 ¥' + U.money(m.totalIncome) + '。');
+    }
+  }
+
+  /* ---------------- 2) 迁居落户 ---------------- */
+  var MOVE_DESTS = [
+    { prov: '北京市', city: '北京市', county: '朝阳区', tier: 1 },
+    { prov: '上海市', city: '上海市', county: '浦东新区', tier: 1 },
+    { prov: '广东省', city: '深圳市', county: '南山区', tier: 1 },
+    { prov: '浙江省', city: '杭州市', county: '西湖区', tier: 2 },
+    { prov: '四川省', city: '成都市', county: '武侯区', tier: 2 },
+    { prov: '湖北省', city: '武汉市', county: '江汉区', tier: 2 },
+    { prov: '陕西省', city: '西安市', county: '雁塔区', tier: 2 },
+    { prov: '河南省', city: '洛阳市', county: '洛龙区', tier: 3 },
+    { prov: '四川省', city: '绵阳市', county: '涪城区', tier: 3 },
+    { prov: '江西省', city: '赣州市', county: '章贡区', tier: 3 },
+    { prov: '江苏省', city: '苏州市', county: '昆山市', tier: 4 },
+    { prov: '浙江省', city: '金华市', county: '义乌市', tier: 4 },
+    { prov: '四川省', city: '凉山彝族自治州', county: '西昌市', tier: 5 }
+  ];
+  G.MOVE_DESTS = MOVE_DESTS;
+  var SETTLE_POINTS_NEED = { 1: 70, 2: 50, 3: 30, 4: 15, 5: 5 };
+  function movePoints(s, dest) {
+    var pts = G.eduRank(s) * 9; /* 学历积分：本科45/硕士54/博士63 */
+    pts += Math.min(30, Math.floor(((s.social && s.social.months) || 0) / 12) * 3); /* 社保年限 */
+    if ((s.finance.houses || []).some(function (h) { return h.city === dest.city; })) pts += 25; /* 目的地有房 */
+    if (s.age < 45) pts += 10; else if (s.age >= 60) pts -= 10;
+    if (s.job && !isCivilJob(s) && s.job.cat !== 'military') pts += 8; /* 稳定就业 */
+    if ((s.certs || []).length) pts += Math.min(9, s.certs.length * 3);
+    return Math.max(0, Math.round(pts));
+  }
+  G.movePoints = movePoints;
+  function moveBlockReason(s) {
+    if (s.age < 18) return '未成年随父母生活，不能独立迁居。';
+    if (G.isStudent(s)) return '在校期间学籍在学校所在地，毕业后再考虑迁居。';
+    if (G.isMilitary(s)) return '现役军人驻地由部队决定，退役/转业后才能迁居落户。';
+    if (isCivilJob(s) && !s.flags.retired) return '公务员工作地由组织安排，迁居需走组织调动（平级调任/挂职交流），不能自行迁居。退休后可自由迁居。';
+    return '';
+  }
+  G.moveBlockReason = moveBlockReason;
+  function doMove(s, dest, settle, kidsMode) {
+    var L = ensureLife(s), mv = L.move;
+    var oldTier = s.loc.tier || 3, oldCity = s.loc.city;
+    var cost = 6000 + Math.abs(dest.tier - oldTier) * 3000 + (settle ? 2000 : 0);
+    if (kidsMode === '随迁') cost += 8000;
+    if (s.st.money < cost) { lifeToast('现金不足，迁居需约 ¥' + U.money(cost), 'bad'); return false; }
+    s.st.money -= cost;
+    /* 工资随居住地：企业/自由职业按城市薪资系数同比调整；创业营收同理 */
+    var wageRatio = G.wageFactor(dest.tier) / G.wageFactor(oldTier);
+    if (s.job && s.job.salary && !isCivilJob(s) && s.job.cat !== 'military' && s.job.special !== 'biz') {
+      s.job.salary = Math.max(2200, Math.round(s.job.salary * wageRatio));
+      if (s.job.salaryFloor) s.job.salaryFloor = Math.round(s.job.salaryFloor * wageRatio);
+    }
+    if (s.biz) s.biz.rev = Math.max(5000, Math.round(s.biz.rev * (0.7 + 0.3 * wageRatio)));
+    if (s.marriage && s.marriage.income) s.marriage.income = Math.round(s.marriage.income * (0.85 + 0.15 * wageRatio));
+    s.loc = { prov: dest.prov, city: dest.city, county: dest.county, tier: dest.tier };
+    mv.lastMoveMonth = monthKeyOf(s); mv.moves++;
+    mv.kidsMode = kidsMode || '';
+    if (settle) { mv.hukouProv = dest.prov; mv.hukouCity = dest.city; mv.hukouTier = dest.tier; mv.settled = true; }
+    else mv.settled = mv.hukouCity === dest.city;
+    s.st.stress = U.clamp(s.st.stress + 6, 0, 100);
+    if (s.marriage) s.marriage.rel = U.clamp(s.marriage.rel - 2, 0, 100);
+    var minorKids = (s.children || []).filter(function (c) { return c.age < 18; });
+    minorKids.forEach(function (c) {
+      if (kidsMode === '随迁') {
+        c.bond = U.clamp(c.bond + 3, 0, 100);
+        if (dest.tier < oldTier) c.talentScore = U.clamp(c.talentScore + 3, 0, 100); /* 更好城市教育资源 */
+        if (dest.tier > oldTier) c.talentScore = U.clamp(c.talentScore - 2, 0, 100);
+      } else if (kidsMode === '留守') {
+        c.bond = U.clamp(c.bond - 6, 0, 100);
+        c.talentScore = U.clamp(c.talentScore - 2, 0, 100);
+      }
+    });
+    addLog(s, 'family', '你从' + oldCity + '迁居到' + dest.city + '（' + G.cityTierName(dest.tier) + '），搬家安家花费 ¥' + U.money(cost) + '。' +
+      (settle ? '户口已迁入' + dest.city + '，享受当地教育、医保与购房资格。' : '户口仍在' + mv.hukouCity + '：异地医保报销打折' + (minorKids.length ? '，子女入学可能要交借读费' : '') + '。') +
+      '当地生活成本约 ¥' + U.money(G.livingCost(dest.tier)) + '/月，薪资系数 ×' + G.wageFactor(dest.tier) +
+      (minorKids.length ? '，未成年子女' + (kidsMode || '随行') + '。' : ''), true);
+    return true;
+  }
+  G.doMove = doMove;
+  function openMove(s) {
+    s = s || G.state;
+    var L = ensureLife(s), mv = L.move;
+    var block = moveBlockReason(s);
+    if (block) { lifeToast(block, 'bad'); addLog(s, 'family', block); return; }
+    var cd = 24 - (monthKeyOf(s) - mv.lastMoveMonth);
+    if (cd > 0 && mv.moves > 0) { lifeToast('刚迁居不久，' + cd + ' 个月后才能再次迁居', 'bad'); return; }
+    var minorKids = (s.children || []).filter(function (c) { return c.age < 18; }).length;
+    var opts = MOVE_DESTS.filter(function (d) { return d.city !== s.loc.city; }).map(function (d) {
+      var pts = movePoints(s, d), need = SETTLE_POINTS_NEED[d.tier];
+      return {
+        t: '迁往' + d.city + '（' + G.cityTierName(d.tier) + '）',
+        d: '生活成本 ¥' + U.money(G.livingCost(d.tier)) + '/月 · 薪资系数 ×' + G.wageFactor(d.tier) +
+          ' · 落户积分 ' + pts + '/' + need + (pts >= need ? '（可落户）' : '（积分不足，只能迁居不能落户）'),
+        dest: d
+      };
+    });
+    beginChoice(s, {
+      cancellable: true, cancelLabel: '暂不迁居', eyebrow: '迁 居 落 户', title: '选择目的地',
+      desc: '现居住地 ' + s.loc.city + '（' + G.cityTierName(s.loc.tier) + '），户口在' + mv.hukouCity + (mv.settled ? '（已落户当地）' : '（未在居住地落户）') +
+        '。迁居后工资与物价随居住地调整；落户看积分（学历/社保年限/房产/年龄/证书）。' + (minorKids ? '你有 ' + minorKids + ' 个未成年子女，迁居时需决定随迁还是留守。' : ''),
+      options: opts,
+      onPick: function (i, opt) {
+        var d = opt.dest, pts = movePoints(s, d), canSettle = pts >= SETTLE_POINTS_NEED[d.tier];
+        var sub = [];
+        if (canSettle) sub.push({ t: '迁居并落户' + d.city, d: '积分达标 · 享受当地教育/医保/购房资格', settle: true });
+        sub.push({ t: '只迁居，户口保留在' + mv.hukouCity, d: canSettle ? '保留原籍户口' : '积分不足，攒够积分/社保/房产后再落户 · 异地医保打折' + (minorKids ? '、子女借读费' : ''), settle: false });
+        beginChoice(s, {
+          cancellable: true, cancelLabel: '取消迁居', eyebrow: '迁 居 落 户', title: '迁往' + d.city,
+          desc: '落户积分 ' + pts + '/' + SETTLE_POINTS_NEED[d.tier] + '。搬家安家约 ¥' + U.money(6000 + Math.abs(d.tier - (s.loc.tier || 3)) * 3000) + '。',
+          options: sub,
+          onPick: function (j, o2) {
+            if (!minorKids) { doMove(s, d, o2.settle, ''); return; }
+            beginChoice(s, {
+              cancellable: true, cancelLabel: '取消迁居', eyebrow: '子 女 安 排', title: '未成年子女随迁还是留守',
+              desc: '随迁：转学安家多花 ¥8,000，亲子关系与（迁往大城市时）教育资源提升；留守：由老人/亲属照看，每年汇抚养费与探望，亲子关系逐年疏远。',
+              options: [
+                { t: '子女随迁', d: '一家人不分开 · 花费+¥8,000', mode: '随迁' },
+                { t: '子女留守老家', d: '省安家费 · 每年汇款探望 · 关系疏远', mode: '留守' }
+              ],
+              onPick: function (k2, o3) { doMove(s, d, o2.settle, o3.mode); }
+            });
+          }
+        });
+      }
+    });
+  }
+  G.openMove = openMove;
+  /* 迁居年度后果：未落户借读费、留守子女关系/汇款、落户补办机会 */
+  function moveYearly(s) {
+    var L = ensureLife(s), mv = L.move;
+    var minorKids = (s.children || []).filter(function (c) { return c.age < 18; });
+    if (!mv.settled && minorKids.length && mv.kidsMode !== '留守' && s.loc.tier <= 2) {
+      var fee = minorKids.length * (s.loc.tier === 1 ? 20000 : 12000);
+      s.st.money -= fee;
+      addLog(s, 'family', '户口不在' + s.loc.city + '，子女借读/择校费今年支出 ¥' + U.money(fee) + '。落户后可免除。');
+    }
+    if (mv.kidsMode === '留守' && minorKids.length) {
+      var remit = minorKids.length * 18000;
+      s.st.money -= remit;
+      minorKids.forEach(function (c) {
+        c.bond = U.clamp(c.bond - 4, 0, 100);
+        if (U.chance(0.3)) c.talentScore = U.clamp(c.talentScore - 1, 0, 100);
+      });
+      s.st.stress = U.clamp(s.st.stress + 3, 0, 100);
+      addLog(s, 'family', '留守子女抚养费与探望往返今年支出 ¥' + U.money(remit) + '，孩子在电话里越来越生分，亲子关系下降。');
+    }
+    if (!mv.settled && s.age >= 18 && !moveBlockReason(s)) {
+      var dest = { prov: s.loc.prov, city: s.loc.city, county: s.loc.county, tier: s.loc.tier };
+      if (movePoints(s, dest) >= SETTLE_POINTS_NEED[dest.tier] && !s.pending && U.chance(0.5)) {
+        s.pending = {
+          kind: 'choice', eyebrow: '落 户 机 会', title: '积分已达标，可以落户' + dest.city,
+          desc: '你的落户积分 ' + movePoints(s, dest) + '/' + SETTLE_POINTS_NEED[dest.tier] + ' 已达标。落户后子女入学、医保报销、购房资格都按本地居民待遇。',
+          options: [
+            { t: '办理落户（手续费 ¥2,000）', d: '户口迁入' + dest.city, cost: Math.min(2000, Math.max(0, s.st.money)), settle: true },
+            { t: '暂不落户', d: '保留' + mv.hukouCity + '户口', settle: false }
+          ],
+          onPick: function (i, opt) {
+            if (!opt.settle) return;
+            s.st.money -= Math.min(2000, Math.max(0, s.st.money));
+            mv.hukouProv = dest.prov; mv.hukouCity = dest.city; mv.hukouTier = dest.tier; mv.settled = true;
+            addLog(s, 'family', '你成功落户' + dest.city + '，成为新' + dest.city.replace(/市$/, '') + '人。', true);
+          }
+        };
+      }
+    }
+  }
+
+  /* ---------------- 3) 父母赡养 ---------------- */
+  var CARE_MODES = {
+    none: { n: '未安排', monthly: 0 },
+    support: { n: '按月给赡养费', monthly: 0 }, /* 金额在 supportAmt */
+    together: { n: '接来同住', monthly: 1800 },
+    nurse: { n: '请护工照护', monthly: 4500 },
+    home: { n: '住养老院', monthly: 3800 }
+  };
+  function careMonthlyCost(s, who) {
+    var pl = ensureLife(s).parents[who];
+    if (!pl) return 0;
+    var base = pl.care === 'support' ? (pl.supportAmt || 0) : (CARE_MODES[pl.care] ? CARE_MODES[pl.care].monthly : 0);
+    var sibs = (s.fam.siblings || []).length;
+    return Math.round(base / (1 + sibs)); /* 兄弟姐妹分摊赡养成本（照护链） */
+  }
+  G.careMonthlyCost = careMonthlyCost;
+  function parentDie(s, who, cause) {
+    var fam = s.fam && s.fam[who];
+    if (!fam || !fam.alive) return;
+    fam.alive = false;
+    var pl = ensureLife(s).parents[who];
+    var label = who === 'father' ? '父亲' : '母亲';
+    var pAge = parentAge(s, who);
+    addLog(s, 'family', label + fam.name + '去世了，享年 ' + pAge + ' 岁' + (cause ? '（' + cause + '）' : '') + '。', true);
+    /* 丧葬：基础丧葬费随城市等级，兄弟姐妹分摊；赡养投入多者身后事更体面 */
+    if (pl && !pl.funeralDone) {
+      pl.funeralDone = true;
+      var funeral = Math.round((s.loc.tier <= 1 ? 80000 : s.loc.tier === 2 ? 55000 : 35000) / (1 + (s.fam.siblings || []).length));
+      if (s.age >= 18) {
+        s.st.money -= funeral;
+        addLog(s, 'family', '你操办了' + label + '的丧事（殡仪、墓地/骨灰寄存、答谢亲友），你承担的丧葬支出约 ¥' + U.money(funeral) + '。' +
+          (pl.totalPaid > 100000 ? '这些年你赡养尽心，亲友都说老人走得安详体面。' : pl.bond < 40 ? '想到这些年陪伴太少，你心里满是愧疚。' : ''), true);
+        s.st.stress = U.clamp(s.st.stress + (pl.bond >= 60 ? 14 : 9), 0, 100);
+        s.st.hp = U.clamp(s.st.hp - 2, 0, 100);
+        if (pl.totalPaid > 150000) s.st.rep = U.clamp(s.st.rep + 4, -50, 100); /* 孝名远播 */
+      }
+      pl.care = 'none'; pl.supportAmt = 0;
+    }
+    inheritFromParent(s, who);
+  }
+  G.parentDie = parentDie;
+  /* 父母年度：年龄/健康衰减/疾病/死亡（替代旧版扁平概率，赡养安排真实影响） */
+  function parentsYearly(s) {
+    var L = ensureLife(s);
+    ['father', 'mother'].forEach(function (who) {
+      var fam = s.fam && s.fam[who];
+      var pl = L.parents[who];
+      if (!fam || !fam.alive || !pl) return;
+      var pAge = parentAge(s, who);
+      var label = who === 'father' ? '父亲' : '母亲';
+      /* 健康衰减：55岁后逐年下滑，照护安排减缓，配偶照护链负担加重另一方 */
+      var decay = pAge < 55 ? 0.15 : 0.7 + (pAge - 55) * 0.075;
+      if (pl.care === 'together' || pl.care === 'nurse') decay *= 0.55;
+      else if (pl.care === 'home') decay *= 0.75;
+      else if (pl.care === 'support') decay *= 0.85;
+      var otherWho = who === 'father' ? 'mother' : 'father';
+      var other = s.fam[otherWho], otherPl = L.parents[otherWho];
+      if (other && other.alive && otherPl && otherPl.hp < 40 && pl.care === 'none') decay *= 1.35; /* 老伴照护链：一方失能拖垮另一方 */
+      var monthsSinceVisit = monthKeyOf(s) - (pl.lastVisitMonth || 0);
+      if (pAge >= 70 && monthsSinceVisit > 24 && pl.care === 'none') { decay *= 1.25; pl.bond = U.clamp(pl.bond - 4, 0, 100); }
+      pl.hp = U.clamp(pl.hp - decay + U.rand(-0.6, 0.8), 0, 100);
+      fam.hp = Math.round(pl.hp);
+      /* 老年疾病事件 */
+      if (pAge >= 62 && U.chance(0.10 + Math.max(0, pAge - 70) * 0.006) && pl.illYear !== s.date.y) {
+        pl.illYear = s.date.y;
+        var ill = U.pick(['高血压加重', '糖尿病并发症', '冠心病', '脑梗塞', '髋部骨折', '肺炎', '白内障手术']);
+        var illCost = U.int(8000, 90000);
+        pl.hp = U.clamp(pl.hp - U.int(6, 16), 0, 100);
+        var share = s.age >= 18 ? Math.round(illCost / (1 + (s.fam.siblings || []).length) * (pl.care === 'none' ? 0.6 : 1)) : 0;
+        if (share > 0) { s.st.money -= share; pl.totalPaid += share; }
+        addLog(s, 'family', label + '因' + ill + '住院治疗，医疗支出约 ¥' + U.money(illCost) + (share ? '，你承担 ¥' + U.money(share) : '') + '。老人健康降至 ' + Math.round(pl.hp) + '/100。', true);
+        if (pl.hp < 35 && s.age >= 18 && !s.pending) {
+          s.pending = {
+            kind: 'choice', eyebrow: '父 母 病 危', title: label + '病情加重',
+            desc: label + '今年 ' + pAge + ' 岁，健康只剩 ' + Math.round(pl.hp) + '/100。医生说需要人陪护，你怎么安排？',
+            options: [
+              { t: '赶回去陪护一段时间', d: '花费约 ¥6,000 · 老人健康与亲情回升，你压力+6', cost: Math.min(6000, Math.max(0, s.st.money)), act: 'accompany' },
+              { t: '请专业护工并升级照护', d: '转为护工照护模式（月费 ¥4,500，兄弟姐妹分摊）', act: 'nurse' },
+              { t: '电话慰问，寄些营养品', d: '花费 ¥1,000 · 效果有限', cost: Math.min(1000, Math.max(0, s.st.money)), act: 'call' }
+            ],
+            onPick: function (i, opt) {
+              if (opt.act === 'accompany') {
+                s.st.money -= Math.min(6000, Math.max(0, s.st.money));
+                pl.hp = U.clamp(pl.hp + 7, 0, 100); pl.bond = U.clamp(pl.bond + 8, 0, 100);
+                pl.lastVisitMonth = monthKeyOf(s);
+                s.st.stress = U.clamp(s.st.stress + 6, 0, 100);
+                addLog(s, 'family', '你请假赶回去陪护' + label + '，老人精神明显好转。');
+              } else if (opt.act === 'nurse') {
+                pl.care = 'nurse'; pl.hp = U.clamp(pl.hp + 4, 0, 100);
+                addLog(s, 'family', '你为' + label + '请了专业护工，照护走上正轨（可在「父母赡养」调整）。');
+              } else {
+                s.st.money -= Math.min(1000, Math.max(0, s.st.money));
+                pl.bond = U.clamp(pl.bond - 3, 0, 100);
+                addLog(s, 'family', '你打了电话、寄了营养品。' + label + '嘴上说没事，挂了电话叹了口气。');
+              }
+            }
+          };
+        }
+      }
+      /* 失能提醒：健康低且无照护安排，子女压力与舆论压力 */
+      if (pl.hp < 40 && pl.care === 'none' && s.age >= 25) {
+        s.st.stress = U.clamp(s.st.stress + 4, 0, 100);
+        if (U.chance(0.6)) addLog(s, 'family', label + '身体大不如前（健康 ' + Math.round(pl.hp) + '/100），生活需要人照料。可在「主动行动·父母赡养」安排同住/护工/养老院。');
+      }
+      /* 死亡概率：年龄主导，健康与照护修正 */
+      var deathP = pAge < 55 ? 0.002 : pAge < 65 ? 0.007 : pAge < 75 ? 0.022 : pAge < 85 ? 0.065 : pAge < 95 ? 0.16 : 0.32;
+      if (pl.hp < 30) deathP *= 2.1; else if (pl.hp < 45) deathP *= 1.5; else if (pl.hp > 75) deathP *= 0.6;
+      if (pl.care === 'together' || pl.care === 'nurse') deathP *= 0.72;
+      else if (pl.care === 'home' || pl.care === 'support') deathP *= 0.88;
+      if (pl.hp <= 2 || U.chance(deathP)) parentDie(s, who, pl.hp <= 2 ? '久病离世' : '');
+    });
+  }
+  G.parentsYearly = parentsYearly;
+  function openParentsCare(s) {
+    s = s || G.state;
+    var L = ensureLife(s);
+    var alive = ['father', 'mother'].filter(function (w) { return s.fam[w] && s.fam[w].alive; });
+    if (!alive.length) { lifeToast('父母都已去世', 'bad'); return; }
+    var opts = alive.map(function (who) {
+      var pl = L.parents[who], fam = s.fam[who];
+      return {
+        t: (who === 'father' ? '父亲 ' : '母亲 ') + fam.name + '（' + parentAge(s, who) + '岁）',
+        d: '健康 ' + Math.round(pl.hp) + '/100 · 亲情 ' + Math.round(pl.bond) + '/100 · 当前安排：' + CARE_MODES[pl.care].n +
+          (careMonthlyCost(s, who) ? '（你月付 ¥' + U.money(careMonthlyCost(s, who)) + '）' : '') +
+          ' · 累计赡养支出 ¥' + U.money(pl.totalPaid),
+        who: who
+      };
+    });
+    beginChoice(s, {
+      cancellable: true, cancelLabel: '关闭', eyebrow: '父 母 赡 养', title: '赡养安排',
+      desc: '父母健康随年龄衰减，照护安排能减缓衰减、降低病危与离世风险。' + ((s.fam.siblings || []).length ? '你有 ' + s.fam.siblings.length + ' 个兄弟姐妹，赡养费用均摊。' : '你是独生子女，照护责任全在你身上。'),
+      options: opts,
+      onPick: function (i, opt) { openParentMenu(s, opt.who); }
+    });
+  }
+  G.openParentsCare = openParentsCare;
+  function openParentMenu(s, who) {
+    var pl = ensureLife(s).parents[who], fam = s.fam[who];
+    var label = who === 'father' ? '父亲' : '母亲';
+    var visitCost = s.loc.tier <= 1 ? 2500 : s.loc.tier === 2 ? 1800 : 1200;
+    beginChoice(s, {
+      cancellable: true, cancelLabel: '返回', eyebrow: '父 母 赡 养', title: label + ' ' + fam.name + '（' + parentAge(s, who) + '岁）',
+      desc: '健康 ' + Math.round(pl.hp) + '/100 · 亲情 ' + Math.round(pl.bond) + '/100 · 当前：' + CARE_MODES[pl.care].n +
+        (pl.care === 'support' ? ' ¥' + U.money(pl.supportAmt) + '/月' : '') + ' · 上次探望 ' + Math.max(0, monthKeyOf(s) - pl.lastVisitMonth) + ' 个月前',
+      options: [
+        { t: '回家探望陪伴', d: '花费 ¥' + U.money(visitCost) + ' · 亲情+8，老人健康+2，你压力-4', cost: visitCost, act: 'visit' },
+        { t: '按月给赡养费 ¥2,000', d: '每月自动转账 · 减缓健康衰减', act: 'support2000' },
+        { t: '按月给赡养费 ¥5,000', d: '每月自动转账 · 老人生活明显改善', act: 'support5000' },
+        { t: '接来同住', d: '安家费 ¥15,000 + 每月生活开支 ¥1,800 · 照护效果最好，夫妻感情略受影响', cost: 15000, act: 'together' },
+        { t: '请护工照护', d: '每月 ¥4,500（兄弟姐妹分摊）· 适合失能老人', act: 'nurse' },
+        { t: '送养老院', d: '每月 ¥3,800（兄弟姐妹分摊）· 专业照护，亲情略降', act: 'home' },
+        { t: '陪老人就医体检', d: '花费 ¥3,000 · 健康+5，及早发现问题', cost: 3000, act: 'doctor' },
+        { t: '取消当前照护安排', d: '停止月付，老人自理', act: 'none' }
+      ],
+      onPick: function (i, opt) {
+        if (opt.act === 'visit') {
+          s.st.money -= visitCost; pl.totalPaid += visitCost;
+          pl.bond = U.clamp(pl.bond + 8, 0, 100); pl.hp = U.clamp(pl.hp + 2, 0, 100);
+          pl.lastVisitMonth = monthKeyOf(s);
+          s.st.stress = U.clamp(s.st.stress - 4, 0, 100);
+          addLog(s, 'family', '你回家探望' + label + '，陪老人吃饭聊天、检查了家里的水电药品。老人高兴得像个孩子。');
+        } else if (opt.act === 'support2000' || opt.act === 'support5000') {
+          pl.care = 'support'; pl.supportAmt = opt.act === 'support2000' ? 2000 : 5000;
+          pl.bond = U.clamp(pl.bond + 4, 0, 100);
+          addLog(s, 'family', '你开始每月给' + label + '赡养费 ¥' + U.money(pl.supportAmt) + ((s.fam.siblings || []).length ? '（与兄弟姐妹分摊，你月付 ¥' + U.money(careMonthlyCost(s, who)) + '）' : '') + '。');
+        } else if (opt.act === 'together') {
+          s.st.money -= 15000; pl.totalPaid += 15000;
+          pl.care = 'together'; pl.bond = U.clamp(pl.bond + 10, 0, 100); pl.lastVisitMonth = monthKeyOf(s);
+          if (s.marriage) s.marriage.rel = U.clamp(s.marriage.rel - 3, 0, 100);
+          addLog(s, 'family', '你把' + label + '接来同住，收拾出一间朝阳的房间。老人嘴上说怕添麻烦，眼睛却亮了。', true);
+        } else if (opt.act === 'nurse' || opt.act === 'home') {
+          pl.care = opt.act;
+          if (opt.act === 'home') pl.bond = U.clamp(pl.bond - 5, 0, 100);
+          addLog(s, 'family', '你为' + label + '安排了' + CARE_MODES[opt.act].n + '，每月约 ¥' + U.money(CARE_MODES[opt.act].monthly) + ((s.fam.siblings || []).length ? '，与兄弟姐妹分摊' : '') + '。');
+        } else if (opt.act === 'doctor') {
+          s.st.money -= 3000; pl.totalPaid += 3000;
+          pl.hp = U.clamp(pl.hp + 5, 0, 100); pl.bond = U.clamp(pl.bond + 3, 0, 100);
+          pl.lastVisitMonth = monthKeyOf(s);
+          addLog(s, 'family', '你陪' + label + '做了全面体检，调整了用药，老人健康回升。');
+        } else if (opt.act === 'none') {
+          pl.care = 'none'; pl.supportAmt = 0;
+          pl.bond = U.clamp(pl.bond - 4, 0, 100);
+          addLog(s, 'family', '你取消了对' + label + '的照护安排，老人说自己能行。');
+        }
+      }
+    });
+  }
+
+  /* ---------------- 4) 子女双向金钱流 ---------------- */
+  function ensureAdult(c, s) {
+    if (!c.adult) c.adult = { career: '', income: 0, married: false, spouse: '', kids: 0, city: s.loc.city, score: 60, stage: '求学' };
+    var a = c.adult;
+    if (!a.status) a.status = a.career ? '就业' : (c.age >= 22 ? '待业' : '求学');
+    if (typeof a.incomeBase !== 'number') a.incomeBase = a.income || 0;
+    if (typeof a.urgeCount !== 'number') a.urgeCount = 0;
+    if (typeof a.askCount !== 'number') a.askCount = 0;
+    if (typeof a.lastAskMonth !== 'number') a.lastAskMonth = -99;
+    if (typeof a.filialTotal !== 'number') a.filialTotal = 0;
+    if (typeof a.away !== 'boolean') a.away = !!(a.city && s.loc && a.city !== s.loc.city);
+    return a;
+  }
+  G.ensureAdult = ensureAdult;
+  var AWAY_CITIES = ['北京市', '上海市', '深圳市', '杭州市', '成都市', '武汉市', '西安市', '南京市'];
+  /* 成年子女状态机：就业/失业/离异/定居异地/创业成败 */
+  function kidStatusYearly(s, c) {
+    var a = ensureAdult(c, s);
+    if (c.age < 22) return;
+    if (!a.career) { a.status = c.age >= 25 ? '待业' : '求学'; return; }
+    if (a.status === '失业') {
+      a.unemployedYears = (a.unemployedYears || 0) + 1;
+      if (U.chance(0.45 + (a.score || 50) / 250)) {
+        a.status = '就业';
+        a.income = Math.round(Math.max(3500, (a.incomeBase || 6000) * U.rand(0.85, 1.1)));
+        a.incomeBase = a.income;
+        addLog(s, 'family', c.name + '重新找到工作（' + a.career + '），月收入约 ¥' + U.money(a.income) + '，失业的日子总算熬过去了。', true);
+      } else {
+        a.income = 0;
+        c.bond = U.clamp(c.bond - 2, 0, 100);
+        addLog(s, 'family', c.name + '失业已 ' + a.unemployedYears + ' 年，投了许多简历没有回音，人越来越消沉。');
+      }
+      return;
+    }
+    a.status = '就业';
+    a.unemployedYears = 0;
+    a.incomeBase = a.income || a.incomeBase;
+    var jobLossP = 0.028 + ((a.score || 60) < 45 ? 0.03 : 0) + (a.career === '创业者' ? 0.05 : 0) + (c.age >= 45 ? 0.015 : 0);
+    if (U.chance(jobLossP)) {
+      a.status = '失业'; a.unemployedYears = 0; a.justLostJobYear = s.date.y;
+      addLog(s, 'family', c.name + (a.career === '创业者' ? '的创业项目失败了，公司注销' : '被公司裁员了') + '，暂时没了收入。', true);
+      a.income = 0;
+      s.st.stress = U.clamp(s.st.stress + 4, 0, 100);
+      return;
+    }
+    /* 离婚 */
+    if (a.married && U.chance(0.012 + (c.bond < 40 ? 0.008 : 0))) {
+      a.married = false; a.divorced = true;
+      var exName = a.spouse; a.spouse = '';
+      a.income = Math.round(a.income * 0.9);
+      if (a.kids > 0) a.income = Math.round(a.income * 0.92); /* 抚养费 */
+      addLog(s, 'family', c.name + '与' + exName + '离婚了' + (a.kids ? '，孩子由' + (U.chance(0.6) ? c.name : '对方') + '抚养，抚养费每月支出' : '') + '。你劝孩子想开点，日子还得往前过。', true);
+      c.bond = U.clamp(c.bond + 3, 0, 100);
+      return;
+    }
+    if (a.divorced && !a.married && c.age <= 50 && U.chance(0.10)) {
+      a.married = true; a.divorced = false;
+      a.spouse = G.randomName ? G.randomName(c.gender === '男' ? '女' : '男') : '伴侣';
+      addLog(s, 'family', c.name + '再婚了，配偶是' + a.spouse + '，这次看着踏实多了。', true);
+      return;
+    }
+    /* 定居异地 */
+    if (!a.away && c.age >= 24 && c.age <= 42 && U.chance(0.035)) {
+      a.away = true;
+      a.city = U.pick(AWAY_CITIES.filter(function (x) { return x !== s.loc.city; }));
+      a.income = Math.round(a.income * 1.12);
+      a.incomeBase = a.income;
+      addLog(s, 'family', c.name + '决定定居' + a.city + '发展，收入涨了，但离家远了，逢年过节才能回来。', true);
+    }
+  }
+  /* 啃老开口：失业/低收入/买房结婚时向父母求助（博弈：给/半给/拒绝） */
+  function kidAskPopup(s, c, need, reason) {
+    var a = ensureAdult(c, s);
+    a.askCount++;
+    a.lastAskMonth = monthKeyOf(s);
+    var half = Math.min(Math.round(need / 2), Math.max(0, Math.round(s.st.money * 0.5)));
+    var full = Math.min(need, Math.max(0, s.st.money));
+    s.pending = {
+      kind: 'choice', eyebrow: '子 女 开 口', title: c.name + '向你求助',
+      desc: c.name + '今年 ' + c.age + ' 岁，' + reason + '，开口想让你支持 ¥' + U.money(need) + '。你现有现金 ¥' + U.money(Math.max(0, s.st.money)) + '，亲子关系 ' + Math.round(c.bond) + '/100。',
+      options: [
+        { t: '量力支持一半（¥' + U.money(half) + '）', d: '帮一把但不包办 · 亲子关系+5', cost: half, act: 'half' },
+        { t: '全额支持（¥' + U.money(full) + '）', d: '父母全力托举 · 亲子关系+9，孩子可能形成依赖', cost: full, act: 'full' },
+        { t: '拒绝，帮孩子想别的办法', d: '亲子关系-7 · 孩子可能自立自强，也可能记恨', act: 'refuse' }
+      ],
+      onPick: function (i, opt) {
+        if (opt.act === 'refuse') {
+          c.bond = U.clamp(c.bond - 7, 0, 100);
+          if (U.chance(0.45)) {
+            a.score = U.clamp((a.score || 50) + 5, 0, 100);
+            addLog(s, 'family', '你拒绝了' + c.name + '的求助，陪孩子一起算账、找门路。孩子咬牙自己扛了过去，人成熟了不少。');
+          } else {
+            addLog(s, 'family', '你拒绝了' + c.name + '。孩子沉默了很久，之后联系明显少了。');
+          }
+          return;
+        }
+        var amt = opt.act === 'half' ? half : full;
+        s.st.money -= amt;
+        c.bond = U.clamp(c.bond + (opt.act === 'full' ? 9 : 5), 0, 100);
+        if (a.status === '失业') {
+          a.score = U.clamp((a.score || 50) + 3, 0, 100);
+          if (U.chance(opt.act === 'full' ? 0.35 : 0.5)) {
+            a.status = '就业';
+            a.income = Math.round(Math.max(4000, (a.incomeBase || 6500) * U.rand(0.9, 1.05)));
+            a.incomeBase = a.income;
+            addLog(s, 'family', '你的支持帮' + c.name + '渡过难关，孩子重新就业，月收入约 ¥' + U.money(a.income) + '。', true);
+            return;
+          }
+        }
+        if (opt.act === 'full' && U.chance(0.3)) a.dependent = true; /* 全额包办养出依赖，下次开口更理直气壮 */
+        addLog(s, 'family', '你支持了' + c.name + ' ¥' + U.money(amt) + '。' + (a.dependent ? '孩子似乎习惯了有事找爸妈。' : '孩子连声道谢，说以后一定孝顺你们。'));
+      }
+    };
+  }
+  /* 催婚催生连续博弈 */
+  function urgePopup(s, c, kind) {
+    var a = ensureAdult(c, s);
+    var isMarry = kind === 'marry';
+    s.pending = {
+      kind: 'choice', eyebrow: isMarry ? '催 婚 博 弈' : '催 生 博 弈',
+      title: (isMarry ? '催' : '催') + c.name + (isMarry ? '结婚' : '生孩子'),
+      desc: c.name + '今年 ' + c.age + ' 岁，' + (isMarry ? '还没成家' : '结婚了还没孩子') + '。你已经催过 ' + a.urgeCount + ' 次，亲子关系 ' + Math.round(c.bond) + '/100。催得越急，孩子越抗拒；完全不催，又怕耽误了。',
+      options: [
+        { t: '温和提醒，介绍靠谱对象/聊聊育儿', d: '亲子关系-1 · 成家/生育意愿小幅提升', act: 'soft' },
+        { t: '强硬施压：再不' + (isMarry ? '结婚' : '生') + '就别回家', d: '亲子关系大幅下降 · 可能妥协，也可能翻脸搬走', act: 'hard' },
+        { t: '尊重孩子，不催了', d: '亲子关系+6 · 孩子自己做主', act: 'free' }
+      ],
+      onPick: function (i, opt) { urgeResolve(s, c, kind, opt.act); }
+    };
+  }
+  function urgeResolve(s, c, kind, act) {
+    var a = ensureAdult(c, s);
+    if (act === 'free') {
+      c.bond = U.clamp(c.bond + 6, 0, 100);
+      a.urgeCount = Math.max(0, a.urgeCount - 1);
+      addLog(s, 'family', '你告诉' + c.name + '：' + (kind === 'marry' ? '结婚' : '生孩子') + '的事你自己做主，爸妈不催了。孩子明显松了口气，主动陪你聊了很久。');
+      return;
+    }
+    a.urgeCount++;
+    var resist = Math.min(0.75, 0.18 + a.urgeCount * 0.11 - (c.bond - 50) / 300);
+    if (act === 'soft') {
+      c.bond = U.clamp(c.bond - 1, 0, 100);
+      if (kind === 'marry') a.marryBoost = true; else a.babyBoost = true;
+      addLog(s, 'family', '你温和地催了催' + c.name + (kind === 'marry' ? '的婚事，还张罗介绍对象' : '，聊了聊带孙辈的快乐') + '。孩子嘴上敷衍，心里多少听进去一点。');
+      return;
+    }
+    /* 强硬施压：连续博弈，抗拒随催促次数上升 */
+    if (U.chance(resist)) {
+      c.bond = U.clamp(c.bond - 14, 0, 100);
+      if (a.urgeCount >= 3 && U.chance(0.4)) {
+        a.away = true; a.city = U.pick(AWAY_CITIES);
+        addLog(s, 'family', c.name + '被催急了，搬去' + a.city + '定居，过年都不回来，电话也很少接。催婚催成了疏远。', true);
+      } else {
+        addLog(s, 'family', c.name + '和你大吵一架：我的' + (kind === 'marry' ? '婚姻' : '人生') + '我自己做主！亲子关系明显受损。');
+      }
+      s.st.stress = U.clamp(s.st.stress + 5, 0, 100);
+    } else {
+      c.bond = U.clamp(c.bond - 6, 0, 100);
+      if (kind === 'marry') {
+        a.married = true; a.divorced = false;
+        a.spouse = G.randomName ? G.randomName(c.gender === '男' ? '女' : '男') : '伴侣';
+        addLog(s, 'family', '在你的强硬催促下，' + c.name + '妥协结婚了，配偶是' + a.spouse + '。婚礼办了，孩子脸上的笑却有点勉强。', true);
+      } else {
+        a.kids = (a.kids || 0) + 1;
+        if (G.syncGrandchildren) G.syncGrandchildren(s);
+        addLog(s, 'family', '在你的催促下，' + c.name + '有了孩子，你当上了' + (s.gender === '男' ? '爷爷/外公' : '奶奶/外婆') + '。', true);
+      }
+    }
+  }
+  /* 子女年度（2月结算，避开 v6 成年线时序）：状态机 + 啃老 + 反哺 + 催婚催生 */
+  function kidsYearly(s) {
+    var L = ensureLife(s);
+    if (L.kidYear === s.date.y) return;
+    L.kidYear = s.date.y;
+    var adults = (s.children || []).filter(function (c) { return c.age >= 22; });
+    adults.forEach(function (c) { kidStatusYearly(s, c); });
+    /* 反哺：父母年长/退休后，成年子女按收入与亲情年度养老钱 */
+    adults.forEach(function (c) {
+      var a = ensureAdult(c, s);
+      if ((s.age >= 55 || s.flags.retired) && a.status === '就业' && a.income >= 7000 && c.bond >= 45) {
+        var rate = 0.02 + Math.max(0, c.bond - 50) / 100 * 0.07;
+        if (a.away) rate *= 0.55; /* 定居异地：钱少但节日红包补 */
+        var amt = Math.round(Math.min(120000, a.income * 12 * rate));
+        if (s.st.money < 0) amt = Math.round(amt * 1.8); /* 父母困难时救急 */
+        if (amt >= 3000) {
+          s.st.money += amt;
+          a.filialTotal += amt;
+          if (a.away) amt += 0; /* 红包已含在日志口径 */
+          addLog(s, 'family', c.name + '今年给你转了 ¥' + U.money(amt) + ' 养老钱' + (a.away ? '（定居' + a.city + '，节日还发了红包）' : '') + '。养儿防老，莫过如此。');
+        }
+      }
+    });
+    if (s.pending) return;
+    /* 啃老开口（每年至多一个孩子） */
+    for (var i = 0; i < adults.length; i++) {
+      var c = adults[i], a = ensureAdult(c, s);
+      if (monthKeyOf(s) - a.lastAskMonth < 18) continue;
+      var need = 0, reason = '';
+      if ((a.status === '失业' || a.justLostJobYear === s.date.y) && s.age < 75) { need = U.int(30000, 90000); reason = '失业在家，房租和生活费快撑不住了'; }
+      else if (a.status === '就业' && a.income > 0 && a.income < 5500 && c.age <= 35 && U.chance(0.35)) { need = U.int(20000, 60000); reason = '收入不高，攒不下钱'; }
+      else if (a.married && c.age >= 26 && c.age <= 36 && !a.houseHelped && U.chance(0.16)) { need = U.int(100000, 300000); reason = '想买房安家，首付还差一截'; a.houseHelped = true; }
+      else if (a.dependent && U.chance(0.3)) { need = U.int(20000, 80000); reason = '又遇到了用钱的地方，习惯性地找爸妈'; }
+      if (need && s.st.money > 20000) { kidAskPopup(s, c, need, reason); return; }
+    }
+    /* 催婚催生（每年至多一次，孩子26岁后） */
+    if (L.urgeYear === s.date.y) return;
+    for (var j = 0; j < adults.length; j++) {
+      var c2 = adults[j], a2 = ensureAdult(c2, s);
+      if (!a2.married && c2.age >= 27 && c2.age <= 40 && U.chance(0.55)) {
+        L.urgeYear = s.date.y; urgePopup(s, c2, 'marry'); return;
+      }
+      if (a2.married && !a2.kids && c2.age >= 29 && c2.age <= 40 && U.chance(0.45)) {
+        L.urgeYear = s.date.y; urgePopup(s, c2, 'baby'); return;
+      }
+    }
+  }
+  G.kidsYearly = kidsYearly;
+  function openKidFamily(s) {
+    s = s || G.state;
+    var adults = (s.children || []).map(function (c, i) { return { c: c, i: i }; }).filter(function (x) { return x.c.age >= 18; });
+    if (!adults.length) { lifeToast('还没有成年子女', 'bad'); return; }
+    beginChoice(s, {
+      cancellable: true, cancelLabel: '关闭', eyebrow: '子 女 往 来', title: '成年子女状态',
+      desc: '子女状态会随年份变化：就业/失业/离婚/定居异地。你年长后，子女会按收入与亲情反哺养老钱；子女困难时也可能开口求助。',
+      options: adults.map(function (x) {
+        var a = ensureAdult(x.c, s);
+        return {
+          t: x.c.name + '（' + x.c.age + '岁 · ' + a.status + '）',
+          d: (a.career || '摸索中') + (a.income ? ' · 月入 ¥' + U.money(a.income) : ' · 无收入') +
+            ' · ' + (a.married ? '已婚' : a.divorced ? '离异' : '未婚') + (a.kids ? ' · ' + a.kids + '个孩子' : '') +
+            ' · ' + (a.away ? '定居' + a.city : '在本地') + ' · 亲子关系 ' + Math.round(x.c.bond) + '/100' +
+            (a.filialTotal ? ' · 累计反哺 ¥' + U.money(a.filialTotal) : ''),
+          idx: x.i
+        };
+      }),
+      onPick: function (i, opt) { openKidMenu(s, opt.idx); }
+    });
+  }
+  G.openKidFamily = openKidFamily;
+  function openKidMenu(s, idx) {
+    var c = s.children[idx];
+    if (!c) return;
+    var a = ensureAdult(c, s);
+    var opts = [
+      { t: '打电话聊聊近况', d: '亲子关系+3，你压力-2', act: 'call' },
+      { t: '资助 ¥50,000', d: '亲子关系+5，孩子事业/生活改善', cost: 50000, act: 'give' }
+    ];
+    if (!a.married && c.age >= 24) opts.push({ t: '催婚', d: '已催 ' + a.urgeCount + ' 次 · 催得越急越抗拒', act: 'urgeMarry' });
+    if (a.married && !a.kids && c.age >= 26) opts.push({ t: '催生', d: '已催 ' + a.urgeCount + ' 次 · 催得越急越抗拒', act: 'urgeBaby' });
+    if (s.age >= 55 || s.flags.retired) opts.push({ t: '聊聊养老安排', d: '探探孩子反哺与照护意愿', act: 'pension' });
+    beginChoice(s, {
+      cancellable: true, cancelLabel: '返回', eyebrow: '子 女 往 来', title: c.name + '（' + c.age + '岁 · ' + a.status + '）',
+      desc: (a.career || '摸索中') + (a.income ? ' · 月入 ¥' + U.money(a.income) : '') + ' · ' + (a.away ? '定居' + a.city : '在本地') + ' · 亲子关系 ' + Math.round(c.bond) + '/100',
+      options: opts,
+      onPick: function (i, opt) {
+        if (opt.act === 'call') {
+          c.bond = U.clamp(c.bond + 3, 0, 100);
+          s.st.stress = U.clamp(s.st.stress - 2, 0, 100);
+          addLog(s, 'family', '你和' + c.name + '通了很久电话，聊工作、聊生活，关系又近了一点。');
+        } else if (opt.act === 'give') {
+          s.st.money -= 50000;
+          c.bond = U.clamp(c.bond + 5, 0, 100);
+          a.score = U.clamp((a.score || 50) + 3, 0, 100);
+          if (a.status === '失业' && U.chance(0.5)) {
+            a.status = '就业';
+            a.income = Math.round(Math.max(4000, (a.incomeBase || 6500) * 0.95));
+            a.incomeBase = a.income;
+            addLog(s, 'family', '你的资助帮' + c.name + '重新就业，月收入约 ¥' + U.money(a.income) + '。', true);
+          } else addLog(s, 'family', '你资助了' + c.name + ' ¥50,000，孩子很感激。');
+        } else if (opt.act === 'urgeMarry') urgePopup(s, c, 'marry');
+        else if (opt.act === 'urgeBaby') urgePopup(s, c, 'baby');
+        else if (opt.act === 'pension') {
+          if (c.bond >= 60 && a.status === '就业') {
+            c.bond = U.clamp(c.bond + 2, 0, 100);
+            addLog(s, 'family', c.name + '拍着胸脯说：爸妈养老的事包在我身上，每年养老钱只多不少。');
+          } else if (a.away) {
+            addLog(s, 'family', c.name + '在' + a.city + '安了家，说只能多打钱、少陪伴，语气里有些愧疚。');
+          } else {
+            c.bond = U.clamp(c.bond - 2, 0, 100);
+            addLog(s, 'family', '聊到养老，' + c.name + '支支吾吾，自己日子也不宽裕。');
+          }
+        }
+      }
+    });
+  }
+
+  /* ---------------- 5) 医保保险 ---------------- */
+  function medicalType(s) {
+    var L = ensureLife(s);
+    var months = (s.social && s.social.months) || 0;
+    if (s.flags.retired && months >= 180) return { k: '职工退休医保', rate: 0.80, deductible: 800, cap: 400000 };
+    if ((s.job && s.job.insured !== false && s.job.special !== 'biz') || months >= 12) return { k: '职工医保', rate: 0.75, deductible: 1000, cap: 300000 };
+    if (L.ins.residentYear === s.date.y) return { k: '居民医保', rate: 0.55, deductible: 800, cap: 150000 };
+    if (s.age < 18) return { k: '居民医保（家庭参保）', rate: 0.55, deductible: 800, cap: 150000 };
+    return { k: '无医保', rate: 0, deductible: 0, cap: 0 };
+  }
+  G.medicalType = medicalType;
+  var POLICY_DEFS = {
+    million: { n: '百万医疗险', desc: '医保报销后自付超1万免赔额部分100%赔付（年上限200万），等待期90天', maxAge: 65 },
+    critical: { n: '重疾险（保额30万）', desc: '确诊重疾（重症/恶性肿瘤等）一次性赔付30万，等待期90天，赔付后保单终止', maxAge: 60 },
+    accident: { n: '意外险', desc: '意外医疗自付部分赔80%，大额意外另给付2万伤残/康复金，无等待期', maxAge: 70 }
+  };
+  G.POLICY_DEFS = POLICY_DEFS;
+  function insurancePremium(s, key) {
+    var age = s.age;
+    var base = key === 'million' ? 280 + age * 16 : key === 'critical' ? 1800 + age * 85 : 300;
+    var sick = ensureV4(s).diseases.some(function (d) { return d.sev >= 2; });
+    if (sick && key !== 'accident') base = Math.round(base * 1.5); /* 带病投保加费 */
+    return Math.round(base);
+  }
+  G.insurancePremium = insurancePremium;
+  /* 医疗结算：医保报销 → 百万医疗/意外险理赔 → 重疾给付，返回自付净额与明细 */
+  function medicalSettle(s, gross, kind, diseaseName, sev) {
+    gross = Math.max(0, Math.round(U.finite(gross, 0)));
+    var L = ensureLife(s), ins = L.ins;
+    var mt = medicalType(s);
+    var rate = mt.rate;
+    if (!L.move.settled && rate > 0) rate = Math.max(0, rate - 0.10); /* 异地就医未备案/未落户报销打折 */
+    var reimburse = gross > mt.deductible ? Math.min(mt.cap, Math.round((gross - mt.deductible) * rate)) : 0;
+    var selfPay = gross - reimburse;
+    var claim = 0, notes = [];
+    if (reimburse > 0) notes.push(mt.k + '报销 ¥' + U.money(reimburse));
+    var mk = monthKeyOf(s);
+    var pol = ins.policies;
+    if (pol.million && pol.million.active && mk >= pol.million.waitingUntil && selfPay > 10000) {
+      var c1 = Math.min(2000000, selfPay - 10000);
+      claim += c1; selfPay -= c1;
+      pol.million.claims = (pol.million.claims || 0) + c1;
+      notes.push('百万医疗险理赔 ¥' + U.money(c1));
+    }
+    if (kind === 'accident' && pol.accident && pol.accident.active && selfPay > 0) {
+      var c2 = Math.round(selfPay * 0.8) + (gross >= 50000 ? 20000 : 0);
+      claim += c2; selfPay = Math.max(0, selfPay - Math.round(selfPay * 0.8));
+      pol.accident.claims = (pol.accident.claims || 0) + c2;
+      notes.push('意外险理赔 ¥' + U.money(c2));
+    }
+    var isCritical = sev >= 3 || /恶性肿瘤|脑卒中|心肌梗死|冠心病/.test(diseaseName || '');
+    if (kind === 'disease' && isCritical && pol.critical && pol.critical.active && mk >= pol.critical.waitingUntil) {
+      claim += 300000;
+      pol.critical.claims = (pol.critical.claims || 0) + 300000;
+      pol.critical.active = false; /* 重疾赔付后保单终止 */
+      notes.push('重疾险一次性赔付 ¥30万（保单终止）');
+    }
+    ins.totalReimburse += reimburse;
+    ins.totalClaim += claim;
+    var net = gross - reimburse - claim; /* 自付净额：重疾/伤残金超出医疗费时为负（净收入） */
+    ins.lastSettle = { year: s.date.y, gross: gross, reimburse: reimburse, claim: claim, net: net, type: mt.k };
+    return { gross: gross, reimburse: reimburse, claim: claim, net: net, type: mt.k, note: notes.join('，') };
+  }
+  G.medicalSettle = medicalSettle;
+  function openInsurance(s) {
+    s = s || G.state;
+    var L = ensureLife(s), ins = L.ins, mt = medicalType(s);
+    var opts = [];
+    if (mt.k === '无医保' || ins.residentYear !== s.date.y) {
+      opts.push({ t: '缴纳居民医保（¥400/年）', d: '住院报销55%，无职工医保时的兜底保障', cost: 400, act: 'resident' });
+    }
+    Object.keys(POLICY_DEFS).forEach(function (key) {
+      var def = POLICY_DEFS[key], p = ins.policies[key];
+      if (p && p.active) {
+        opts.push({ t: def.n + '（已投保）', d: '年保费 ¥' + U.money(p.premium) + ' · 累计理赔 ¥' + U.money(p.claims || 0) + (monthKeyOf(s) < p.waitingUntil ? ' · 等待期中' : ' · 保障中') + ' · 点击退保', act: 'cancel_' + key });
+      } else if (s.age <= def.maxAge) {
+        var prem = insurancePremium(s, key);
+        opts.push({ t: '投保' + def.n + '（¥' + U.money(prem) + '/年）', d: def.desc + (ensureV4(s).diseases.some(function (d) { return d.sev >= 2; }) && key !== 'accident' ? ' · 有既往症，保费加费50%' : ''), cost: prem, act: 'buy_' + key });
+      } else {
+        opts.push({ t: def.n + '（超龄不可投）', d: '投保年龄上限 ' + def.maxAge + ' 岁', act: 'none' });
+      }
+    });
+    beginChoice(s, {
+      cancellable: true, cancelLabel: '关闭', eyebrow: '医 保 保 险', title: '医疗保障',
+      desc: '当前医保：' + mt.k + (mt.rate ? '（住院报销约' + Math.round(mt.rate * 100) + '%，起付线 ¥' + mt.deductible + (L.move.settled ? '' : '，异地未落户再打折10%') + '）' : '（生病全自费！）') +
+        ' · 累计保费 ¥' + U.money(ins.totalPremium) + ' · 累计医保报销 ¥' + U.money(ins.totalReimburse) + ' · 累计商业理赔 ¥' + U.money(ins.totalClaim) +
+        '。商业保险每年1月自动续保扣费，余额不足将失效。',
+      options: opts,
+      onPick: function (i, opt) {
+        if (opt.act === 'resident') {
+          s.st.money -= 400; ins.residentYear = s.date.y; ins.totalPremium += 400;
+          addLog(s, 'health', '你缴纳了居民医保 ¥400，本年度住院可报销约55%。');
+          return;
+        }
+        if (opt.act.indexOf('buy_') === 0) {
+          var key = opt.act.slice(4), prem = insurancePremium(s, key);
+          s.st.money -= prem; ins.totalPremium += prem;
+          ins.policies[key] = { active: true, sinceYear: s.date.y, premium: prem, claims: 0, waitingUntil: monthKeyOf(s) + (key === 'accident' ? 0 : 3) };
+          addLog(s, 'health', '你投保了' + POLICY_DEFS[key].n + '，年保费 ¥' + U.money(prem) + (key === 'accident' ? '，立即生效。' : '，等待期90天后生效。'), true);
+          return;
+        }
+        if (opt.act.indexOf('cancel_') === 0) {
+          var k2 = opt.act.slice(7);
+          ins.policies[k2].active = false;
+          addLog(s, 'health', '你退保了' + POLICY_DEFS[k2].n + '，今后不再自动续保。');
+        }
+      }
+    });
+  }
+  G.openInsurance = openInsurance;
+  /* 保费年度续保（1月月结） */
+  function insuranceYearly(s) {
+    var L = ensureLife(s);
+    if (L.premiumYear === s.date.y) return;
+    L.premiumYear = s.date.y;
+    var ins = L.ins;
+    Object.keys(ins.policies).forEach(function (key) {
+      var p = ins.policies[key];
+      if (!p || !p.active || p.sinceYear === s.date.y) return;
+      var prem = insurancePremium(s, key);
+      if (s.st.money >= prem) {
+        s.st.money -= prem; ins.totalPremium += prem; p.premium = prem;
+        addLog(s, 'health', POLICY_DEFS[key].n + '自动续保，扣除年保费 ¥' + U.money(prem) + '。');
+      } else {
+        p.active = false;
+        addLog(s, 'health', '现金不足，' + POLICY_DEFS[key].n + '续保失败，保障失效。', true);
+      }
+    });
+    if (ins.residentYear && ins.residentYear === s.date.y - 1 && medicalType(s).k === '无医保') {
+      if (s.st.money >= 400) {
+        s.st.money -= 400; ins.residentYear = s.date.y; ins.totalPremium += 400;
+        addLog(s, 'health', '居民医保自动续缴 ¥400。');
+      } else addLog(s, 'health', '居民医保未续缴，今年生病将全自费。', true);
+    }
+  }
+
+  /* ---------------- 6) 法律维权 ---------------- */
+  var DISPUTE_TYPES = {
+    labor: { n: '劳动纠纷', stages: ['与公司协商', '劳动调解', '劳动仲裁', '法院诉讼'], stageP: [0.42, 0.55, 0.68, 0.72] },
+    consumer: { n: '消费纠纷', stages: ['与商家协商', '12315投诉', '消协调解', '法院诉讼'], stageP: [0.45, 0.58, 0.62, 0.70] },
+    traffic: { n: '交通事故索赔', stages: ['与对方协商', '交警调解', '保险理赔谈判', '法院诉讼'], stageP: [0.40, 0.55, 0.65, 0.74] },
+    scam: { n: '被骗追赃', stages: ['报警立案', '警方追赃', '检察院起诉', '法院判决执行'], stageP: [0.30, 0.38, 0.50, 0.60] }
+  };
+  G.DISPUTE_TYPES = DISPUTE_TYPES;
+  function spawnDispute(s, type, amount, opp, why) {
+    var L = ensureLife(s);
+    if (L.legal.cases.some(function (c) { return c.type === type; })) return null; /* 同类纠纷不叠加 */
+    var evidence = U.clamp(45 + (s.attrs.eq || 50) * 0.3 + (monthKeyOf(s) < L.legal.evidenceUntil ? 18 : 0) + U.rand(-8, 12), 5, 95);
+    var c = {
+      id: 'D' + (L.legal.seq++), type: type, amount: Math.round(amount), opp: opp || '对方',
+      stage: 0, evidence: Math.round(evidence), startedMonth: monthKeyOf(s), nextMonth: monthKeyOf(s), why: why || ''
+    };
+    L.legal.cases.push(c);
+    L.legal.lastSpawnMonth = monthKeyOf(s);
+    addLog(s, 'event', '【' + DISPUTE_TYPES[type].n + '】' + why + ' 涉及金额约 ¥' + U.money(c.amount) + '，证据强度 ' + c.evidence + '/100。可在「主动行动·法律维权」按流程推进：' + DISPUTE_TYPES[type].stages.join(' → ') + '（12个月内须解决，逾期失效）。', true);
+    return c;
+  }
+  G.spawnDispute = spawnDispute;
+  function legalAct(s, caseId, approach) {
+    var L = ensureLife(s);
+    var c = L.legal.cases.filter(function (x) { return x.id === caseId; })[0];
+    if (!c) return null;
+    var def = DISPUTE_TYPES[c.type];
+    if (monthKeyOf(s) < c.nextMonth) { lifeToast('流程推进中，' + (c.nextMonth - monthKeyOf(s)) + ' 个月后可进入下一步', 'bad'); return null; }
+    var lawyerCost = approach === 'lawyer' ? Math.max(3000, Math.round(c.amount * 0.06)) : 0;
+    if (lawyerCost && s.st.money < lawyerCost) { lifeToast('现金不足请律师（需 ¥' + U.money(lawyerCost) + '）', 'bad'); return null; }
+    if (lawyerCost) { s.st.money -= lawyerCost; L.legal.totalPaid += lawyerCost; }
+    var p = def.stageP[c.stage] + (c.evidence - 55) / 220 + (approach === 'lawyer' ? 0.16 : approach === 'soft' ? -0.04 : 0.03);
+    p = U.clamp(p, 0.05, 0.95);
+    s.st.stress = U.clamp(s.st.stress + (approach === 'hard' ? 5 : 3), 0, 100);
+    var stageName = def.stages[c.stage];
+    if (U.chance(p)) {
+      var rate = approach === 'soft' ? U.rand(0.55, 0.8) : U.rand(0.8, 1.05);
+      var got = Math.round(c.amount * rate);
+      s.st.money += got;
+      L.legal.totalRecovered += got;
+      L.legal.cases = L.legal.cases.filter(function (x) { return x.id !== c.id; });
+      addLog(s, 'event', '【维权成功】' + def.n + '在「' + stageName + '」阶段解决：' + c.opp + '赔付 ¥' + U.money(got) + (lawyerCost ? '（律师费 ¥' + U.money(lawyerCost) + '）' : '') + '，案件了结。', true);
+      return { ok: true, got: got };
+    }
+    c.stage++;
+    c.evidence = U.clamp(c.evidence + 6, 0, 98); /* 推进过程补充证据 */
+    c.nextMonth = monthKeyOf(s) + (c.stage >= 3 ? 2 : 1);
+    if (c.stage >= def.stages.length) {
+      L.legal.cases = L.legal.cases.filter(function (x) { return x.id !== c.id; });
+      s.st.rep = U.clamp(s.st.rep - 2, -50, 100);
+      addLog(s, 'event', '【维权失败】' + def.n + '走完所有流程仍未获赔，¥' + U.money(c.amount) + ' 打了水漂。吃一堑长一智，今后留好证据。', true);
+      return { ok: false, done: true };
+    }
+    addLog(s, 'event', '【' + def.n + '】「' + stageName + '」未谈拢，进入下一阶段「' + def.stages[c.stage] + '」（' + (c.nextMonth - monthKeyOf(s)) + ' 个月后可推进，证据强度升至 ' + c.evidence + '）。');
+    return { ok: false, stage: c.stage };
+  }
+  G.legalAct = legalAct;
+  function openLegal(s) {
+    s = s || G.state;
+    var L = ensureLife(s);
+    var opts = L.legal.cases.map(function (c) {
+      var def = DISPUTE_TYPES[c.type];
+      var wait = Math.max(0, c.nextMonth - monthKeyOf(s));
+      return {
+        t: def.n + ' · ¥' + U.money(c.amount) + '（' + def.stages[c.stage] + '）',
+        d: c.why + ' · 证据 ' + c.evidence + '/100 · ' + (wait ? wait + ' 个月后可推进' : '可立即推进') + ' · 已历 ' + (monthKeyOf(s) - c.startedMonth) + '/12 个月',
+        caseId: c.id
+      };
+    });
+    opts.push({ t: '日常留存证据（¥500）', d: '合同/聊天记录/发票归档12个月 · 未来纠纷证据强度+18', cost: 500, act: 'evidence' });
+    opts.push({ t: '法律咨询（¥1,000）', d: '律师答疑 · 现有案件证据+8，情商+0.5', cost: 1000, act: 'consult' });
+    beginChoice(s, {
+      cancellable: true, cancelLabel: '关闭', eyebrow: '法 律 维 权', title: L.legal.cases.length ? '进行中的纠纷（' + L.legal.cases.length + '）' : '暂无纠纷',
+      desc: '劳动/消费/交通事故/被骗纠纷按 协商→投诉调解→仲裁→诉讼 推进，每阶段有成功率（证据、律师、态度影响），耗时耗神但能追回损失。累计追回 ¥' + U.money(L.legal.totalRecovered) + '，维权支出 ¥' + U.money(L.legal.totalPaid) + '。',
+      options: opts,
+      onPick: function (i, opt) {
+        if (opt.act === 'evidence') {
+          s.st.money -= 500; L.legal.totalPaid += 500;
+          L.legal.evidenceUntil = monthKeyOf(s) + 12;
+          addLog(s, 'event', '你把合同、发票、聊天记录都归档备份了。真遇到纠纷，证据就是底气。');
+          return;
+        }
+        if (opt.act === 'consult') {
+          s.st.money -= 1000; L.legal.totalPaid += 1000;
+          L.legal.cases.forEach(function (c) { c.evidence = U.clamp(c.evidence + 8, 0, 98); });
+          s.attrs.eq = U.clamp(s.attrs.eq + 0.5, 1, 100);
+          addLog(s, 'event', '你咨询了律师，理清了维权路径与证据清单。');
+          return;
+        }
+        var c = L.legal.cases.filter(function (x) { return x.id === opt.caseId; })[0];
+        if (!c) return;
+        var def = DISPUTE_TYPES[c.type];
+        var lawyerCost = Math.max(3000, Math.round(c.amount * 0.06));
+        beginChoice(s, {
+          cancellable: true, cancelLabel: '暂不推进', eyebrow: '法 律 维 权',
+          title: def.n + ' · ' + def.stages[c.stage],
+          desc: c.why + ' 涉及 ¥' + U.money(c.amount) + '，证据强度 ' + c.evidence + '/100。选择推进方式：',
+          options: [
+            { t: '强硬推进', d: '成功率略升，压力+5，获赔比例高', approach: 'hard' },
+            { t: '温和协商', d: '成功率略降，获赔比例打折，伤和气少', approach: 'soft' },
+            { t: '请律师代理（¥' + U.money(lawyerCost) + '）', d: '成功率显著提升', cost: lawyerCost, approach: 'lawyer' }
+          ],
+          onPick: function (j, o2) { legalAct(s, c.id, o2.approach); }
+        });
+      }
+    });
+  }
+  G.openLegal = openLegal;
+  /* 纠纷自然触发（月结小概率 + 事件钩子）与过期清理 */
+  function legalMonthly(s) {
+    var L = ensureLife(s);
+    var mk = monthKeyOf(s);
+    L.legal.cases = L.legal.cases.filter(function (c) {
+      if (mk - c.startedMonth > 12) {
+        addLog(s, 'event', '【纠纷过期】' + DISPUTE_TYPES[c.type].n + '拖过12个月仍未解决，超过维权时效，¥' + U.money(c.amount) + ' 无法再追回。', true);
+        return false;
+      }
+      return true;
+    });
+    if (s.age < 18 || mk - L.legal.lastSpawnMonth < 10) return;
+    /* 被骗：电信/投资诈骗，钱先损失，追赃走流程 */
+    if (s.st.money > 60000 && U.chance(0.0016 + (s.age >= 60 ? 0.0012 : 0))) {
+      var lost = Math.round(Math.min(s.st.money * U.rand(0.05, 0.22), U.int(20000, 260000)));
+      s.st.money -= lost;
+      s.st.stress = U.clamp(s.st.stress + 12, 0, 100);
+      spawnDispute(s, 'scam', lost, '诈骗团伙', '你遭遇电信诈骗，账户被转走 ¥' + U.money(lost) + '，已报警。');
+      return;
+    }
+    /* 消费纠纷：大额消费后商家跑路/货不对板 */
+    var consumed = s.finance && s.finance.consumed ? Object.keys(s.finance.consumed).length : 0;
+    if (consumed >= 2 && U.chance(0.0018)) {
+      spawnDispute(s, 'consumer', U.int(8000, 60000), '商家', '你预付的消费卡商家突然关门跑路，余额无法退还。');
+    }
+  }
+
+  /* ==========================================================
+     批次4：新增玩法第二组 + 系统补全
+     爱好宠物健身 / 年度规划 / 传承规划中心 / AI长期弧线(引擎侧) /
+     童年抉择 / 恋爱期 / 大学校园补全 / 创业经营回路(合伙人等) /
+     退役适应期+战友 / 新手引导。状态统一挂 s.life，旧存档补默认。
+     约束变更记录：考试难度真实化与登顶概率下调已获用户采纳，
+     但按排期留到下一批专门调整，本批次不顺手改这两处。
+     ========================================================== */
+  var HOBBIES = {
+    read: { n: '读书', attr: 'int', cost: 120, desc: '每月读一本书，智力与心境' },
+    calligraphy: { n: '书法绘画', attr: 'mor', cost: 200, desc: '笔墨养性，品德与耐心' },
+    music: { n: '乐器音乐', attr: 'cha', cost: 300, desc: '练琴唱歌，魅力与表达' },
+    photo: { n: '摄影', attr: 'eq', cost: 250, desc: '记录生活，观察与审美' },
+    cook: { n: '烹饪烘焙', attr: 'eq', cost: 180, desc: '下厨做饭，家人受益' },
+    garden: { n: '园艺种花', attr: 'mor', cost: 100, desc: '侍弄花草，解压长寿' },
+    chess: { n: '棋类桌游', attr: 'int', cost: 60, desc: '对弈交友，思维与社交' },
+    fishing: { n: '钓鱼', attr: 'luck', cost: 150, desc: '江边垂钓，心态与运气' }
+  };
+  G.HOBBIES = HOBBIES;
+  var PET_TYPES = {
+    cat: { n: '猫', cost: 800, food: 220, lifeYears: 15, desc: '独立黏人，适合忙碌的人' },
+    dog: { n: '狗', cost: 1200, food: 380, lifeYears: 13, desc: '忠诚陪伴，需要遛弯' },
+    rabbit: { n: '兔子', cost: 300, food: 120, lifeYears: 9, desc: '安静温顺，占地小' },
+    fish: { n: '观赏鱼', cost: 500, food: 80, lifeYears: 6, desc: '一缸清水，赏心悦目' },
+    bird: { n: '鹦鹉', cost: 600, food: 100, lifeYears: 18, desc: '学舌逗趣，陪伴长久' }
+  };
+  G.PET_TYPES = PET_TYPES;
+  var SPORTS = {
+    run: { n: '跑步', cost: 0, con: 1.0, desc: '晨跑夜跑，心肺与耐力，马拉松的根基' },
+    strength: { n: '力量训练', cost: 150, con: 1.1, desc: '器械自重，肌肉与骨骼' },
+    ball: { n: '球类运动', cost: 80, con: 0.9, desc: '篮球足球羽毛球，社交+体能' },
+    swim: { n: '游泳瑜伽', cost: 120, con: 0.9, desc: '低冲击，关节友好，老少皆宜' }
+  };
+  G.SPORTS = SPORTS;
+  var RACES = [
+    { k: '5k', n: '5公里健康跑', needRunLv: 1, fee: 60, baseMin: 38 },
+    { k: '10k', n: '10公里精英赛', needRunLv: 2, fee: 120, baseMin: 72 },
+    { k: 'half', n: '半程马拉松', needRunLv: 3, fee: 200, baseMin: 155 },
+    { k: 'full', n: '全程马拉松', needRunLv: 5, fee: 300, baseMin: 330 }
+  ];
+  G.RACES = RACES;
+  function hobbyItem(L, k) {
+    if (!L.hobby.items[k]) L.hobby.items[k] = { lv: 0, xp: 0, habit: 0, lastMonth: -99, count: 0 };
+    return L.hobby.items[k];
+  }
+  function sportItem(L, k) {
+    if (!L.sport.items[k]) L.sport.items[k] = { lv: 0, xp: 0, habit: 0, lastMonth: -99, count: 0 };
+    return L.sport.items[k];
+  }
+  function gainXp(s, item, amt, label) {
+    item.xp += amt; item.count++;
+    var need = 30 + item.lv * 25;
+    if (item.xp >= need && item.lv < 10) {
+      item.xp -= need; item.lv++;
+      s.st.rep = U.clamp(s.st.rep + 1, -50, 100);
+      addLog(s, 'event', '【' + label + '】坚持有了回报，你的' + label + '升到 ' + item.lv + ' 级。', item.lv >= 5);
+      if (item.lv === 5 || item.lv === 10) s.honors.push({ name: label + item.lv + '级', year: s.date.y, age: s.age });
+      return true;
+    }
+    return false;
+  }
+  function habitTouch(item, mk) {
+    if (mk - item.lastMonth === 1) item.habit++;
+    else if (mk - item.lastMonth > 1) item.habit = 1;
+    item.lastMonth = mk;
+    return item.habit;
+  }
+
+  function openHobbyPet(s) {
+    s = s || G.state; if (!s) return;
+    var L = ensureLife(s), mk = monthKeyOf(s), opts = [];
+    Object.keys(HOBBIES).forEach(function (k) {
+      var h = HOBBIES[k], it = hobbyItem(L, k);
+      var done = it.lastMonth === mk;
+      opts.push({ t: h.n + (it.lv ? '（' + it.lv + '级·习惯' + it.habit + '月）' : ''), d: h.desc + ' · ¥' + h.cost + '/次 · 每月一次' + (done ? ' · 本月已做' : ''), act: 'hobby_' + k, cost: h.cost });
+    });
+    var pet = L.pet;
+    if (pet.active) {
+      opts.push({ t: '陪伴' + pet.name + '（' + PET_TYPES[pet.species].n + '·' + Math.floor(pet.ageMonths / 12) + '岁·亲密度' + Math.round(pet.bond) + '）',
+        d: '健康' + Math.round(pet.hp) + '/100 · 月粮费¥' + PET_TYPES[pet.species].food + (pet.ill ? ' · 【生病中】点此带它就医' : ' · 遛弯玩耍增进感情'), act: 'pet_care' });
+    } else {
+      Object.keys(PET_TYPES).forEach(function (k) {
+        var p = PET_TYPES[k];
+        opts.push({ t: '领养一只' + p.n, d: p.desc + ' · 领养¥' + p.cost + ' · 月粮费¥' + p.food + ' · 寿命约' + p.lifeYears + '年', act: 'pet_adopt_' + k, cost: p.cost });
+      });
+    }
+    beginChoice(s, {
+      cancellable: true, cancelLabel: '先忙别的', eyebrow: '爱 好 与 宠 物', title: '闲暇时光',
+      desc: '爱好每月可练一次，连续坚持形成习惯（习惯≥3个月每月自动减压）；宠物是家人，会长大、生病、老去，陪伴减压但要花粮费与心思。当前现金 ¥' + U.money(s.st.money) + '。',
+      options: opts,
+      onPick: function (i, opt) { hobbyPetAct(s, opt); }
+    });
+  }
+  G.openHobbyPet = openHobbyPet;
+  function hobbyPetAct(s, opt) {
+    var L = ensureLife(s), mk = monthKeyOf(s);
+    if (opt.act.indexOf('hobby_') === 0) {
+      var k = opt.act.slice(6), h = HOBBIES[k], it = hobbyItem(L, k);
+      if (it.lastMonth === mk) { lifeToast('这个月已经练过' + h.n + '了，下个月再来', 'bad'); return; }
+      if (s.age < 18 && s.st.money < h.cost) { /* 未成年零花钱口径：父母支持，不扣负 */ }
+      else if (s.st.money < h.cost) { lifeToast('现金不足 ¥' + h.cost, 'bad'); return; }
+      else s.st.money -= h.cost;
+      var habit = habitTouch(it, mk);
+      if (!L.hobby.main) L.hobby.main = k;
+      var gain = 0.4 + it.lv * 0.05;
+      s.attrs[h.attr] = U.clamp(s.attrs[h.attr] + gain, 1, 100);
+      s.st.stress = U.clamp(s.st.stress - (4 + Math.min(4, habit)), 0, 100);
+      gainXp(s, it, 12 + habit * 2, h.n);
+      addLog(s, 'event', '你花时间' + h.n + '（习惯连续 ' + habit + ' 个月，' + h.n + ' ' + it.lv + ' 级），心情舒展了不少。');
+      return;
+    }
+    if (opt.act.indexOf('pet_adopt_') === 0) {
+      var sp = opt.act.slice(10), def = PET_TYPES[sp];
+      if (s.st.money < def.cost) { lifeToast('现金不足，领养需 ¥' + def.cost, 'bad'); return; }
+      s.st.money -= def.cost;
+      var names = { cat: ['小咪', '汤圆', '年糕', '团子'], dog: ['旺财', '豆豆', '大黄', '可乐'], rabbit: ['雪球', '小白', '棉花'], fish: ['金金', '小红', '泡泡'], bird: ['小绿', '皮皮', '多多'] };
+      L.pet = { active: true, name: U.pick(names[sp]), species: sp, ageMonths: U.int(2, 8), hp: U.int(82, 96), bond: 45,
+        lastCareMonth: mk, adoptedMonth: mk, ill: false, totalCost: def.cost };
+      addLog(s, 'family', '你领养了一只' + def.n + '，取名「' + L.pet.name + '」。从今天起，家里多了一个等你回家的小家伙。', true);
+      lifeToast('领养了' + L.pet.name, 'good');
+      return;
+    }
+    if (opt.act === 'pet_care') {
+      var pet = L.pet;
+      if (!pet.active) return;
+      if (pet.ill) {
+        var vet = U.int(600, 2400);
+        if (s.st.money < vet) { lifeToast('宠物就医需 ¥' + vet + '，现金不足', 'bad'); return; }
+        s.st.money -= vet; pet.totalCost += vet; pet.ill = false;
+        pet.hp = U.clamp(pet.hp + 22, 0, 100); pet.bond = U.clamp(pet.bond + 6, 0, 100);
+        addLog(s, 'family', '你带' + pet.name + '去宠物医院，花了 ¥' + U.money(vet) + '，它慢慢好起来，蹭了蹭你的手。', true);
+      } else {
+        pet.bond = U.clamp(pet.bond + 5, 0, 100);
+        pet.hp = U.clamp(pet.hp + 2, 0, 100);
+        s.st.stress = U.clamp(s.st.stress - 5, 0, 100);
+        addLog(s, 'family', '你陪' + pet.name + '玩了好一会儿（亲密度 ' + Math.round(pet.bond) + '/100），一天的疲惫都散了。');
+      }
+      pet.lastCareMonth = mk;
+    }
+  }
+  G.hobbyPetAct = hobbyPetAct;
+
+  function openSport(s) {
+    s = s || G.state; if (!s) return;
+    var L = ensureLife(s), mk = monthKeyOf(s), opts = [];
+    Object.keys(SPORTS).forEach(function (k) {
+      var d = SPORTS[k], it = sportItem(L, k);
+      opts.push({ t: d.n + (it.lv ? '（' + it.lv + '级·习惯' + it.habit + '月）' : ''), d: d.desc + (d.cost ? ' · ¥' + d.cost + '/次' : ' · 免费') + ' · 每月选一项坚持', act: 'sport_' + k, cost: d.cost });
+    });
+    RACES.forEach(function (r) {
+      var run = sportItem(L, 'run');
+      var best = L.sport.races.best[r.k];
+      var doneYear = L.sport.races.lastYear[r.k] === s.date.y;
+      opts.push({ t: '报名' + r.n, d: '需跑步' + r.needRunLv + '级（当前' + run.lv + '级）· 报名费¥' + r.fee + (best ? ' · 个人最佳 ' + best + ' 分钟' : '') + (doneYear ? ' · 今年已参赛' : ' · 每年一次'),
+        act: 'race_' + r.k, cost: r.fee });
+    });
+    beginChoice(s, {
+      cancellable: true, cancelLabel: '今天歇着', eyebrow: '健 康 运 动', title: '动起来',
+      desc: '体质 ' + Math.round(s.attrs.con) + '/100 · 健康 ' + Math.round(s.st.hp) + '/100。运动每月坚持一次涨体质（边际递减），形成习惯后每月自动减压回血；跑步升级可报名马拉松赛事。' +
+        (mk < L.sport.injuryUntil ? '【伤病恢复中】本月不宜剧烈运动。' : ''),
+      options: opts,
+      onPick: function (i, opt) { sportAct(s, opt); }
+    });
+  }
+  G.openSport = openSport;
+  function sportAct(s, opt) {
+    var L = ensureLife(s), mk = monthKeyOf(s);
+    if (opt.act.indexOf('sport_') === 0) {
+      var k = opt.act.slice(6), d = SPORTS[k], it = sportItem(L, k);
+      if (L.sport.lastMonth === mk) { lifeToast('这个月已经运动过了，坚持贵在每月不断', 'bad'); return; }
+      if (mk < L.sport.injuryUntil && k !== 'swim') { lifeToast('伤病恢复中，只能做游泳瑜伽这类低冲击运动', 'bad'); return; }
+      if (s.st.money < d.cost) { lifeToast('现金不足 ¥' + d.cost, 'bad'); return; }
+      s.st.money -= d.cost;
+      L.sport.lastMonth = mk;
+      var habit = habitTouch(it, mk);
+      var conGain = d.con * (s.attrs.con < 70 ? 1 : s.attrs.con < 85 ? 0.55 : 0.25);
+      s.attrs.con = U.clamp(s.attrs.con + conGain, 1, 100);
+      s.st.hp = U.clamp(s.st.hp + 2, 0, 100);
+      s.st.stress = U.clamp(s.st.stress - 6, 0, 100);
+      gainXp(s, it, 12 + habit * 2, d.n);
+      var injuryP = (s.age > 55 ? 0.05 : 0.02) + (s.attrs.con < 40 ? 0.03 : 0);
+      if (U.chance(injuryP)) {
+        L.sport.injuryUntil = mk + 2;
+        s.st.hp = U.clamp(s.st.hp - 6, 0, 100);
+        addLog(s, 'health', '你' + d.n + '时不慎拉伤，医生叮嘱休养两个月，期间只能低冲击运动。', true);
+      } else {
+        addLog(s, 'health', '你坚持' + d.n + '（习惯连续 ' + habit + ' 个月，' + d.n + ' ' + it.lv + ' 级），体质升至 ' + Math.round(s.attrs.con) + '。');
+      }
+      return;
+    }
+    if (opt.act.indexOf('race_') === 0) {
+      var rk = opt.act.slice(5), race = null;
+      RACES.forEach(function (r) { if (r.k === rk) race = r; });
+      var run = sportItem(L, 'run');
+      if (run.lv < race.needRunLv) { lifeToast(race.n + '需跑步 ' + race.needRunLv + ' 级，先把跑步习惯练起来', 'bad'); return; }
+      if (L.sport.races.lastYear[rk] === s.date.y) { lifeToast('今年已经参加过' + race.n, 'bad'); return; }
+      if (s.st.money < race.fee) { lifeToast('报名费 ¥' + race.fee + '，现金不足', 'bad'); return; }
+      s.st.money -= race.fee;
+      L.sport.races.lastYear[rk] = s.date.y;
+      var finishP = U.clamp(0.55 + run.lv * 0.06 + (s.attrs.con - 50) / 200 - Math.max(0, s.age - 50) * 0.008, 0.15, 0.97);
+      if (U.chance(finishP)) {
+        var mins = Math.round(race.baseMin * (1.25 - run.lv * 0.045 - (s.attrs.con - 50) / 400) * U.rand(0.94, 1.06));
+        var prevBest = L.sport.races.best[rk];
+        var isPB = !prevBest || mins < prevBest;
+        if (isPB) L.sport.races.best[rk] = mins;
+        L.sport.races.done.push({ k: rk, year: s.date.y, mins: mins });
+        s.st.rep = U.clamp(s.st.rep + (rk === 'full' ? 5 : rk === 'half' ? 3 : 2), -50, 100);
+        s.attrs.con = U.clamp(s.attrs.con + 1, 1, 100);
+        s.st.stress = U.clamp(s.st.stress - 10, 0, 100);
+        if (rk === 'full' || rk === 'half') s.honors.push({ name: race.n + '完赛（' + mins + '分钟）', year: s.date.y, age: s.age });
+        addLog(s, 'health', '你完成' + race.n + '，成绩 ' + mins + ' 分钟' + (isPB ? '，刷新个人最佳！' : '。') + '冲过终点那一刻，什么烦恼都值了。', true);
+        lifeToast(race.n + '完赛 ' + mins + ' 分钟', 'good');
+      } else {
+        s.st.hp = U.clamp(s.st.hp - 5, 0, 100);
+        L.sport.injuryUntil = mk + 1;
+        addLog(s, 'health', '你在' + race.n + '中途体力不支退赛，医护人员扶你到路边休息。明年再战。', true);
+      }
+    }
+  }
+  G.sportAct = sportAct;
+
+  /* ---------------- 年度规划 ---------------- */
+  function planMetric(s, k) {
+    var L = ensureLife(s);
+    if (k === 'save') return Math.max(0, s.st.money);
+    if (k === 'con') return Math.round(s.attrs.con);
+    if (k === 'perf') return s.job ? Math.round(s.job.perf || 60) : 0;
+    if (k === 'family') {
+      var v = s.marriage ? s.marriage.rel : 50;
+      if (s.children.length) v = (v + s.children.reduce(function (a, c) { return a + (c.bond || 60); }, 0) / s.children.length) / 2;
+      return Math.round(v);
+    }
+    if (k === 'learn') return (s.certs || []).length * 10 + Math.round(s.attrs.int);
+    if (k === 'sport') return Object.keys(L.sport.items).reduce(function (a, kk) { return a + (L.sport.items[kk].count || 0); }, 0);
+    if (k === 'media') return L.media.followers;
+    if (k === 'debt') return -Math.round((s.finance.loans || []).reduce(function (a, l) { return a + (l.balance || 0); }, 0));
+    return 0;
+  }
+  var PLAN_DEFS = [
+    { k: 'save', n: '攒钱目标', delta: function (s) { return Math.max(20000, Math.round(Math.max(0, s.st.money) * 0.15)); }, fmt: function (v) { return '¥' + U.money(v); } },
+    { k: 'con', n: '体质提升', delta: function () { return 5; }, fmt: function (v) { return v + ' 点'; } },
+    { k: 'perf', n: '工作绩效', delta: function () { return 12; }, fmt: function (v) { return v + ' 分'; }, need: function (s) { return !!s.job; } },
+    { k: 'family', n: '陪伴家人', delta: function () { return 10; }, fmt: function (v) { return v + ' 分'; } },
+    { k: 'learn', n: '学习成长', delta: function () { return 8; }, fmt: function (v) { return v + ' 分'; } },
+    { k: 'sport', n: '运动习惯', delta: function () { return 8; }, fmt: function (v) { return '累计' + v + ' 次'; } },
+    { k: 'media', n: '副业涨粉', delta: function (s) { return Math.max(2000, Math.round(ensureLife(s).media.followers * 0.5)); }, fmt: function (v) { return U.money(v) + ' 粉'; }, need: function (s) { return ensureLife(s).media.active; } },
+    { k: 'debt', n: '还清债务', delta: function (s) { return Math.max(10000, Math.round(-planMetric(s, 'debt') * 0.4)); }, fmt: function (v) { return '负债降至 ¥' + U.money(-v); }, need: function (s) { return planMetric(s, 'debt') < 0; } }
+  ];
+  function planDef(k) { var r = null; PLAN_DEFS.forEach(function (d) { if (d.k === k) r = d; }); return r; }
+  function planProgress(s) {
+    var L = ensureLife(s), p = L.plan;
+    if (!p.goal) return null;
+    var cur = planMetric(s, p.goal.k);
+    var span = p.goal.target - p.goal.base;
+    var pct = span > 0 ? U.clamp((cur - p.goal.base) / span, 0, 1) : (cur >= p.goal.target ? 1 : 0);
+    return { goal: p.goal, cur: cur, pct: pct, done: cur >= p.goal.target };
+  }
+  G.planProgress = planProgress;
+  function openAnnualPlan(s) {
+    s = s || G.state; if (!s) return;
+    var L = ensureLife(s), prog = planProgress(s);
+    if (prog && L.plan.year === s.date.y && !prog.done) {
+      beginChoice(s, {
+        cancellable: true, cancelLabel: '继续努力', eyebrow: '年 度 规 划', title: s.date.y + ' 年目标：' + prog.goal.n,
+        desc: '进度 ' + Math.round(prog.pct * 100) + '%（当前 ' + planDef(prog.goal.k).fmt(prog.cur) + ' / 目标 ' + planDef(prog.goal.k).fmt(prog.goal.target) + '）。年底达成奖励：声誉+3、压力-8' + (prog.goal.k === 'save' || prog.goal.k === 'perf' ? '、奖金' : '') + '。也可以换一个目标（进度清零）。',
+        options: [{ t: '换一个年度目标', d: '重新选择，进度按新目标计算', act: 'replan' }],
+        onPick: function () { chooseAnnualPlan(s); }
+      });
+      return;
+    }
+    chooseAnnualPlan(s);
+  }
+  G.openAnnualPlan = openAnnualPlan;
+  function chooseAnnualPlan(s) {
+    var opts = PLAN_DEFS.filter(function (d) { return !d.need || d.need(s); }).map(function (d) {
+      var base = planMetric(s, d.k), target = base + d.delta(s);
+      return { t: d.n, d: '今年从 ' + d.fmt(base) + ' 做到 ' + d.fmt(target) + '，达成有奖励', planK: d.k };
+    });
+    beginChoice(s, {
+      cancellable: true, cancelLabel: '今年随缘', eyebrow: '年 度 规 划', title: '定下 ' + s.date.y + ' 年的目标',
+      desc: '一年只定一个主目标，进度每月自动追踪，达成即发奖励；没达成也不惩罚，明年再来。',
+      options: opts,
+      onPick: function (i, opt) {
+        var d = planDef(opt.planK), base = planMetric(s, d.k);
+        ensureLife(s).plan = { year: s.date.y, goal: { k: d.k, n: d.n, base: base, target: base + d.delta(s), rewarded: false },
+          doneCount: ensureLife(s).plan.doneCount || 0, totalDone: ensureLife(s).plan.totalDone || 0 };
+        addLog(s, 'event', '【年度规划】你定下 ' + s.date.y + ' 年目标：' + d.n + '（' + d.fmt(base) + ' → ' + d.fmt(ensureLife(s).plan.goal.target) + '）。', true);
+        lifeToast('年度目标：' + d.n, 'good');
+      }
+    });
+  }
+  function planMonthly(s) {
+    var L = ensureLife(s), p = L.plan;
+    if (s.age < 12) return;
+    if (p.goal && p.year < s.date.y) { /* 跨年未结算：按上一年底口径结一次 */
+      var prog0 = planProgress(s);
+      if (prog0 && !prog0.done) addLog(s, 'event', '【年度规划】' + p.year + ' 年目标「' + p.goal.n + '」未达成（进度 ' + Math.round(prog0.pct * 100) + '%），不惩罚，明年继续。');
+      p.goal = null;
+    }
+    if (p.goal && p.year === s.date.y && !p.goal.rewarded) {
+      var prog = planProgress(s);
+      if (prog.done) {
+        p.goal.rewarded = true; p.doneCount = (p.doneCount || 0) + 1; p.totalDone = (p.totalDone || 0) + 1;
+        s.st.rep = U.clamp(s.st.rep + 3, -50, 100);
+        s.st.stress = U.clamp(s.st.stress - 8, 0, 100);
+        var bonus = (p.goal.k === 'save' || p.goal.k === 'perf') ? U.int(3000, 12000) : 0;
+        if (bonus) s.st.money += bonus;
+        addLog(s, 'event', '【年度规划达成】' + s.date.y + ' 年目标「' + p.goal.n + '」完成！声誉+3、压力-8' + (bonus ? '，另获奖金 ¥' + U.money(bonus) : '') + '。自律的人运气不会差。', true);
+        lifeToast('年度目标达成：' + p.goal.n, 'good');
+      }
+    }
+    if (!p.goal && s.date.m === 1 && s.age >= 16 && p.remindedYear !== s.date.y) {
+      p.remindedYear = s.date.y;
+      addLog(s, 'event', '新的一年开始了。可以在「主动行动→生活保障→年度规划」定一个今年的主目标，进度自动追踪。');
+    }
+  }
+
+  /* ---------------- 传承规划中心 ---------------- */
+  function legacyPrompt(s, why) {
+    var L = ensureLife(s);
+    if (L.legacy.prompted[why]) return;
+    L.legacy.prompted[why] = true;
+    addLog(s, 'family', '【传承规划】' + why + '——这是立遗嘱、做传承安排的好时机。可在「主动行动→生活保障→传承规划中心」自定义分配比例、指定受益人（含孙辈）、生前赠与或安排公司接班。');
+  }
+  G.legacyPrompt = legacyPrompt;
+  function setLegacyPlan(s, plan, label) {
+    var v = ensureV4(s);
+    v.will = { children: plan.children || 0, spouse: plan.spouse || 0, donate: plan.donate || 0,
+      grandchildren: plan.grandchildren || 0, favoredIdx: plan.favoredIdx != null ? plan.favoredIdx : -1,
+      label: label, year: s.date.y, custom: true };
+    ensureLife(s).legacy.plan = v.will;
+    addLog(s, 'family', '你在传承规划中心订立/修订遗嘱：「' + label + '」——配偶' + v.will.spouse + '%、子女' + v.will.children + '%、孙辈' + v.will.grandchildren + '%、捐赠' + v.will.donate + '%（不存在的受益人份额自动归剩余受益人）。', true);
+    lifeToast('遗嘱已更新：' + label, 'good');
+    return v.will;
+  }
+  G.setLegacyPlan = setLegacyPlan;
+  function legacyGift(s, who, amount) {
+    var L = ensureLife(s);
+    amount = Math.round(U.finite(amount, 0));
+    if (amount <= 0 || s.st.money < amount) { lifeToast('现金不足，赠与 ¥' + U.money(amount) + ' 无法完成', 'bad'); return { ok: false }; }
+    s.st.money -= amount;
+    L.legacy.giftTotal += amount;
+    L.legacy.gifts.push({ who: who, amount: amount, year: s.date.y });
+    if (who === 'spouse' && s.marriage) {
+      s.marriage.rel = U.clamp(s.marriage.rel + 5, 0, 100);
+      addLog(s, 'family', '你生前赠与配偶 ' + s.marriage.name + ' ¥' + U.money(amount) + '（转入对方个人账户），感情更深了。', true);
+    } else if (who.indexOf('kid') === 0) {
+      var idx = Number(who.slice(3)), c = (s.children || [])[idx];
+      if (c) {
+        c.bond = U.clamp((c.bond || 60) + 6, 0, 100);
+        c.giftTotal = (c.giftTotal || 0) + amount;
+        if (c.adult) c.adult.income = Math.round((c.adult.income || 0) + amount * 0.004);
+        else c.talentScore = U.clamp((c.talentScore || 60) + Math.min(4, amount / 50000), 1, 100);
+        addLog(s, 'family', '你生前赠与子女 ' + c.name + ' ¥' + U.money(amount) + (c.adult ? '，帮他安家立业' : '，存入教育金账户') + '，亲子关系提升。', true);
+      }
+    } else if (who === 'grandkid') {
+      addLog(s, 'family', '你为孙辈设立教育金，生前赠与 ¥' + U.money(amount) + '，隔代亲情都化在里面。', true);
+      s.st.rep = U.clamp(s.st.rep + 2, -50, 100);
+    } else if (who === 'donate') {
+      ensureV4(s).donated = (ensureV4(s).donated || 0) + amount;
+      s.st.rep = U.clamp(s.st.rep + Math.min(6, 1 + amount / 100000), -50, 100);
+      addLog(s, 'family', '你生前捐赠 ¥' + U.money(amount) + ' 用于公益，声誉提升。', true);
+    }
+    return { ok: true, amount: amount };
+  }
+  G.legacyGift = legacyGift;
+  function openLegacy(s) {
+    s = s || G.state; if (!s) return;
+    var L = ensureLife(s), v = ensureV4(s);
+    var nw = Math.max(0, G.netWorth(s));
+    var grand = G.syncGrandchildren ? G.syncGrandchildren(s) : 0;
+    var cur = v.will ? ('现行遗嘱「' + v.will.label + '」：配偶' + (v.will.spouse || 0) + '% 子女' + (v.will.children || 0) + '% 孙辈' + (v.will.grandchildren || 0) + '% 捐赠' + (v.will.donate || 0) + '%') : '尚未立遗嘱（无遗嘱时配偶与子女均分）';
+    var opts = [
+      { t: '自定义比例：均衡安排', d: '配偶30% · 子女50% · 孙辈10% · 捐赠10%', act: 'plan', plan: { spouse: 30, children: 50, grandchildren: 10, donate: 10 }, label: '均衡安排' },
+      { t: '自定义比例：配偶优先', d: '配偶60% · 子女30% · 孙辈5% · 捐赠5%', act: 'plan', plan: { spouse: 60, children: 30, grandchildren: 5, donate: 5 }, label: '配偶优先' },
+      { t: '自定义比例：子女优先', d: '配偶15% · 子女70% · 孙辈10% · 捐赠5%', act: 'plan', plan: { spouse: 15, children: 70, grandchildren: 10, donate: 5 }, label: '子女优先' },
+      { t: '自定义比例：孙辈教育金', d: '配偶20% · 子女40% · 孙辈35% · 捐赠5%（无孙辈时份额归子女）', act: 'plan', plan: { spouse: 20, children: 40, grandchildren: 35, donate: 5 }, label: '孙辈教育金' },
+      { t: '自定义比例：多做慈善', d: '配偶20% · 子女40% · 孙辈10% · 捐赠30%', act: 'plan', plan: { spouse: 20, children: 40, grandchildren: 10, donate: 30 }, label: '多做慈善' }
+    ];
+    (s.children || []).forEach(function (c, i) {
+      if ((s.children || []).length > 1) opts.push({ t: '指定受益人：偏爱' + c.name, d: c.name + '独得子女份额大头 · 子女共60% · 配偶25% · 孙辈5% · 捐赠10%', act: 'plan',
+        plan: { spouse: 25, children: 60, grandchildren: 5, donate: 10, favoredIdx: i }, label: '偏爱' + c.name });
+    });
+    if (s.marriage) opts.push({ t: '生前赠与配偶 ¥10万', d: '转入配偶个人账户，感情+5', act: 'gift', who: 'spouse', amount: 100000 });
+    (s.children || []).forEach(function (c, i) {
+      opts.push({ t: '生前赠与' + c.name + ' ¥10万', d: c.adult ? '帮子女安家立业，亲子关系+6' : '存入子女教育金，天赋与亲子关系提升', act: 'gift', who: 'kid' + i, amount: 100000 });
+    });
+    if (grand > 0) opts.push({ t: '生前赠与孙辈教育金 ¥5万', d: '隔代赠与，声誉+2', act: 'gift', who: 'grandkid', amount: 50000 });
+    opts.push({ t: '生前捐赠公益 ¥5万', d: '声誉提升，遗爱人间不必等身后', act: 'gift', who: 'donate', amount: 50000 });
+    if (s.biz) {
+      opts.push({ t: '公司传承：子女接班', d: '指定成年子女接班经营，你退居幕后仍享分红', act: 'biz_succeed' });
+      opts.push({ t: '公司传承：出售股权', d: '交棒出售套现，正式退休', act: 'biz_sell' });
+      opts.push({ t: '公司传承：清算关闭', d: '遣散员工后按持股清算（扣税费）', act: 'biz_liquidate' });
+      opts.push({ t: '预设身后公司安排', d: '在接班/出售/清算中预先选定，去世后按此执行', act: 'biz_plan' });
+    }
+    beginChoice(s, {
+      cancellable: true, cancelLabel: '以后再说', eyebrow: '传 承 规 划 中 心', title: '身后事，生前安排',
+      desc: '当前净资产约 ¥' + U.money(nw) + (s.biz ? '（含公司股权约 ¥' + U.money(Math.max(0, G.bizEquityValue(s))) + '）' : '') + '。' + cur +
+        '。结婚、生子、买房、创业后都可提前规划，不必等到60岁。累计生前赠与 ¥' + U.money(L.legacy.giftTotal) + '。',
+      options: opts,
+      onPick: function (i, opt) { legacyAct(s, opt); }
+    });
+  }
+  G.openLegacy = openLegacy;
+  function legacyAct(s, opt) {
+    var L = ensureLife(s);
+    if (opt.act === 'plan') { setLegacyPlan(s, opt.plan, opt.label); return; }
+    if (opt.act === 'gift') { legacyGift(s, opt.who, opt.amount); return; }
+    if (opt.act === 'biz_sell') { G.bizRetire(s); return; }
+    if (opt.act === 'biz_liquidate') { bizClose(s); return; }
+    if (opt.act === 'biz_plan') {
+      beginChoice(s, {
+        cancellable: true, cancelLabel: '取消', eyebrow: '公 司 传 承 预 设', title: '身后公司怎么办',
+        desc: '预先选定，去世结算时按此口径处理公司股权价值。',
+        options: [
+          { t: '子女接班', d: '股权价值完整传承，子女继续经营', mode: 'succeed' },
+          { t: '出售股权', d: '按估值折价变现分给继承人', mode: 'sell' },
+          { t: '清算关闭', d: '遣散清算后分配剩余', mode: 'liquidate' }
+        ],
+        onPick: function (i, o2) {
+          L.legacy.bizPlan = o2.mode;
+          addLog(s, 'family', '你预设身后公司安排：' + o2.t + '，已写入传承规划。', true);
+          lifeToast('公司传承预设：' + o2.t, 'good');
+        }
+      });
+      return;
+    }
+    if (opt.act === 'biz_succeed') {
+      var adults = (s.children || []).map(function (c, i) { return { c: c, i: i }; }).filter(function (x) { return x.c.age >= 18; });
+      if (!adults.length) { lifeToast('还没有成年子女可接班，可先预设身后安排', 'bad'); return; }
+      beginChoice(s, {
+        cancellable: true, cancelLabel: '取消接班', eyebrow: '公 司 接 班', title: '谁来接班',
+        desc: '接班后你退居幕后，公司继续经营并向你分红；接班人天赋影响公司增长。',
+        options: adults.map(function (x) {
+          return { t: x.c.name + '接班', d: x.c.age + '岁 · 天赋' + Math.round(x.c.talentScore || 60) + (x.c.adult && x.c.adult.career ? ' · 现从事' + x.c.adult.career : ''), kidIdx: x.i };
+        }),
+        onPick: function (i, o2) {
+          var c = s.children[o2.kidIdx];
+          s.biz.successor = c.name;
+          s.biz.successorTalent = c.talentScore || 60;
+          L.legacy.bizPlan = 'succeed';
+          c.bond = U.clamp((c.bond || 60) + 8, 0, 100);
+          if (c.adult) c.adult.career = '家族企业接班人';
+          s.flags.retired = true; s.phase = 'retired';
+          if (!s.pension) s.pension = Math.round(3000 + Math.min(5000, (s.social ? s.social.months : 0) * 8));
+          s.retireJob = { name: s.biz.typeName, rankName: '创始人（已交棒' + c.name + '）', cat: 'biz', concurrent: [] };
+          if (s.job && s.job.special === 'biz') { s.job.rankName = '创始人（已交棒）'; }
+          addLog(s, 'work', '你正式将' + s.biz.typeName + '交棒给' + c.name + '接班经营，自己退居幕后享分红。家业有了传人。', true);
+          lifeToast(c.name + '已接班', 'good');
+        }
+      });
+    }
+  }
+  G.legacyAct = legacyAct;
+
+  /* ---------------- 童年抉择 ---------------- */
+  var CHILDHOOD = {
+    6: { title: '六岁：兴趣启蒙', desc: '上小学了。课外时间，爸妈问你最想学什么？选定的兴趣会成为你一生的爱好种子。',
+      options: [
+        { t: '学画画书法', d: '笔墨丹青', hobby: 'calligraphy', fx: { mor: 2 } },
+        { t: '学乐器唱歌', d: '舞台感', hobby: 'music', fx: { cha: 2 } },
+        { t: '踢球跑步', d: '运动少年', sport: 'ball', fx: { con: 2 } },
+        { t: '看书下棋', d: '安静专注', hobby: 'read', fx: { int: 2 } }
+      ] },
+    9: { title: '九岁：友谊与霸凌', desc: '班里几个大孩子总抢你的零花钱，还笑话你。最好的朋友也看着你，等你拿主意。',
+      options: [
+        { t: '告诉老师和爸妈', d: '寻求帮助不丢人', fx: { eq: 2, mor: 1 }, bond: 6, friend: 8 },
+        { t: '和朋友一起反抗', d: '并肩作战', fx: { con: 1, eq: 1 }, bond: 0, friend: 14 },
+        { t: '默默忍着', d: '心里留下阴影', fx: { eq: 1 }, bond: -4, friend: -6, trauma: 8 }
+      ] },
+    12: { title: '十二岁：青春期', desc: '身体和心思都在变，开始和爸妈顶嘴，也开始在意同学的眼光。这段时间怎么过？',
+      options: [
+        { t: '和爸妈好好聊聊', d: '亲子关系修复', fx: { eq: 2 }, bond: 10 },
+        { t: '埋头学习运动', d: '用成长回应烦恼', fx: { int: 1, con: 1 }, bond: 2 },
+        { t: '叛逆到底', d: '谁的话也不听', fx: { cha: 1 }, bond: -10, trauma: 4 }
+      ] },
+    15: { title: '十五岁：中考志愿', desc: '中考临近。老师问你的志愿方向，这会影响你对未来的想象（不改变考试难度，只影响心气与积累）。',
+      options: [
+        { t: '冲重点高中', d: '目标明确', fx: { int: 2 }, bond: 4, track: '重点高中' },
+        { t: '学一门手艺', d: '职高技校也出彩', fx: { con: 1, eq: 1 }, bond: 2, track: '技能路线' },
+        { t: '艺体特长', d: '把爱好练成特长', fx: { cha: 2 }, bond: 2, track: '艺体特长' }
+      ] }
+  };
+  function childhoodCheck(s) {
+    if (!s || s.dead || s.pending || s.age > 17) return false;
+    var L = ensureLife(s), ch = L.childhood;
+    var ages = [6, 9, 12, 15];
+    for (var i = 0; i < ages.length; i++) {
+      var a = ages[i];
+      if (s.age >= a && s.age <= a + 1 && !ch.done[a]) {
+        var def = CHILDHOOD[a];
+        ch.done[a] = true;
+        beginChoice(s, {
+          cancellable: false, eyebrow: '童 年 抉 择', title: def.title, desc: def.desc + '（与父母亲密度 ' + Math.round(ch.bond) + '/100）',
+          options: def.options.map(function (o) { return { t: o.t, d: o.d, raw: o }; }),
+          onPick: function (j, opt) {
+            var o = opt.raw;
+            if (o.fx) Object.keys(o.fx).forEach(function (k) { s.attrs[k] = U.clamp(s.attrs[k] + o.fx[k], 1, 100); });
+            if (o.bond) ch.bond = U.clamp(ch.bond + o.bond, 0, 100);
+            if (o.trauma) ch.trauma = U.clamp((ch.trauma || 0) + o.trauma, 0, 100);
+            if (o.hobby) { ch.interest = o.hobby; var it = hobbyItem(L, o.hobby); it.xp += 20; L.hobby.main = o.hobby; }
+            if (o.sport) { ch.interest = o.sport; sportItem(L, o.sport).xp += 20; }
+            if (a === 9) {
+              if (!ch.friend.name) ch.friend.name = G.randomName(U.chance(0.5) ? '男' : '女');
+              ch.friend.rel = U.clamp((ch.friend.rel || 55) + (o.friend || 0), 0, 100);
+            }
+            if (o.track) ch.track = o.track;
+            s.st.stress = U.clamp(s.st.stress - 3, 0, 100);
+            addLog(s, 'family', '【童年】' + def.title + '：你选择「' + o.t + '」。与父母亲密度 ' + Math.round(ch.bond) + '/100' +
+              (ch.friend.name && a === 9 ? '，和好友' + ch.friend.name + '的关系 ' + Math.round(ch.friend.rel) + '/100' : '') + '。', true);
+          }
+        });
+        return true;
+      }
+    }
+    return false;
+  }
+  G.childhoodCheck = childhoodCheck;
+
+  /* ---------------- 恋爱期 ---------------- */
+  var ROMANCE_STAGES = ['相识', '约会交往', '确定关系', '见家长', '订婚'];
+  function startRomance(s, c, source) {
+    var L = ensureLife(s);
+    L.romance = { stage: 1, cand: c, affection: 45 + Math.round((c.meetBoost || 0) * 60), dates: c.looked ? 1 : 0,
+      stageMonth: monthKeyOf(s), startedMonth: monthKeyOf(s), lastDateMonth: c.looked ? monthKeyOf(s) : -99, familyOk: false, source: source || '相亲市场' };
+    s.partner = { name: c.name, stage: '约会交往' };
+    addLog(s, 'family', '你和' + c.name + '开始约会交往（' + L.romance.source + '相识）。感情要慢慢培养：约会→确定关系→见家长→订婚→结婚，不再相亲当天就领证。', true);
+    lifeToast('与' + c.name + '开始交往', 'good');
+    return { ok: true, romance: true, name: c.name };
+  }
+  G.startRomance = startRomance;
+  function finalizeMarriage(s, c, affection) {
+    var vHist = ensureV4(s);
+    var preSnap = premaritalSnapshot(s);
+    var bp = Math.round(c.bridePrice * 10000);
+    if (vHist.lastMarriageEndMonth && monthKeyOf(s) - vHist.lastMarriageEndMonth < 36) bp = Math.round(bp * 0.5);
+    var loaned = 0;
+    if (s.gender === '男') {
+      if (s.st.money < bp) {
+        var short = bp - Math.max(0, s.st.money);
+        var amt = Math.ceil(short / 10000) * 10000;
+        var r = G.fin.takeLoan(s, 'consumer', amt, amt > 150000 ? 5 : 3, '彩礼消费贷');
+        if (!r.ok) {
+          addLog(s, 'family', '婚事谈到彩礼，' + c.name + '父母坚持 ' + U.money(bp) + ' 元，你凑不齐，婚事只能推迟。', true);
+          lifeToast('彩礼不足：' + r.msg, 'bad');
+          return { ok: false, insufficient: true };
+        }
+        loaned = amt;
+        addLog(s, 'family', '为凑齐彩礼，你向银行申请了' + U.money(amt) + '元消费贷。');
+      }
+      s.st.money -= bp;
+    } else {
+      s.st.money += bp;
+      addLog(s, 'family', c.name + '（男方）按' + c.province + '习俗向你给付彩礼 ' + U.money(bp) + ' 元，彩礼已存入你的个人账户。', true);
+    }
+    var wedding = Math.round(50000 * (s.loc.tier <= 2 ? 1.5 : 1));
+    if (s.gender === '男') s.st.money -= wedding;
+    var baseRel = Math.round(U.clamp(62 + ((c.eq || 55) + (c.mor || 55) - 100) * 0.08, 55, 78));
+    s.marriage = {
+      name: c.name, age: c.age, gender: c.gender, job: c.job, edu: c.edu, income: c.income,
+      cha: c.cha, eq: c.eq, mor: c.mor, family: c.family, famDetail: c.famDetail || '',
+      houseDesc: c.houseDesc || '', carDesc: c.carDesc || '',
+      rel: Math.round(U.clamp(baseRel + Math.max(0, (affection || 50) - 50) * 0.25, 55, 92)),
+      compat: Math.round(U.clamp(((c.eq || 55) + (c.mor || 55) - s.attrs.eq - s.attrs.mor) * 0.12 + U.rand(-6, 6), -10, 10)),
+      marryYear: s.date.y, province: c.province, city: c.city,
+      bridePrice: bp, brideCustom: c.brideNote, wealth: 0, source: '恋爱结婚', marryMonthKey: monthKeyOf(s),
+      premarital: preSnap
+    };
+    s.partner = null;
+    ensureLife(s).romance = { stage: 0, cand: null, affection: 0, dates: 0, stageMonth: 0, startedMonth: 0, lastDateMonth: -99, familyOk: false, source: '' };
+    ensureV4(s).marriages++;
+    ensureV4(s).lastSpouseName = c.name;
+    addLog(s, 'family', '你和' + c.name + '（' + c.age + '岁 · ' + c.job + ' · ' + c.edu + '）经历约会、确定关系、见家长、订婚，终于结婚了。' +
+      (s.gender === '男' ? '按' + c.province + '习俗支付彩礼 ' + U.money(bp) + ' 元，' + (loaned ? '其中部分来自银行贷款，' : '') : '男方按' + c.province + '习俗给付你彩礼 ' + U.money(bp) + ' 元，') +
+      '婚礼花费 ' + U.money(wedding) + ' 元' + (s.gender === '女' ? '（由男方承担）' : '') + '。初始感情 ' + s.marriage.rel + '/100。', true);
+    s.jobHistory.push({ year: s.date.y, text: '与' + c.name + '结婚（彩礼' + U.money(bp) + '）' });
+    legacyPrompt(s, '新婚成家');
+    return { ok: true, bridePrice: bp, married: true };
+  }
+  G.finalizeMarriage = finalizeMarriage;
+  function openRomance(s) {
+    s = s || G.state; if (!s) return;
+    var L = ensureLife(s), r = L.romance;
+    if (!r.cand) { lifeToast('还没有交往对象，先去相亲市场或校园里认识一个人', 'bad'); return; }
+    var c = r.cand, mk = monthKeyOf(s);
+    var stageName = ROMANCE_STAGES[r.stage] || '交往';
+    var next = ['约会交往', '确定关系', '见家长', '订婚', '结婚'][r.stage] || '';
+    var opts = [
+      { t: '约会一次（¥300）', d: '吃饭看电影散步，好感+6~10 · 每月一次' + (r.lastDateMonth === mk ? ' · 本月已约会' : ''), act: 'date' }
+    ];
+    if (r.stage === 1) opts.push({ t: '表白确定关系', d: '需约会≥2次且好感≥55（当前约会' + r.dates + '次·好感' + Math.round(r.affection) + '）', act: 'confirm' });
+    if (r.stage === 2) opts.push({ t: '带回家见家长（¥2000）', d: '双方家长见面，好感与家庭条件决定顺利程度', act: 'parents' });
+    if (r.stage === 3) opts.push({ t: '订婚（戒指+订婚宴 ¥3万）', d: '需见家长顺利且好感≥65', act: 'engage' });
+    if (r.stage === 4) opts.push({ t: '结婚领证办婚礼', d: '彩礼按' + c.province + '习俗约 ¥' + U.money(c.bridePrice * 10000) + '，婚后感情起点更高', act: 'marry' });
+    opts.push({ t: '分手', d: '好聚好散，各自安好', act: 'breakup' });
+    beginChoice(s, {
+      cancellable: true, cancelLabel: '先这样', eyebrow: '恋 爱 期', title: '与' + c.name + ' · ' + stageName,
+      desc: c.name + '（' + c.age + '岁 · ' + c.job + ' · ' + c.edu + ' · ' + (c.houseDesc || '') + ' ' + (c.carDesc || '') + '）。好感 ' + Math.round(r.affection) + '/100，已约会 ' + r.dates + ' 次，交往 ' + Math.max(0, mk - r.startedMonth) + ' 个月。下一阶段：' + next + '（阶段推进至少间隔一个月，感情急不得）。',
+      options: opts,
+      onPick: function (i, opt) { romanceAct(s, opt.act); }
+    });
+  }
+  G.openRomance = openRomance;
+  function romanceAct(s, act) {
+    var L = ensureLife(s), r = L.romance, c = r.cand, mk = monthKeyOf(s);
+    if (!c) return { ok: false };
+    if (act === 'date') {
+      if (r.lastDateMonth === mk) { lifeToast('这个月已经约会过了', 'bad'); return { ok: false }; }
+      if (s.st.money < 300) { lifeToast('约会需 ¥300，现金不足', 'bad'); return { ok: false }; }
+      s.st.money -= 300; r.lastDateMonth = mk; r.dates++;
+      var gain = U.int(6, 10) + (s.attrs.eq > 65 ? 2 : 0);
+      r.affection = U.clamp(r.affection + gain, 0, 100);
+      s.st.stress = U.clamp(s.st.stress - 5, 0, 100);
+      addLog(s, 'family', '你和' + c.name + '约会了一次（第 ' + r.dates + ' 次），好感升至 ' + Math.round(r.affection) + '/100。');
+      return { ok: true };
+    }
+    if (act === 'breakup') {
+      addLog(s, 'family', '你和' + c.name + '和平分手了。交往 ' + Math.max(0, mk - r.startedMonth) + ' 个月，好聚好散。', true);
+      s.st.stress = U.clamp(s.st.stress + 8, 0, 100);
+      L.romance = { stage: 0, cand: null, affection: 0, dates: 0, stageMonth: 0, startedMonth: 0, lastDateMonth: -99, familyOk: false, source: '' };
+      s.partner = null;
+      return { ok: true, breakup: true };
+    }
+    if (mk - r.stageMonth < 1) { lifeToast('感情需要时间沉淀，下个月再推进下一阶段', 'bad'); return { ok: false, tooFast: true }; }
+    if (act === 'confirm') {
+      if (r.dates < 2 || r.affection < 55) { lifeToast('还不够熟：需约会≥2次且好感≥55', 'bad'); return { ok: false }; }
+      if (U.chance(U.clamp(0.45 + r.affection / 150, 0.5, 0.95))) {
+        r.stage = 2; r.stageMonth = mk; s.partner = { name: c.name, stage: '确定关系' };
+        addLog(s, 'family', '你向' + c.name + '表白，对方红着脸答应了。你们正式确定恋爱关系。', true);
+        lifeToast('与' + c.name + '确定关系', 'good');
+        return { ok: true, stage: 2 };
+      }
+      r.affection = U.clamp(r.affection - 8, 0, 100);
+      addLog(s, 'family', '你向' + c.name + '表白，对方说想再多了解了解。好感暂时回落，继续约会培养吧。');
+      return { ok: false, rejected: true };
+    }
+    if (act === 'parents') {
+      if (s.st.money < 2000) { lifeToast('见家长备礼需 ¥2000', 'bad'); return { ok: false }; }
+      s.st.money -= 2000;
+      var okP = U.clamp(0.5 + r.affection / 250 + (s.finance.houses.length ? 0.1 : 0) + (s.job || s.biz ? 0.08 : -0.1), 0.25, 0.95);
+      if (U.chance(okP)) {
+        r.stage = 3; r.stageMonth = mk; r.familyOk = true;
+        r.affection = U.clamp(r.affection + 6, 0, 100);
+        addLog(s, 'family', '你带' + c.name + '回家见家长，又去对方家里拜访。两边老人都挺满意，婚事提上日程。', true);
+        return { ok: true, stage: 3 };
+      }
+      r.affection = U.clamp(r.affection - 5, 0, 100);
+      addLog(s, 'family', '见家长不太顺利，对方父母对你的工作/住房有些顾虑。你们约好先把日子过稳，再谈婚事。', true);
+      return { ok: false, rejected: true };
+    }
+    if (act === 'engage') {
+      if (!r.familyOk || r.affection < 65) { lifeToast('需见家长顺利且好感≥65才能订婚', 'bad'); return { ok: false }; }
+      if (s.st.money < 30000) { lifeToast('订婚戒指+宴席需 ¥3万，现金不足', 'bad'); return { ok: false }; }
+      s.st.money -= 30000;
+      r.stage = 4; r.stageMonth = mk;
+      r.affection = U.clamp(r.affection + 5, 0, 100);
+      addLog(s, 'family', '你和' + c.name + '订婚了。戒指戴上的那一刻，两家人都笑开了花。', true);
+      lifeToast('与' + c.name + '订婚', 'good');
+      return { ok: true, stage: 4 };
+    }
+    if (act === 'marry') {
+      if (s.age < G.marryAge(s)) { lifeToast('未到法定婚龄，不能领证', 'bad'); return { ok: false }; }
+      return finalizeMarriage(s, c, r.affection);
+    }
+    return { ok: false };
+  }
+  G.romanceAct = romanceAct;
+
+  /* ---------------- 大学校园补全 ---------------- */
+  var CLUBS = ['学生会', '专业社团', '志愿者协会', '文艺社团', '体育社团', '创业协会'];
+  var CLUB_ROLES = ['成员', '干事', '部长', '主席/社长'];
+  function campusInit(s) {
+    var L = ensureLife(s), cp = L.campus;
+    if (!cp.roommates.length) {
+      for (var i = 0; i < 3; i++) cp.roommates.push({ name: G.randomName(s.gender), rel: U.int(45, 70) });
+      addLog(s, 'edu', '宿舍里住进了三位室友：' + cp.roommates.map(function (x) { return x.name; }).join('、') + '。四年的同窗情谊从这里开始。');
+    }
+    if (!cp.club.name) { cp.club.name = U.pick(CLUBS); cp.club.role = 0; cp.club.xp = 0; }
+    return cp;
+  }
+  function campusScoreOf(s) {
+    var cp = ensureLife(s).campus;
+    return Math.round((cp.gpa || 0) * 10 + (cp.club.role || 0) * 8 + (cp.intern.months || 0) * 2 + (cp.scholarships || 0) * 3 +
+      (cp.roommates.length ? cp.roommates.reduce(function (a, x) { return a + x.rel; }, 0) / cp.roommates.length / 10 : 0));
+  }
+  G.campusScoreOf = campusScoreOf;
+  function campusSemesterHook(s, score) {
+    if (s.phase !== 'college' && s.phase !== 'grad') return;
+    var cp = campusInit(s);
+    var logs = s.edu.semesterLog || [];
+    var avg = logs.length ? logs.reduce(function (a, x) { return a + x.score; }, 0) / logs.length : score;
+    cp.gpa = Math.round(U.clamp(avg / 25, 0, 4) * 100) / 100;
+    s.st.gpa = cp.gpa;
+    /* 奖学金与 GPA/学期分挂钩，每学年(偶数学期)评一次 */
+    if (s.edu.semIndex % 2 === 0) {
+      var award = score >= 85 && cp.gpa >= 3.4 ? 8000 : score >= 78 && cp.gpa >= 3.1 ? 3000 : 0;
+      if (award) {
+        cp.scholarships++;
+        s.st.money += award;
+        addLog(s, 'edu', '【奖学金】本学年 GPA ' + cp.gpa.toFixed(2) + '，你获得' + (award >= 8000 ? '一等' : '二等') + '奖学金 ¥' + U.money(award) + '。', true);
+        if (award >= 8000) s.honors.push({ name: '一等奖学金（GPA' + cp.gpa.toFixed(2) + '）', year: s.date.y, age: s.age });
+      } else {
+        addLog(s, 'edu', '本学年 GPA ' + cp.gpa.toFixed(2) + '，未达到奖学金线（需学期分≥78且GPA≥3.1）。');
+      }
+    }
+    /* 社团自然积累与晋升 */
+    cp.club.xp += U.int(4, 10);
+    if (cp.club.role < 3 && cp.club.xp >= 30 + cp.club.role * 35 && U.chance(0.55 + s.attrs.eq / 250)) {
+      cp.club.role++;
+      s.st.rep = U.clamp(s.st.rep + 3, -50, 100);
+      addLog(s, 'edu', '你在' + cp.club.name + '表现出色，晋升为' + CLUB_ROLES[cp.club.role] + '。这段经历写进简历，校招与选调都加分。', true);
+    }
+    /* 室友关系自然波动 */
+    cp.roommates.forEach(function (x) { x.rel = U.clamp(x.rel + U.int(-3, 5), 0, 100); });
+    if (cp.intern.active) {
+      cp.intern.months += 6;
+      addLog(s, 'edu', '实习满 ' + cp.intern.months + ' 个月，带教老师评价不错，校招时这段经历是硬通货。');
+    }
+  }
+  G.campusSemesterHook = campusSemesterHook;
+  function openCampus(s) {
+    s = s || G.state; if (!s) return;
+    var cp = campusInit(s), mk = monthKeyOf(s);
+    var opts = [
+      { t: '社团活动（' + cp.club.name + '·' + CLUB_ROLES[cp.club.role] + '）', d: '组织活动攒经验，晋升干事/部长/主席，校招加分 · 每月一次', act: 'club' },
+      { t: '室友聚餐（¥200）', d: cp.roommates.map(function (x) { return x.name + '关系' + Math.round(x.rel); }).join(' · ') + ' · 每月一次', act: 'roommate' },
+      { t: cp.intern.active ? '实习中（已' + cp.intern.months + '个月·月薪¥' + U.money(cp.intern.pay) + '）' : '找一份实习', d: cp.intern.active ? '实习工资每月到账，毕业校招薪资加成' : '大三起最佳，实习经历与校招挂钩', act: 'intern' },
+      { t: '换一个社团', d: '当前' + cp.club.name + '，换社团职务清零', act: 'club_switch' }
+    ];
+    if (s.age >= 18 && !s.marriage && !ensureLife(s).romance.cand) {
+      opts.push({ t: '校园恋爱', d: '认识一位同校同学，从约会开始慢慢了解', act: 'campus_love' });
+    }
+    beginChoice(s, {
+      cancellable: true, cancelLabel: '回宿舍', eyebrow: '大 学 校 园', title: (s.edu.uni || '大学') + '校园生活',
+      desc: 'GPA ' + (cp.gpa ? cp.gpa.toFixed(2) : '—') + ' · 奖学金 ' + cp.scholarships + ' 次 · 校园综合分 ' + campusScoreOf(s) + '（GPA+社团职务+实习+奖学金，校招薪资与机会挂钩）。',
+      options: opts,
+      onPick: function (i, opt) { campusAct(s, opt.act); }
+    });
+  }
+  G.openCampus = openCampus;
+  function campusAct(s, act) {
+    var L = ensureLife(s), cp = campusInit(s), mk = monthKeyOf(s);
+    if (act === 'club') {
+      if (cp.lastClubMonth === mk) { lifeToast('这个月已经参加过社团活动', 'bad'); return; }
+      cp.lastClubMonth = mk; cp.club.xp += 14;
+      s.attrs.eq = U.clamp(s.attrs.eq + 0.6, 1, 100);
+      s.st.stress = U.clamp(s.st.stress - 4, 0, 100);
+      if (cp.club.role < 3 && cp.club.xp >= 30 + cp.club.role * 35) {
+        cp.club.role++;
+        s.st.rep = U.clamp(s.st.rep + 3, -50, 100);
+        addLog(s, 'edu', '你牵头办了一场' + cp.club.name + '活动，晋升为' + CLUB_ROLES[cp.club.role] + '。', true);
+      } else addLog(s, 'edu', '你参加' + cp.club.name + '活动（' + CLUB_ROLES[cp.club.role] + '，经验 ' + cp.club.xp + '），组织能力见长。');
+      return;
+    }
+    if (act === 'roommate') {
+      if (cp.lastRoomMonth === mk) { lifeToast('这个月已经和室友聚过了', 'bad'); return; }
+      if (s.st.money < 200) { lifeToast('聚餐需 ¥200', 'bad'); return; }
+      s.st.money -= 200; cp.lastRoomMonth = mk;
+      cp.roommates.forEach(function (x) { x.rel = U.clamp(x.rel + U.int(4, 8), 0, 100); });
+      s.st.stress = U.clamp(s.st.stress - 6, 0, 100);
+      addLog(s, 'edu', '你和室友' + cp.roommates.map(function (x) { return x.name; }).join('、') + '搓了一顿，聊到熄灯。毕业后这都是人脉。');
+      return;
+    }
+    if (act === 'intern') {
+      if (cp.intern.active) { lifeToast('已经在实习了，工资每月到账', ''); return; }
+      if (s.edu.semIndex < 3) { lifeToast('大二下学期起再找实习更合适，先打好基础', 'bad'); return; }
+      var p = U.clamp(0.45 + (cp.gpa || 2.8) / 8 + cp.club.role * 0.06 + s.attrs.int / 400, 0.3, 0.95);
+      if (U.chance(p)) {
+        cp.intern = { active: true, months: 0, pay: U.int(2000, 4500), sinceMonth: mk };
+        addLog(s, 'edu', '你找到一份实习，月薪 ¥' + U.money(cp.intern.pay) + '。实习经历将与毕业校招直接挂钩。', true);
+      } else addLog(s, 'edu', '投了几份实习简历都石沉大海。提升 GPA、社团职务或下学期再试。');
+      return;
+    }
+    if (act === 'club_switch') {
+      var others = CLUBS.filter(function (x) { return x !== cp.club.name; });
+      cp.club = { name: U.pick(others), role: 0, xp: 0 };
+      addLog(s, 'edu', '你退出了原社团，加入' + cp.club.name + '从成员做起。');
+      return;
+    }
+    if (act === 'campus_love') {
+      var cands = genCandidates(s, 1);
+      var c = cands[0];
+      c.age = U.clamp(s.age + U.int(-2, 2), 18, 30);
+      c.job = '在校学生'; c.income = 0; c.bridePrice = Math.round(c.bridePrice * 0.7 * 10) / 10;
+      startRomance(s, c, '校园');
+    }
+  }
+  G.campusAct = campusAct;
+
+  /* ---------------- 退役适应期 + 战友 ---------------- */
+  function startVeteranLife(s, why) {
+    var L = ensureLife(s), vt = L.veteran;
+    if (!vt.comrades.length) {
+      for (var i = 0; i < 3; i++) vt.comrades.push({ name: G.randomName('男'), rel: U.int(62, 85) });
+    }
+    vt.adaptUntil = monthKeyOf(s) + 18;
+    vt.adapt = 35;
+    vt.dischargedMonth = monthKeyOf(s);
+    s.flags.veteran = true;
+    addLog(s, 'work', '【退役适应期】脱下军装的第一年多最难熬：作息、节奏、人际都要重新适应（约18个月）。战友' +
+      vt.comrades.map(function (x) { return x.name; }).join('、') + '说好了互相照应。可在「主动行动」参加适应培训、战友聚会或请战友内推。', true);
+    return vt;
+  }
+  G.startVeteranLife = startVeteranLife;
+  function openVeteran(s) {
+    s = s || G.state; if (!s) return;
+    var L = ensureLife(s), vt = L.veteran, mk = monthKeyOf(s);
+    if (!vt.comrades.length && s.flags.veteran) startVeteranLife(s);
+    var adapting = mk < vt.adaptUntil;
+    beginChoice(s, {
+      cancellable: true, cancelLabel: '先忙别的', eyebrow: '退 役 适 应 与 战 友', title: '军装脱下，情谊还在',
+      desc: (adapting ? '适应期还剩 ' + (vt.adaptUntil - mk) + ' 个月，适应度 ' + Math.round(vt.adapt) + '/100（适应培训/聚会可加速，硬扛压力上升）。' : '已度过适应期，适应度 ' + Math.round(vt.adapt) + '/100。') +
+        '战友：' + vt.comrades.map(function (x) { return x.name + '（关系' + Math.round(x.rel) + '）'; }).join('、') + '。',
+      options: [
+        { t: '参加退役适应培训', d: '职业技能+心理调适，适应度+18，压力-10 · 适应期内每季一次', act: 'train' },
+        { t: '战友聚会（¥800）', d: '把酒话当年，战友关系+8，压力-12 · 每年一次', act: 'gather' },
+        { t: '请战友内推工作', d: '战友关系≥60时有机会介绍岗位/合伙机会 · 每2年一次', act: 'refer' },
+        { t: '帮战友一把（¥5000）', d: '战友家里有难处，出钱出力，关系+12声誉+2', act: 'help' }
+      ],
+      onPick: function (i, opt) { veteranAct(s, opt.act); }
+    });
+  }
+  G.openVeteran = openVeteran;
+  function veteranAct(s, act) {
+    var L = ensureLife(s), vt = L.veteran, mk = monthKeyOf(s);
+    if (act === 'train') {
+      if (mk - (vt.lastTrainMonth || -99) < 3) { lifeToast('适应培训每季一次', 'bad'); return; }
+      vt.lastTrainMonth = mk;
+      vt.adapt = U.clamp(vt.adapt + 18, 0, 100);
+      s.st.stress = U.clamp(s.st.stress - 10, 0, 100);
+      s.attrs.eq = U.clamp(s.attrs.eq + 1, 1, 100);
+      if (vt.adapt >= 85 && mk < vt.adaptUntil) { vt.adaptUntil = mk; addLog(s, 'work', '你提前适应了地方生活，退役适应期顺利结束。', true); }
+      else addLog(s, 'work', '你参加退役军人适应培训（技能+心理），适应度升至 ' + Math.round(vt.adapt) + '/100。');
+      return;
+    }
+    if (act === 'gather') {
+      if (vt.gatherYear === s.date.y) { lifeToast('今年已经聚过了', 'bad'); return; }
+      if (s.st.money < 800) { lifeToast('聚会需 ¥800', 'bad'); return; }
+      s.st.money -= 800; vt.gatherYear = s.date.y;
+      vt.comrades.forEach(function (x) { x.rel = U.clamp(x.rel + 8, 0, 100); });
+      vt.adapt = U.clamp(vt.adapt + 6, 0, 100);
+      s.st.stress = U.clamp(s.st.stress - 12, 0, 100);
+      addLog(s, 'family', '你和战友' + vt.comrades.map(function (x) { return x.name; }).join('、') + '聚了一场，聊起当年拉练站岗，笑声震天。', true);
+      return;
+    }
+    if (act === 'refer') {
+      if (s.date.y - (vt.helpYear || 0) < 2) { lifeToast('人情不能常用，过两年再说', 'bad'); return; }
+      var best = vt.comrades.slice().sort(function (a, b) { return b.rel - a.rel; })[0];
+      if (!best || best.rel < 60) { lifeToast('战友关系还不够铁，先聚聚', 'bad'); return; }
+      vt.helpYear = s.date.y;
+      best.rel = U.clamp(best.rel - 6, 0, 100);
+      if (!s.job && !s.biz && s.age < 50) {
+        var j = entryJobFor(s, false);
+        if (j) { s.job = j; s.phase = 'work'; addLog(s, 'work', '战友' + best.name + '内推你入职' + j.company + '（' + j.name + '）。退役不褪色，岗位上见真章。', true); return; }
+      }
+      var amt = U.int(15000, 60000);
+      s.st.money += amt;
+      addLog(s, 'work', '战友' + best.name + '拉你入伙一个小项目，分到 ¥' + U.money(amt) + '。战友情谊就是生产力。', true);
+      return;
+    }
+    if (act === 'help') {
+      if (s.st.money < 5000) { lifeToast('现金不足 ¥5000', 'bad'); return; }
+      s.st.money -= 5000;
+      var worst = vt.comrades.slice().sort(function (a, b) { return a.rel - b.rel; })[0];
+      if (worst) worst.rel = U.clamp(worst.rel + 12, 0, 100);
+      s.st.rep = U.clamp(s.st.rep + 2, -50, 100);
+      addLog(s, 'family', '你拿出 ¥5,000 帮战友' + (worst ? worst.name : '') + '渡过难关。当年在部队说好的，谁有难处都搭把手。', true);
+    }
+  }
+  G.veteranAct = veteranAct;
+
+  /* ---------------- AI 长期弧线（引擎侧记录） ---------------- */
+  function aiArcRecord(s, scene, choice, result) {
+    var L = ensureLife(s), arc = L.aiArc;
+    arc.lastChoice = { scene: String(scene || '').slice(0, 160), choice: String(choice || '').slice(0, 80),
+      result: String(result || '').slice(0, 120), year: s.date.y, age: s.age, echoed: false };
+    arc.history.push(arc.lastChoice);
+    if (arc.history.length > 8) arc.history.shift();
+    return arc.lastChoice;
+  }
+  G.aiArcRecord = aiArcRecord;
+  function aiEchoDue(s) {
+    var arc = ensureLife(s).aiArc;
+    return !!(arc.lastChoice && !arc.lastChoice.echoed && s.date.y > arc.lastChoice.year);
+  }
+  G.aiEchoDue = aiEchoDue;
+
+  /* ---------------- 新手引导 ---------------- */
+  function guideSteps(s) {
+    var L = ensureLife(s);
+    var steps = [
+      { t: '推进时间：点「一个月」或「推进到下一个重要事件」', d: s.stat.days > 0 },
+      { t: '打开「主动行动」看看当前能做什么', d: !!(L.guide.done.actions) },
+      { t: '童年抉择：6岁选兴趣、9岁友谊、12岁青春期、15岁志愿', d: s.age >= 16 },
+      { t: '升学：中考→高考→大学（社团/室友/GPA/实习）', d: G.eduRank(s) >= 4 || s.age >= 23 },
+      { t: '成年后：找工作/考公/入伍/创业，定年度目标', d: !!(s.job || s.biz) },
+      { t: '恋爱结婚：相亲→约会→确定关系→见家长→订婚→结婚', d: !!s.marriage },
+      { t: '传承规划：结婚生子买房创业后立遗嘱', d: !!ensureV4(s).will }
+    ];
+    return steps;
+  }
+  G.guideSteps = guideSteps;
+
+  /* ---------------- 批次4月结 ---------------- */
+  function batch4Monthly(s) {
+    var L = ensureLife(s), mk = monthKeyOf(s);
+    /* 宠物：粮费、长大、生病、老去、陪伴减压 */
+    var pet = L.pet;
+    if (pet.active) {
+      var def = PET_TYPES[pet.species];
+      pet.ageMonths++;
+      if (s.age >= 18) { s.st.money -= def.food; pet.totalCost += def.food; }
+      var ageY = pet.ageMonths / 12;
+      var decay = ageY > def.lifeYears * 0.7 ? 1.6 : ageY > def.lifeYears * 0.45 ? 0.7 : 0.25;
+      if (mk - pet.lastCareMonth > 3) { decay += 0.8; pet.bond = U.clamp(pet.bond - 2, 0, 100); }
+      pet.hp = U.clamp(pet.hp - decay, 0, 100);
+      if (!pet.ill && U.chance(0.012 + Math.max(0, ageY - def.lifeYears * 0.6) * 0.01)) {
+        pet.ill = true;
+        addLog(s, 'family', pet.name + '生病了，蔫蔫地趴着不吃东西。可在「爱好与宠物」带它就医，拖久了健康会继续下降。', true);
+      }
+      if (pet.ill) pet.hp = U.clamp(pet.hp - 3, 0, 100);
+      var deathP = pet.hp <= 5 ? 0.5 : ageY > def.lifeYears ? 0.06 + (ageY - def.lifeYears) * 0.05 : ageY > def.lifeYears * 0.85 ? 0.012 : 0;
+      if (U.chance(deathP)) {
+        var years = Math.max(1, Math.round(ageY));
+        addLog(s, 'family', '陪伴你 ' + years + ' 年的' + pet.name + '（' + def.n + '）离开了这个世界。你把它埋在常去的树下，哭了很久。谢谢你来过。', true);
+        s.st.stress = U.clamp(s.st.stress + 14, 0, 100);
+        s.honors.push({ name: '与' + pet.name + '相伴' + years + '年', year: s.date.y, age: s.age });
+        L.pet = { active: false, name: '', species: '', ageMonths: 0, hp: 0, bond: 0, lastCareMonth: -99, adoptedMonth: 0, ill: false, totalCost: 0, memorial: pet.name };
+      } else {
+        s.st.stress = U.clamp(s.st.stress - (pet.bond >= 60 ? 1.2 : 0.6), 0, 100);
+      }
+    }
+    /* 爱好/运动习惯buff：连续≥3个月每月自动减压 */
+    var habitBuff = 0;
+    Object.keys(L.hobby.items).forEach(function (k) { if (L.hobby.items[k].habit >= 3 && mk - L.hobby.items[k].lastMonth <= 1) habitBuff += 0.8; });
+    Object.keys(L.sport.items).forEach(function (k) { if (L.sport.items[k].habit >= 3 && mk - L.sport.items[k].lastMonth <= 1) habitBuff += 0.8; });
+    if (habitBuff) { s.st.stress = U.clamp(s.st.stress - Math.min(3, habitBuff), 0, 100); s.st.hp = U.clamp(s.st.hp + 0.4, 0, 100); }
+    /* 年度规划 */
+    planMonthly(s);
+    /* 童年抉择（弹窗空闲时触发，窗口内补触发） */
+    childhoodCheck(s);
+    /* 恋爱好感自然维护：久不约会回落 */
+    var r = L.romance;
+    if (r.cand && mk - r.lastDateMonth >= 3) {
+      r.affection = U.clamp(r.affection - 3, 0, 100);
+      if (r.affection < 25 && U.chance(0.3)) {
+        addLog(s, 'family', '你和' + r.cand.name + '久不联系，感情淡了，对方提出了分手。', true);
+        L.romance = { stage: 0, cand: null, affection: 0, dates: 0, stageMonth: 0, startedMonth: 0, lastDateMonth: -99, familyOk: false, source: '' };
+        s.partner = null;
+      }
+    }
+    /* 校园实习工资 */
+    if ((s.phase === 'college' || s.phase === 'grad') && L.campus.intern.active) {
+      s.st.money += L.campus.intern.pay;
+    }
+    /* 退役适应期压力与自然适应 */
+    var vt = L.veteran;
+    if (vt.adaptUntil && mk < vt.adaptUntil) {
+      vt.adapt = U.clamp(vt.adapt + 2.5, 0, 100);
+      if (vt.adapt < 60) s.st.stress = U.clamp(s.st.stress + 1.5, 0, 100);
+      if (mk + 1 >= vt.adaptUntil) addLog(s, 'work', '退役适应期结束，你已经完全融入地方生活。军旅生涯成了最硬的底色。', true);
+    }
+    /* AI弧线回响提示 */
+    if (aiEchoDue(s) && !L.aiArc.echoHinted) {
+      L.aiArc.echoHinted = true;
+      addLog(s, 'event', '【AI长期弧线】去年那次抉择（「' + L.aiArc.lastChoice.choice + '」）的后续正在发酵。下次打开 AI 人生事件，故事会接着上次的人物与选择往下讲。');
+    }
+    if (L.aiArc.lastChoice && L.aiArc.lastChoice.echoed) L.aiArc.echoHinted = false;
+  }
+  G.batch4Monthly = batch4Monthly;
+
+  /* ---------------- 月结/年结钩子 ---------------- */
+  function lifeMonthly(s) {
+    if (!s || s.dead) return;
+    var L = ensureLife(s);
+    mediaMonthly(s);
+    /* 父母照护月付 */
+    if (s.age >= 18) {
+      ['father', 'mother'].forEach(function (who) {
+        var fam = s.fam && s.fam[who], pl = L.parents[who];
+        if (!fam || !fam.alive || !pl) return;
+        var cost = careMonthlyCost(s, who);
+        if (cost > 0) { s.st.money -= cost; pl.totalPaid += cost; }
+        if (pl.care === 'together') pl.lastVisitMonth = monthKeyOf(s);
+      });
+    }
+    legalMonthly(s);
+    batch4Monthly(s); /* 批次4月结 */
+    if (s.date.m === 1) insuranceYearly(s);
+    if (s.date.m === 2 && s.age >= 30) kidsYearly(s);
+    if (s.date.m === 3 && s.age >= 18) moveYearly(s);
+  }
+  G.lifeMonthly = lifeMonthly;
+
   G.actions = function () {
     var s = G.state;
     var list = [];
@@ -7612,11 +10354,12 @@ function growYear(s) {
         list.push({ k: 'self_study', n: '自考成人大学', d: '未考上大专可报 · 半工半读2年4考期 · 毕业颁发大专毕业证书入个人档案' });
       }
     }
-    if (s.age >= G.marryAge(s) && !s.marriage) list.push({ k: 'date', n: '相亲市场', d: s.gender === '女' ? '查看男性对象 · 车房家庭 · 男方按习俗给彩礼' : '查看女性对象 · 车房家庭 · 按女方省份习俗付彩礼' });
+    if (ensureLife(s).romance.cand && !s.marriage) list.push({ k: 'romance', n: '恋爱期：与' + ensureLife(s).romance.cand.name, d: ['相识','约会交往','确定关系','见家长','订婚'][ensureLife(s).romance.stage] + ' · 好感' + Math.round(ensureLife(s).romance.affection) + '/100 · 约会/推进阶段' });
+    if (s.age >= G.marryAge(s) && !s.marriage && !ensureLife(s).romance.cand) list.push({ k: 'date', n: '相亲市场', d: s.gender === '女' ? '查看男性对象 · 车房家庭 · 男方按习俗给彩礼' : '查看女性对象 · 车房家庭 · 按女方省份习俗付彩礼' });
     if (s.marriage && s.children.length < 3) list.push({ k: 'child', n: '生育子女', d: '家庭支出会增加' });
     if (s.marriage) list.push({ k: 'couple', n: '经营婚姻', d: '陪伴/沟通/旅行 · 感情可回升（当前 ' + Math.round(s.marriage.rel) + '/100）' });
     if (s.flags.retired || s.age >= 60) list.push({ k: 'retire_life', n: '退休生活', d: '带孙辈/广场舞/旅游/返聘/写回忆录' });
-    if (s.age >= 60 || (s.age >= 40 && s.st.hp < 35)) list.push({ k: 'will', n: ensureV4(s).will ? '修订遗嘱' : '立遗嘱', d: '分配遗产给子女/配偶/捐赠 · 影响评语与继承' });
+    if (s.marriage || s.children.length || (s.finance.houses || []).length || s.biz || s.age >= 40) list.push({ k: 'will', n: ensureV4(s).will ? '修订遗嘱' : '立遗嘱', d: '分配遗产给子女/配偶/捐赠 · 影响评语与继承' });
     if (s.biz && s.age >= 60) list.push({ k: 'biz_retire', n: '交棒退休', d: '出售公司股权，安享晚年' });
     if (s.children.length) list.push({ k: 'child_train', n: '培养子女', d: '发掘天赋 · 提升亲子关系 · 子女大事征求意见' });
     if (s.marriage && !s.affair) list.push({ k: 'affair', n: '婚外情', d: '危险：一旦被发现将净身出户' });
@@ -7686,6 +10429,38 @@ function growYear(s) {
         list.push({ k: 'mil_study', n: '军内学历提升', d: '军队院校函授/自考助学 · 转业安置加分', arg: 'degree' });
       }
     }
+    /* 批次3：新增玩法入口 */
+    var life = ensureLife(s);
+    if (s.age >= 16) {
+      list.push({ k: 'media_side', n: life.media.active ? '副业自媒体（粉丝 ' + U.money(life.media.followers) + '）' : '副业自媒体', d: life.media.active ? '热度 ' + Math.round(life.media.heat) + ' · 月收入约 ¥' + U.money(mediaIncomeOf(s)) + (monthKeyOf(s) < life.media.throttledUntil ? ' · 限流中' : '') + ' · 更新/带货/接广告' : '开账号做副业，与主业并行涨粉变现' + (isCivilJob(s) ? '（公务员营利兼职有纪律风险）' : G.isMilitary(s) ? '（现役军人严禁）' : '') });
+    }
+    if (s.age >= 18) {
+      list.push({ k: 'move_city', n: '迁居落户', d: '现居' + s.loc.city + ' · 户口在' + life.move.hukouCity + (life.move.settled ? '（已落户）' : '（未落户）') + ' · 工资物价随居住地' });
+      var mtNow = medicalType(s);
+      list.push({ k: 'insurance', n: '医保与保险', d: mtNow.k + (mtNow.rate ? '报销约' + Math.round(mtNow.rate * 100) + '%' : '，生病全自费') + ' · 百万医疗/重疾/意外险投保理赔' });
+      list.push({ k: 'legal_aid', n: '法律维权' + (life.legal.cases.length ? '（' + life.legal.cases.length + ' 个纠纷进行中）' : ''), d: life.legal.cases.length ? '推进协商→调解→仲裁→诉讼，追回损失' : '劳动/消费/交通/被骗纠纷处理 · 日常留存证据' });
+    }
+    if (s.age >= 18 && ((s.fam.father && s.fam.father.alive) || (s.fam.mother && s.fam.mother.alive))) {
+      var pDesc = ['father', 'mother'].filter(function (w) { return s.fam[w] && s.fam[w].alive; }).map(function (w) {
+        return (w === 'father' ? '父' : '母') + parentAge(s, w) + '岁·健康' + Math.round(life.parents[w].hp);
+      }).join(' ');
+      list.push({ k: 'parents_care', n: '父母赡养', d: pDesc + ' · 探望/赡养费/同住/护工/养老院' });
+    }
+    if ((s.children || []).some(function (c) { return c.age >= 18; })) {
+      list.push({ k: 'kid_family', n: '子女往来', d: '成年子女状态 · 催婚催生 · 资助与反哺养老钱' });
+    }
+    if (s.age >= 6) {
+      var petNow = life.pet;
+      list.push({ k: 'hobby_pet', n: petNow.active ? '爱好与宠物（' + petNow.name + '）' : '爱好与宠物', d: petNow.active ? petNow.name + '亲密度' + Math.round(petNow.bond) + (petNow.ill ? ' · 生病中需就医' : '') + ' · 爱好等级/习惯' : '读书书法音乐摄影烹饪园艺棋类钓鱼 · 领养宠物陪伴' });
+      list.push({ k: 'sport', n: '健康运动', d: '跑步/力量/球类/游泳瑜伽 · 习惯等级 · 马拉松赛事（体质' + Math.round(s.attrs.con) + '）' });
+    }
+    if (s.age >= 12) {
+      var progNow = planProgress(s);
+      list.push({ k: 'annual_plan', n: '年度规划' + (progNow && life.plan.year === s.date.y ? '（' + progNow.goal.n + ' ' + Math.round(progNow.pct * 100) + '%）' : ''), d: progNow && life.plan.year === s.date.y ? '进度自动追踪，达成有奖励' : '自选今年主目标：攒钱/体质/绩效/陪家人/学习/运动' });
+    }
+    if (s.age >= 18) list.push({ k: 'legacy_center', n: '传承规划中心', d: (ensureV4(s).will ? '遗嘱「' + ensureV4(s).will.label + '」· ' : '尚未立遗嘱 · ') + '自定义比例/指定受益人含孙辈/生前赠与/公司接班出售清算' });
+    if (s.phase === 'college' || s.phase === 'grad') list.push({ k: 'campus_life', n: '大学校园', d: '社团晋升 · 室友 · GPA奖学金 · 实习校招挂钩（综合分' + campusScoreOf(s) + '）' });
+    if (s.flags.veteran && !G.isMilitary(s)) list.push({ k: 'veteran_life', n: '退役适应与战友', d: monthKeyOf(s) < life.veteran.adaptUntil ? '适应期还剩' + (life.veteran.adaptUntil - monthKeyOf(s)) + '个月 · 培训/聚会/内推' : '战友聚会 · 互助内推 · 帮战友一把' });
     if (s.age >= 18) {
       Object.keys(G.CERTS).forEach(function (cn) {
         if (s.certs.some(function (c) { return c.name === cn; })) return;
@@ -7814,6 +10589,19 @@ function growYear(s) {
       });
     }
     if (k === 'cert') return G.takeCert(arg);
+    if (k === 'media_side') return openMedia(s);
+    if (k === 'move_city') return openMove(s);
+    if (k === 'parents_care') return openParentsCare(s);
+    if (k === 'kid_family') return openKidFamily(s);
+    if (k === 'insurance') return openInsurance(s);
+    if (k === 'legal_aid') return openLegal(s);
+    if (k === 'hobby_pet') return openHobbyPet(s);
+    if (k === 'sport') return openSport(s);
+    if (k === 'annual_plan') return openAnnualPlan(s);
+    if (k === 'legacy_center') return openLegacy(s);
+    if (k === 'romance') return openRomance(s);
+    if (k === 'campus_life') return openCampus(s);
+    if (k === 'veteran_life') return openVeteran(s);
   };
 
 
@@ -7842,14 +10630,14 @@ function growYear(s) {
   };
   G.certRelevance = function (s, name, ignoreCap) { /* v10 */
     var rule = CERT_RULES[name];
-    if (!rule) return { level: 'adjacent', label: '职业分类题', count: 4, passAdd: 0 };
+    if (!rule) return { level: 'adjacent', label: '职业分类题', count: 7, passAdd: 0 };
     var major = (s.edu && s.edu.major) || '';
     var majorCat = (s.edu && s.edu.majorCat) || '';
     var jobId = s.job ? s.job.id : '';
     var jobCat = s.job ? s.job.cat : '';
     var related = (major && rule.major.test(major)) || (jobId && rule.careers.indexOf(jobId) >= 0) ||
       (s.biz && name === '中式烹调师' && s.biz.typeKey === 'catering');
-    if (related) return { level: 'related', label: '与你的专业/职业相关 · 红利：' + G.certBenefit(name), count: 4, passAdd: 0 };
+    if (related) return { level: 'related', label: '与你的专业/职业相关 · 红利：' + G.certBenefit(name), count: name === '驾驶证' ? 8 : 6, passAdd: 0 };
     if (rule.hard) return { level: 'blocked', label: '需相关专业学历/从业背景，非相关不可报考', count: 0, passAdd: 0 };
     if (s.age > 55 && G.CERTS[name] && G.CERTS[name].diff >= 4) {
       return { level: 'blocked', label: '55岁后跨专业报考高难度证书精力不济，不予受理', count: 0, passAdd: 0 };
@@ -7861,9 +10649,9 @@ function growYear(s) {
     var adjacent = (rule.adjacentMajor /* v10 开放类证书非相关也按无关处理,抑制集邮 */ && (rule.adjacentMajor.test(major) || rule.adjacentMajor.test(majorCat))) ||
       (rule.adjacentCats && rule.adjacentCats.indexOf(jobCat) >= 0) ||
       (name === '教师资格证' && G.eduRank(s) >= 5);
-    if (adjacent) return { level: 'adjacent', label: '跨专业报考 · 难度提高（5题）', count: 5, passAdd: 0.10 }; /* v10 跨专业更难 */
+    if (adjacent) return { level: 'adjacent', label: '跨专业报考 · 难度提高（7题）', count: 7, passAdd: 0.08 }; /* 批次5 跨专业更难 */
     if (G.CERTS[name] && G.CERTS[name].diff >= 3) return { level: 'blocked', label: '与专业/职业无关的高难度证书不予受理，先从事相关工作再报考', count: 0, passAdd: 0 };
-    return { level: 'unrelated', label: '与专业/职业无关 · 难度大幅提高（6题）· 收益仅：' + G.certBenefit(name) + '（转行/转业时兑现）', count: 6, passAdd: 0.20 };
+    return { level: 'unrelated', label: '与专业/职业无关 · 难度大幅提高（8题）· 收益仅：' + G.certBenefit(name) + '（转行/转业时兑现）', count: 8, passAdd: 0.15 };
   };
 
   G.takeCert = function (name) {
@@ -7888,14 +10676,26 @@ function growYear(s) {
       return;
     }
     var certFee = relv.level === 'related' ? 800 : relv.level === 'adjacent' ? 3000 : 8000; /* v10 无关证书报考成本高 */
+    /* 备考时间成本:每6个月至多参加一次证书考试,不能一天集满全部证书(考试难度不变) */
+    var certMk = monthKeyOf(s);
+    if (typeof s.flags.lastCertMonth === 'number' && certMk - s.flags.lastCertMonth < 6) {
+      if (G.toast) G.toast('证书备考需要时间：上次考试后需间隔 6 个月备考下一张（还需 ' + (6 - (certMk - s.flags.lastCertMonth)) + ' 个月）。', 'bad');
+      addLog(s, 'edu', '你想报考「' + name + '」，但备考周期未满，先把上一张证书的知识消化扎实再考下一张。');
+      return;
+    }
     if (s.st.money < certFee) { if (G.toast) G.toast('报考「' + name + '」需培训考试费约 ' + certFee + ' 元，现金不足。', 'bad'); return; }
+    s.flags.lastCertMonth = certMk;
     s.st.money -= certFee;
-    var pass = Math.min(0.92, (def.diff <= 2 ? 0.42 : def.diff === 3 ? 0.58 : 0.68) + relv.passAdd);
+    /* 批次5 真实通过线:入门证约2/3、进阶3/4、高难5/6;驾照科目一90分线口径(8题对6);
+       随机猜(25%)通过率<4%,相关专业与智力有折算加成 */
+    var pass = name === '驾驶证' ? 0.75
+      : Math.min(0.92, (def.diff <= 2 ? 0.67 : def.diff === 3 ? 0.75 : 0.83) + relv.passAdd);
     beginQuiz(s, {
       title: '「' + name + '」资格考试', eyebrow: '资 格 考 试', cat: def.exam, count: relv.count, pass: pass,
+      abilityBonus: G.examAbilityBonus(s, relv.level === 'related' ? 0.03 : 0),
       cancellable: true, cancelLabel: '放弃考试（报考费不退）',
       onCancel: function () { addLog(s, 'edu', '你放弃了「' + name + '」考试，报考费 ' + certFee + ' 元不退。'); },
-      desc: def.desc + ' 共 ' + relv.count + ' 题（' + relv.label + '），答对比例需达到 ' + Math.round(G.easedPass(pass) * 100) + '% 方可通过。',
+      desc: def.desc + ' 共 ' + relv.count + ' 题（' + relv.label + '），正确率需达到 ' + Math.round(pass * 100) + '% 方可通过（智力与专业相关有折算加成）。',
       onDone: function (r) {
         if (r.ok) {
           s.certs.push({ name: name, year: s.date.y, age: s.age });
@@ -7926,25 +10726,111 @@ function growYear(s) {
 
   /* ---------------- 存档 ---------------- */
   var SLOT = 'fusheng100_save_v1';
+  var AUTO_SLOT = 'fusheng100_autosave_v1';
+
+  function isPlainObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+  function isFiniteNum(v) { return typeof v === 'number' && isFinite(v); }
+
+  /* 嵌套损坏清洗:类型错/NaN/非对象条目逐项修复或剔除,核心字段完好即可继续玩 */
+  function sanitizeSave(s) {
+    if (!isPlainObj(s)) return s;
+    if (isPlainObj(s.date)) {
+      s.date.y = Math.round(U.finite(s.date.y, 2000));
+      s.date.m = U.clamp(Math.round(U.finite(s.date.m, 1)), 1, 12);
+      s.date.d = U.clamp(Math.round(U.finite(s.date.d, 1)), 1, 31);
+    }
+    s.age = U.clamp(U.finite(s.age, 0), 0, 130);
+    if (isPlainObj(s.attrs)) ['int', 'con', 'cha', 'eq', 'mor', 'luck'].forEach(function (k) { s.attrs[k] = U.clamp(U.finite(s.attrs[k], 20), 0, 100); });
+    if (isPlainObj(s.st)) {
+      s.st.money = U.finite(s.st.money, 0);
+      s.st.hp = U.clamp(U.finite(s.st.hp, 80), 0, 100);
+      s.st.stress = U.clamp(U.finite(s.st.stress, 20), 0, 100);
+      s.st.rep = U.clamp(U.finite(s.st.rep, 0), -50, 100);
+      s.st.corr = U.clamp(U.finite(s.st.corr, 0), 0, 100);
+    }
+    ['log', 'timeline', 'honors', 'certs', 'jobHistory', 'ancestors'].forEach(function (k) {
+      s[k] = Array.isArray(s[k]) ? s[k].filter(isPlainObj) : [];
+    });
+    s.children = Array.isArray(s.children) ? s.children.filter(isPlainObj) : [];
+    s.children.forEach(function (c) {
+      if (!isPlainObj(c.milestones)) c.milestones = {};
+      if (c.adult != null && !isPlainObj(c.adult)) c.adult = null;
+      c.age = U.clamp(U.finite(c.age, 0), 0, 120);
+      c.bond = U.clamp(U.finite(c.bond, 65), 0, 100);
+    });
+    if (!isPlainObj(s.flags)) s.flags = {};
+    if (!isPlainObj(s.eventSeen)) s.eventSeen = {};
+    if (s.v4 != null && !isPlainObj(s.v4)) s.v4 = {};
+    if (s.v6 != null && !isPlainObj(s.v6)) s.v6 = {};
+    if (s.life != null && !isPlainObj(s.life)) s.life = null; /* 批次3：损坏则由 ensureLife 重建 */
+    if (s.job != null && !isPlainObj(s.job)) s.job = null;
+    if (s.marriage != null && !isPlainObj(s.marriage)) s.marriage = null;
+    if (s.affair != null && !isPlainObj(s.affair)) s.affair = null;
+    if (s.biz != null && !isPlainObj(s.biz)) s.biz = null;
+    if (isPlainObj(s.biz)) {
+      s.biz.employees = Array.isArray(s.biz.employees) ? s.biz.employees.filter(isPlainObj) : [];
+      ['cash', 'rev', 'val', 'months', 'totalProfit'].forEach(function (k) { s.biz[k] = U.finite(s.biz[k], 0); });
+      s.biz.equity = U.clamp(U.finite(s.biz.equity, 100), 0, 100);
+      s.biz.employees.forEach(function (e) { e.salary = Math.max(0, U.finite(e.salary, 6000)); e.months = Math.max(0, U.finite(e.months, 0)); });
+    }
+    if (s.finance != null && !isPlainObj(s.finance)) s.finance = null;
+    if (isPlainObj(s.finance)) {
+      var f = s.finance;
+      ['loans', 'houses', 'cars'].forEach(function (k) { f[k] = Array.isArray(f[k]) ? f[k].filter(isPlainObj) : []; });
+      if (!isPlainObj(f.stocks)) f.stocks = {};
+      if (!isPlainObj(f.mkt)) f.mkt = {};
+      if (!isPlainObj(f.mktChg)) f.mktChg = {};
+      f.loans.forEach(function (l) { l.balance = Math.max(0, U.finite(l.balance, 0)); l.monthly = Math.max(0, U.finite(l.monthly, 0)); l.rate = U.clamp(U.finite(l.rate, 0.05), 0, 0.5); l.monthsLeft = Math.max(0, U.finite(l.monthsLeft, 0)); });
+      f.houses.forEach(function (h) { h.value = Math.max(0, U.finite(h.value, 0)); h.rent = Math.max(0, U.finite(h.rent, 0)); });
+      f.cars.forEach(function (c) { c.value = Math.max(0, U.finite(c.value, 0)); c.upkeep = Math.max(0, U.finite(c.upkeep, 0)); });
+      for (var code in f.stocks) {
+        if (!isPlainObj(f.stocks[code]) || !isFiniteNum(f.stocks[code].shares) || f.stocks[code].shares <= 0) delete f.stocks[code];
+      }
+      for (var mc in f.mkt) if (!isFiniteNum(f.mkt[mc]) || f.mkt[mc] <= 0) delete f.mkt[mc];
+    }
+    if (s.social != null && !isPlainObj(s.social)) s.social = null;
+    if (!isPlainObj(s.stat)) s.stat = { days: 0, yearsWorked: 0, jobsChanged: 0, promotions: 0, exams: 0, examPass: 0 };
+    s.stat.days = Math.max(0, U.finite(s.stat.days, 0));
+    return s;
+  }
+  G.sanitizeSave = sanitizeSave;
+
+  function writeSlot(slot, s) {
+    if (G._syncRngState) G._syncRngState(s); /* 种子随机流状态随档保存,读档后尽量复现 */
+    var bak = s.pending;
+    s.pending = null; /* 弹窗含函数不可序列化,存档不带 pending */
+    try { localStorage.setItem(slot, JSON.stringify(s)); return true; }
+    catch (e) { return false; }
+    finally { s.pending = bak; }
+  }
 
   G.save = function () {
     var s = G.state;
     if (!s) return false;
-    if (s.pending) { G.toast('请先处理完当前事件再存档。', 'bad'); return false; }
-    try {
-      localStorage.setItem(SLOT, JSON.stringify(s));
-      G.toast('已存档', 'good');
-      return true;
-    } catch (e) { G.toast('存档失败：' + e.message, 'bad'); return false; }
+    if (s.pending && s.pending.kind !== 'death') { G.toast('请先处理完当前事件再存档。', 'bad'); return false; }
+    if (writeSlot(SLOT, s)) { writeSlot(AUTO_SLOT, s); G.toast('已存档', 'good'); return true; }
+    G.toast('存档失败：存储空间不足或不可用', 'bad');
+    return false;
+  };
+
+  var lastAutoKey = '';
+  G.autoSave = function (s) {
+    s = s || G.state;
+    if (!s || typeof localStorage === 'undefined') return false;
+    var key = s.name + '|' + s.date.y + '-' + s.date.m + '|' + (s.dead ? 'dead' : '');
+    if (key === lastAutoKey && !s.dead) return false; /* 每月至多写一次,防性能抖动 */
+    if (writeSlot(AUTO_SLOT, s)) { lastAutoKey = key; return true; }
+    return false;
   };
 
   G.hasSave = function () {
+    try { return !!(localStorage.getItem(SLOT) || localStorage.getItem(AUTO_SLOT)); } catch (e) { return false; }
+  };
+  G.hasManualSave = function () {
     try { return !!localStorage.getItem(SLOT); } catch (e) { return false; }
   };
 
-  /* v13 存档结构校验：{} / [] 等损坏存档不得读入软锁；只查关键字段，兼容旧存档迁移 */
-  function isPlainObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
-  function isFiniteNum(v) { return typeof v === 'number' && isFinite(v); }
+  /* 存档结构校验：{} / [] 等损坏存档不得读入软锁；只查关键字段，兼容旧存档迁移 */
   G.isValidSave = function (s) {
     if (!isPlainObj(s)) return false;
     if (typeof s.name !== 'string' || !s.name) return false;
@@ -7957,30 +10843,67 @@ function growYear(s) {
     if (!isPlainObj(s.attrs) || !['int', 'con', 'cha', 'eq', 'mor', 'luck'].every(function (k) { return isFiniteNum(s.attrs[k]); })) return false;
     if (!isPlainObj(s.st) || !isFiniteNum(s.st.money) || !isFiniteNum(s.st.hp)) return false;
     if (!isPlainObj(s.edu) || typeof s.edu.degree !== 'string') return false;
-    if ((s.log != null && !Array.isArray(s.log)) || (s.children != null && !Array.isArray(s.children)) || (s.honors != null && !Array.isArray(s.honors))) return false; /* 缺失可迁移补齐,类型错才拒绝 */
-    if (s.job != null && !isPlainObj(s.job)) return false;
-    if (s.biz != null && !isPlainObj(s.biz)) return false;
-    if (s.marriage != null && !isPlainObj(s.marriage)) return false;
     return true;
   };
+
+  function restoreLoaded(s) {
+    s.pending = null;
+    G.migrate(s);
+    G.state = s;
+    if (G._restoreRngState) G._restoreRngState(s);
+    if (s.dead) {
+      /* dead 存档不软锁:重建人生终章弹窗(不重复结算捐赠/成就) */
+      var v = ensureV4(s);
+      var sc = v.scoreCache || G.lifeScore(s);
+      s.pending = {
+        kind: 'death', eyebrow: '人 生 终 章', title: s.name + ' · 享年 ' + s.age + ' 岁',
+        summary: {
+          name: s.name, reason: s.deathCause || '寿终正寝', age: s.age,
+          birthYear: s.born.y, deathYear: s.deathYear || s.date.y, place: G.locName(s),
+          degree: s.edu.degree || '无', finalJob: (s.retireJob && s.retireJob.rankName) || (s.job && s.job.rankName) || '无',
+          netWorth: G.netWorth(s), peakNetWorth: v.peakNetWorth || 0, honors: (s.honors || []).length,
+          marriage: s.marriage ? s.marriage.name : (v.lastSpouseName || ''),
+          marriageYears: Math.max(marriageYears(s), v.maxMarriageYears || 0),
+          marriages: v.marriages || 0, divorces: v.divorces || 0, widowed: v.widowed || 0,
+          children: (s.children || []).length, grandchildren: v.grandchildren || 0,
+          score: sc.score, title: sc.title, happiness: sc.happiness, dims: sc.dims,
+          epitaph: G.epitaph ? G.epitaph(s, sc) : '', achievements: [],
+          will: v.will ? { label: v.will.label, children: v.will.children, spouse: v.will.spouse, donate: v.will.donate, donateAmt: 0 } : null,
+          diseases: (v.diseases || []).map(function (d) { return d.name; }),
+          generation: s.generation || 1, highlights: [], party: '群众'
+        },
+        canInherit: (s.children || []).length > 0 || !!s.marriage,
+        onClose: function () { }
+      };
+    }
+    return true;
+  }
 
   G.load = function () {
     try {
       var raw = localStorage.getItem(SLOT);
-      if (!raw) return false;
+      if (!raw) {
+        /* 无手动档时回退自动存档(关页恢复);手动档损坏则明确拒绝,不悄悄换档 */
+        var autoRaw = localStorage.getItem(AUTO_SLOT);
+        if (!autoRaw) return false;
+        var as = JSON.parse(autoRaw);
+        if (!G.isValidSave(as)) return false;
+        if (G.toast) G.toast('已恢复自动存档', 'good');
+        return restoreLoaded(as);
+      }
       var s = JSON.parse(raw);
       if (!G.isValidSave(s)) {
         if (G.toast) G.toast('存档已损坏，无法读取。', 'bad');
         return false;
       }
-      s.pending = null;
-      G.migrate(s);
-      G.state = s;
-      return true;
+      return restoreLoaded(s);
     } catch (e) { return false; }
   };
 
-  G.clearSave = function () { try { localStorage.removeItem(SLOT); } catch (e) { } };
+  G.clearSave = function () {
+    try { localStorage.removeItem(SLOT); localStorage.removeItem(AUTO_SLOT); } catch (e) { }
+    lastAutoKey = '';
+  };
 
   /* ---------------- 汇总 ---------------- */
   G.summary = function () {

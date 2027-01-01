@@ -50,11 +50,12 @@
     return out;
   };
   var seeded = false;
-  G.setSeededRandom = function (code) {
-    var a = hashSeed(G.normalizeSeed(code)) || 1;
+  var rngA = 1;
+  G.setSeededRandom = function (code, stateA) {
+    rngA = (typeof stateA === 'number' && isFinite(stateA)) ? (stateA | 0) : (hashSeed(G.normalizeSeed(code)) || 1);
     Math.random = function () {
-      a |= 0; a = a + 0x6D2B79F5 | 0;
-      var t = Math.imul(a ^ a >>> 15, 1 | a);
+      rngA |= 0; rngA = rngA + 0x6D2B79F5 | 0;
+      var t = Math.imul(rngA ^ rngA >>> 15, 1 | rngA);
       t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
       return ((t ^ t >>> 14) >>> 0) / 4294967296;
     };
@@ -62,6 +63,14 @@
     return code;
   };
   G.isSeeded = function () { return seeded; };
+  /* 存档时同步随机流状态;读档时恢复,同种子+同操作尽量复现 */
+  G._syncRngState = function (s) {
+    if (seeded && s) { var v = ensureV6(s); v.rngState = rngA; }
+  };
+  G._restoreRngState = function (s) {
+    var v = s && s.v6;
+    if (v && v.seed && typeof v.rngState === 'number') G.setSeededRandom(v.seed, v.rngState);
+  };
 
   /* ---------------- 挑战模式 ---------------- */
   var CHALLENGES = [
@@ -170,7 +179,20 @@
       if (c1) { c1.bond = U.clamp(c1.bond - 6, 0, 100); if (c1.adult) c1.adult.marryBoost = true; }
     } else if (act === 'kid_support_biz') {
       var c2 = (s.children || [])[opt && opt.kidIdx || 0];
-      if (c2) { c2.bond = U.clamp(c2.bond + 8, 0, 100); if (c2.adult) { c2.adult.score = U.clamp((c2.adult.score || 50) + 10, 0, 100); c2.adult.income = Math.round((c2.adult.income || 6000) * 1.3); } }
+      if (c2) {
+        /* 每位子女资助间隔24个月,收入增幅递减,不能连点刷子女月入 */
+        var mk2 = s.date.y * 12 + s.date.m;
+        if (typeof c2.lastSupportMonth === 'number' && mk2 - c2.lastSupportMonth < 24) {
+          if (G.toast) G.toast(c2.name + '上次资助刚过去不久，事业需要时间消化（还需 ' + (24 - (mk2 - c2.lastSupportMonth)) + ' 个月）。', 'bad');
+          return false;
+        }
+        c2.lastSupportMonth = mk2;
+        c2.supportCount = (c2.supportCount || 0) + 1;
+        var incMul = [1.3, 1.15, 1.05][c2.supportCount - 1] || 1;
+        var scoreGain = [10, 6, 3][c2.supportCount - 1] || 0;
+        c2.bond = U.clamp(c2.bond + (c2.supportCount <= 2 ? 8 : 4), 0, 100);
+        if (c2.adult) { c2.adult.score = U.clamp((c2.adult.score || 50) + scoreGain, 0, 100); c2.adult.income = Math.round((c2.adult.income || 6000) * incMul); }
+      }
     } else if (act === 'kid_free') {
       var c3 = (s.children || [])[opt && opt.kidIdx || 0];
       if (c3) c3.bond = U.clamp(c3.bond + 10, 0, 100);
@@ -207,8 +229,22 @@
       options: item.options,
       onPick: function (i, opt) {
         if (opt && opt.cost) {
-          if (s.st.money < opt.cost) { if (G.toast) G.toast('现金不足，已按免费方案处理。', 'bad'); }
-          else s.st.money -= opt.cost;
+          if (s.st.money < opt.cost) {
+            /* 现金不足:付费效果不生效(不白嫖),只记日志说明改走免费方案 */
+            if (G.toast) G.toast('现金不足，付费方案未执行，已按免费方案处理。', 'bad');
+            log(s, item.logTag || 'event', '因现金不足，你未能执行「' + opt.t + '」，只能作罢。');
+            return;
+          }
+          /* 资助类先查冷却再扣款,冷却中不扣钱 */
+          if (opt.act === 'kid_support_biz') {
+            var kc = (s.children || [])[opt.kidIdx || 0];
+            var mk3 = s.date.y * 12 + s.date.m;
+            if (kc && typeof kc.lastSupportMonth === 'number' && mk3 - kc.lastSupportMonth < 24) {
+              if (G.toast) G.toast(kc.name + '上次资助刚过去不久，还需 ' + (24 - (mk3 - kc.lastSupportMonth)) + ' 个月。', 'bad');
+              return;
+            }
+          }
+          s.st.money -= opt.cost;
         }
         applyAct(s, opt && opt.act, opt);
         if (item.afterLog) log(s, item.logTag || 'event', item.afterLog);
@@ -353,7 +389,8 @@
 
   /* ---------------- B6 军旅代价深化 ---------------- */
   function militaryYearly(s) {
-    if (!s.job || s.job.cat !== 'military' || s.flags.retired) return;
+    if (!s.job || s.job.cat !== 'military' || s.flags.retired || s.dead || (s.flags && s.flags.martyr)) return;
+    if (G.isCadet && G.isCadet(s)) return; /* 军校学员在校不参加部队任务伤亡/两地分居结算 */
     var v = ensureV6(s);
     var branch = s.job.branch || '';
     var far = /海军|火箭军|空军/.test(s.job.service || '') || /边防|高原|海岛/.test(branch);
@@ -389,8 +426,11 @@
       var severe = U.chance(0.22);
       v.milInjuries++;
       if (severe && U.chance(0.06)) {
-        s.honors.push({ name: '烈士（任务牺牲）', year: s.date.y, age: s.age });
-        log(s, 'work', '【任务】在一次高风险任务中，你为掩护战友身负重伤，抢救无效，光荣牺牲。', true);
+        if (!s.flags.martyr) {
+          s.flags.martyr = true; /* 烈士只牺牲一次，之后走引擎死亡流程，不保底复活、不转业 */
+          s.honors.push({ name: '烈士（任务牺牲）', year: s.date.y, age: s.age });
+          log(s, 'work', '【任务】在一次高风险任务中，你为掩护战友身负重伤，抢救无效，光荣牺牲。', true);
+        }
         s.st.hp = 0;
         return;
       }
@@ -539,7 +579,7 @@
         c.lifeLog.push(s.date.y + '年：成年' + (c.futurePath ? '，方向：' + c.futurePath : ''));
       }
       var a = c.adult;
-      if (c.age >= 22 && !a.career) {
+      if (c.age >= 22 && !a.career && (c.futurePath || c.age >= 25)) { /* 22-24岁等父母择业抉择，选择生效后再落职业 */
         var pool = KID_CAREERS[c.talentKey] || KID_CAREERS.academic;
         if (c.futurePath === '公务员') a.career = '公务员';
         else if (c.futurePath === '自主创业') a.career = '创业者';
@@ -573,8 +613,7 @@
       if (a.married && a.kids < 2 && c.age >= 26 && c.age <= 40 && U.chance(0.14)) {
         a.kids++;
         var v4 = G.ensureV4(s);
-        var totalGrand = (s.children || []).reduce(function (sum, x) { return sum + ((x.adult && x.adult.kids) || 0); }, 0);
-        if (totalGrand > v4.grandchildren) v4.grandchildren = totalGrand;
+        var totalGrand = G.syncGrandchildren ? G.syncGrandchildren(s) : (s.children || []).reduce(function (sum, x) { return sum + ((x.adult && x.adult.kids) || 0); }, 0);
         log(s, 'family', c.name + '有了孩子，你当上了' + (s.gender === '男' ? '爷爷/外公' : '奶奶/外婆') + '（第 ' + totalGrand + ' 个孙辈）。', true);
         c.lifeLog.push(s.date.y + '年：孩子出生');
       }
@@ -654,10 +693,8 @@
     try { certYearly(s); } catch (e) { }
     try { checkChallenge(s); } catch (e) { }
     if (s.st.hp <= 0 && !s.dead) {
-      /* 军旅牺牲等 v6 致死：走引擎死亡流程（借年度结算的死亡判定） */
-      s.dead = false;
-      if (G.advance) { /* 下一次推进时引擎会处理 hp<=0；这里先标记 */ }
-      v.pendingDeath = '因公牺牲';
+      /* 军旅牺牲等 v6 致死：标记后由 advance 包装直接走引擎死亡流程 */
+      v.pendingDeath = (s.flags && s.flags.martyr) ? '因公牺牲（烈士）' : '因公牺牲';
     }
   }
   G.v6Yearly = v6Yearly;
@@ -671,6 +708,7 @@
     s = s || G.state;
     if (!s) return '';
     var v4 = G.ensureV4(s);
+    if (G.syncGrandchildren) G.syncGrandchildren(s);
     var parents = '';
     if (s.fam.father) parents += personBox(s.fam.father.name, '父亲 · ' + (s.fam.father.alive ? s.fam.father.job : '已故'));
     if (s.fam.mother) parents += personBox(s.fam.mother.name, '母亲 · ' + (s.fam.mother.alive ? s.fam.mother.job : '已故'));
@@ -678,7 +716,7 @@
     var sibs = (s.fam.siblings || []).map(function (x) { return personBox(x.name, x.gender + ' · 兄弟姐妹'); }).join('');
     var self = personBox(s.name, s.gender + ' · ' + s.age + '岁 · 第' + (s.generation || 1) + '代', 'ft-self');
     var spouse = s.marriage ? personBox(s.marriage.name, '配偶 · 结婚' + G.marriageYears(s) + '年 · 感情' + Math.round(s.marriage.rel), 'ft-spouse')
-      : (v4.lastSpouseName ? personBox(v4.lastSpouseName, '已故配偶 · 相伴' + (v4.maxMarriageYears || 0) + '年', 'ft-spouse') : personBox('未婚', ''));
+      : (v4.lastSpouseName ? personBox(v4.longestSpouseName || v4.lastSpouseName, '最长相伴配偶 · 相伴' + (v4.maxMarriageYears || 0) + '年', 'ft-spouse') : personBox('未婚', ''));
     var kids = (s.children || []).map(function (c) {
       var sub = c.gender + ' · ' + c.age + '岁';
       if (c.adult && c.adult.career) sub += ' · ' + c.adult.career;
@@ -886,6 +924,13 @@
     var seed = G.normalizeSeed(cfg.seed || '');
     var challenge = cfg.challenge || '';
     var ch = G.challengeOf(challenge);
+    if (seed) {
+      /* 输入种子码即以种子为准复现开局:设置页预随机/默认的出生地、姓名、性别、
+         基础属性、家庭阶层/结构不再覆盖种子(自主加点与挑战设定保留) */
+      ['province', 'city', 'county', 'name', 'surname', 'gender', 'baseAttrs', 'birthYear'].forEach(function (k) { delete cfg[k]; });
+      if (!ch.setup || !ch.setup.clsKey) delete cfg.clsKey;
+      if (!ch.setup || !ch.setup.structKey) delete cfg.structKey;
+    }
     if (ch.setup) {
       for (var k in ch.setup) if (!cfg[k]) cfg[k] = ch.setup[k];
     }
@@ -939,22 +984,11 @@
       v6Yearly(s);
     }
     if (v.pendingDeath && !s.dead && !advancing) {
-      advancing = true;
-      s.st.hp = 0;
-      var g2 = 0;
-      while (!s.dead && g2++ < 14) {
-        if (s.pending) { origResolve(0); }
-        origAdvance('month');
-        if (s.date.m === 1 && s.date.d <= 31 && s.st.hp <= 0) break;
-      }
-      advancing = false;
-      if (!s.dead) {
-        /* 引擎未在年内处理死亡时，保底恢复健康避免卡死，牺牲改为重伤退役 */
-        s.st.hp = 12;
-        log(s, 'work', '你重伤后被战友救回，组织安排你退出现役养伤。', true);
-        if (s.job && s.job.cat === 'military' && G.finishMilService) G.finishMilService(s, s.job);
-      }
+      /* 烈士/因公牺牲直接死亡结算：不保底复活、不重伤退役、不转业，荣誉只记一次 */
+      var deathReason = v.pendingDeath;
       v.pendingDeath = null;
+      s.st.hp = 0;
+      if (G.die) G.die(s, deathReason);
     }
     if (!s.dead) {
       autoSettleRoutine(s);
@@ -1039,10 +1073,18 @@
         kind: 'choice', cancellable: true, cancelLabel: '取消资助', eyebrow: '资 助 子 女', title: '支持哪位子女', logTag: 'family',
         desc: '出资 10 万元支持子女事业或安家，亲子关系与子女成就都会提升。当前现金 ¥' + U.money(s.st.money) + '。',
         options: adults.map(function (x) {
-          return { t: '资助' + x.c.name, d: (x.c.adult && x.c.adult.career ? x.c.adult.career : '摸索中') + ' · 花费 ¥10万', kidIdx: x.i, cost: 100000, act: 'kid_support_biz', res: '你拿出积蓄支持' + x.c.name + '，孩子感激不已。' };
+          var mk4 = s.date.y * 12 + s.date.m;
+          var cdLeft = typeof x.c.lastSupportMonth === 'number' ? Math.max(0, 24 - (mk4 - x.c.lastSupportMonth)) : 0;
+          return { t: '资助' + x.c.name, d: (x.c.adult && x.c.adult.career ? x.c.adult.career : '摸索中') + ' · 花费 ¥10万' + (cdLeft ? ' · 冷却中还需 ' + cdLeft + ' 个月' : ' · 每24个月可资助一次,增幅递减'), kidIdx: x.i, cost: 100000, act: 'kid_support_biz', res: '你拿出积蓄支持' + x.c.name + '，孩子感激不已。' };
         }),
         onPick: function (i, opt) {
           if (s.st.money < opt.cost) { if (G.toast) G.toast('现金不足', 'bad'); return; }
+          var kc2 = (s.children || [])[opt.kidIdx || 0];
+          var mk5 = s.date.y * 12 + s.date.m;
+          if (kc2 && typeof kc2.lastSupportMonth === 'number' && mk5 - kc2.lastSupportMonth < 24) {
+            if (G.toast) G.toast(kc2.name + '上次资助刚过去不久，还需 ' + (24 - (mk5 - kc2.lastSupportMonth)) + ' 个月。', 'bad');
+            return;
+          }
           s.st.money -= opt.cost;
           applyAct(s, opt.act, opt);
         }

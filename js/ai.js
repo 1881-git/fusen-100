@@ -54,7 +54,7 @@
     else if (s.biz) job = '自己创业经营公司';
     else if (s.flags && s.flags.retired) job = '已经退休';
     else if (s.edu && s.edu.school) job = '在' + s.edu.school + '读书';
-    var family = s.partner ? ('已婚，配偶' + (s.partner.name || '')) : '未婚';
+    var family = s.marriage ? ('已婚，配偶' + (s.marriage.name || '')) : ((s.v4 && s.v4.widowed > 0) ? '丧偶' : ((s.v4 && s.v4.marriages > 0) ? '离异' : '未婚'));
     if (s.children && s.children.length) family += '，有' + s.children.length + '个孩子';
     var wealth = G.netWorth ? G.netWorth(s) : (s.st ? s.st.money : 0);
     var recent = (s.log || []).slice(0, 3).map(function (l) { return l.text; }).join('；');
@@ -85,6 +85,8 @@
       ban: ['上幼儿园', '小学入学', '高考', '大学毕业', '实习', '创业', '相亲'] };
   }
   G.aiAgeStage = ageStage;
+  G.aiStateBrief = stateBrief;
+  G.aiBuildPrompt = buildPrompt;
 
   /* 前端校验：scene+choices 出现不合龄关键词即不合格（触发重试/模板） */
   function ageFit(ev, s) {
@@ -125,9 +127,27 @@
       '职业：' + b.job + '\n家庭：' + b.family + '\n' +
       '净资产：约' + moneyText(b.wealth) + '\n' +
       '健康：' + Math.round(s.st ? s.st.hp : 100) + '/100，压力：' + Math.round(s.st ? s.st.stress : 0) + '/100\n' +
-      (b.recent ? '近期经历：' + b.recent + '\n' : '');
+      (b.recent ? '近期经历：' + b.recent + '\n' : '') +
+      arcPrompt(s);
   }
 
+  /* AI长期弧线：记住上次选择，后续事件引用同一人物与后果 */
+  function arcOf(s) {
+    if (G.ensureLife) { try { return G.ensureLife(s).aiArc; } catch (e) { return null; } }
+    return (s.life && s.life.aiArc) || null;
+  }
+  function arcPrompt(s) {
+    var arc = arcOf(s);
+    if (!arc || !arc.lastChoice) return '';
+    var last = arc.lastChoice;
+    if (s.date && s.date.y > last.year && !last.echoed) {
+      return '【长期弧线·必须回响】' + last.year + '年（主角' + last.age + '岁）发生过：' + last.scene +
+        ' 主角当时选择了「' + last.choice + '」，结果是：' + last.result +
+        ' 本次场景必须让当时的关键人物再次登场或让那次选择的后果发酵（报恩/记仇/机会/麻烦），并在场景中明确点出这是上次那件事的后续；选项要体现主角如何面对旧选择。\n';
+    }
+    return '【长期弧线】主角上次抉择：' + last.choice + '（' + last.year + '年）。本次可自然延续人物关系，不要与之矛盾。\n';
+  }
+  G.aiArcPrompt = arcPrompt;
   /* 常见 JSON 损坏修复：数字后多余引号、尾随逗号、单引号、中文标点冒号逗号 */
   function repairJSON(t) {
     var r = t;
@@ -218,6 +238,17 @@
       ] }
   ];
   function templateEvent(s) {
+    var arc = arcOf(s);
+    if (arc && arc.lastChoice && s.date && s.date.y > arc.lastChoice.year && !arc.lastChoice.echoed && (Number(s.age) || 0) >= 13) {
+      var last = arc.lastChoice;
+      return { isAI: false, echo: true,
+        scene: '去年那件事又找上门来：' + last.scene + ' 你当时选择了「' + last.choice + '」。如今相关的人再次出现在你面前，带着当时的结果——' + last.result + ' 这一次，你打算如何收尾？',
+        choices: [
+          { text: '稳妥：把旧账算清，体面收尾', result: '你把来龙去脉说开，该补的补、该谢的谢。对方长舒一口气，旧事翻篇。', effects: { hp: 0, stress: -5, happiness: 6, money: -2000 } },
+          { text: '冒险：借势把机会做大', result: '你顺着上次的选择再推进一步，竟打开了新局面，只是担子也更重了。', effects: { hp: -3, stress: 7, happiness: 7, money: 6000 } },
+          { text: '情感：先叙旧，再谈事', result: '一顿饭吃下来，心结解开大半。事情没全解决，人却走得更近了。', effects: { hp: 1, stress: -4, happiness: 10, money: -1000 } }
+        ] };
+    }
     var pool = (Number(s.age) || 0) < 13 ? CHILD_TEMPLATES : TEMPLATES;
     var t = pool[Math.floor(Math.random() * pool.length)];
     var wealth = G.netWorth ? G.netWorth(s) : (s.st ? s.st.money : 0);
@@ -291,6 +322,9 @@
           if (G.state !== s || s.dead) return;
           var choice = ev.choices[Number(node.getAttribute('data-ai-choice'))];
           var d = applyChoice(s, choice);
+          if (G.aiArcRecord) G.aiArcRecord(s, ev.scene, choice.text, choice.result);
+          var arc2 = arcOf(s);
+          if (arc2) { arc2.echoes = (arc2.echoes || 0) + (ev.echo ? 1 : 0); if (ev.echo && arc2.history.length > 1) arc2.history[arc2.history.length - 2].echoed = true; }
           if (G.log) G.log(s, 'event', '【AI抉择】' + ev.scene + ' 你选择了：' + choice.text + '。' + choice.result + '【变化】' + deltaText(d) + '。', true);
           if (G.save) G.save();
           if (G.render) G.render();

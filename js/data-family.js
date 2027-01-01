@@ -431,7 +431,7 @@
     { k: 'fed', n: '工商联机关', desc: '各级工商联机关' }
   ];
   G.civilSystemName = function (k) {
-    for (var i = 0; i < G.CIVIL_SYSTEMS.length; i++) if (G.CIVIL_SYSTEMS[i].k === k) return G.CIVIL_SYSTEMS[i].n;
+    for (var i = 0; i < G.CIVIL_SYSTEMS.length; i++) if (G.CIVIL_SYSTEMS[i] && G.CIVIL_SYSTEMS[i].k === k) return G.CIVIL_SYSTEMS[i].n;
     return '政府系统';
   };
 
