@@ -998,7 +998,7 @@
       return o !== opt && !o.disabled && paidOptionNeed(o) <= s.st.money;
     });
     if ((p && p.cancellable) || hasAlt) {
-      return { blocked: true, need: need, reason: '现金不足（需 ¥' + U.money(need) + '，现有 ¥' + U.money(Math.max(0, s.st.money)) + '），请选择花费更低的方案' };
+      return { blocked: true, need: need, reason: '现金不足（需 ¥' + U.money(need) + '，现有 ¥' + U.money(Math.max(0, s.st.money)) + '，还差 ¥' + U.money(need - Math.max(0, s.st.money)) + '），请选择花费更低的方案' };
     }
     return { blocked: false, need: need, reason: '现金不足，差额将计入负债' };
   }
@@ -8224,7 +8224,15 @@ function growYear(s) {
       romance: { stage: 0, cand: null, affection: 0, dates: 0, stageMonth: 0, startedMonth: 0, lastDateMonth: -99, familyOk: false, source: '' },
       campus: { club: { name: '', role: 0, xp: 0 }, roommates: [], gpa: 0, scholarships: 0, intern: { active: false, months: 0, pay: 0, sinceMonth: 0 }, lastClubMonth: -99, lastRoomMonth: -99 },
       veteran: { adaptUntil: 0, adapt: 0, comrades: [], gatherYear: 0, helpYear: 0, lastTrainMonth: -99, dischargedMonth: 0 },
-      guide: { seen: false, done: {}, quick: false }
+      guide: { seen: false, done: {}, quick: false },
+      /* 事件引导（副业/迁居/宠物）：每系统 shown/lastMonth/declines/soft/entered
+         + coolUntil（拒绝36个月/小额体验24个月冷却截止月）+ 全局 lastAnyMonth */
+      guideEvents: {
+        media: { shown: 0, lastMonth: -999, declines: 0, soft: 0, entered: false, coolUntil: 0 },
+        move: { shown: 0, lastMonth: -999, declines: 0, soft: 0, entered: false, coolUntil: 0 },
+        pet: { shown: 0, lastMonth: -999, declines: 0, soft: 0, entered: false, coolUntil: 0 },
+        lastAnyMonth: -999
+      }
     };
   }
   function parentLifeInit(s, who) {
@@ -8269,6 +8277,19 @@ function growYear(s) {
     if (!L.campus.intern || typeof L.campus.intern !== 'object') L.campus.intern = { active: false, months: 0, pay: 0, sinceMonth: 0 };
     if (!Array.isArray(L.veteran.comrades)) L.veteran.comrades = [];
     if (!L.guide.done || typeof L.guide.done !== 'object') L.guide.done = {};
+    /* 事件引导状态补默认与清洗（旧存档无此字段） */
+    if (!L.guideEvents || typeof L.guideEvents !== 'object' || Array.isArray(L.guideEvents)) L.guideEvents = defs.guideEvents;
+    ['media', 'move', 'pet'].forEach(function (k) {
+      var g = L.guideEvents[k];
+      if (!g || typeof g !== 'object' || Array.isArray(g)) g = L.guideEvents[k] = defs.guideEvents[k];
+      g.shown = Math.max(0, Math.floor(U.finite(g.shown, 0)));
+      g.declines = Math.max(0, Math.floor(U.finite(g.declines, 0)));
+      g.soft = Math.max(0, Math.floor(U.finite(g.soft, 0)));
+      g.lastMonth = (typeof g.lastMonth === 'number' && isFinite(g.lastMonth)) ? g.lastMonth : -999;
+      g.coolUntil = (typeof g.coolUntil === 'number' && isFinite(g.coolUntil)) ? g.coolUntil : 0;
+      g.entered = !!g.entered;
+    });
+    if (typeof L.guideEvents.lastAnyMonth !== 'number' || !isFinite(L.guideEvents.lastAnyMonth)) L.guideEvents.lastAnyMonth = -999;
     if (L.pet.active && typeof PET_TYPES !== 'undefined' && PET_TYPES && !PET_TYPES[L.pet.species]) L.pet.active = false;
     L.legal.cases = L.legal.cases.filter(function (c) { return c && typeof c === 'object' && c.stage >= 0; });
     ['father', 'mother'].forEach(function (who) {
@@ -9439,6 +9460,8 @@ function growYear(s) {
   function openHobbyPet(s) {
     s = s || G.state; if (!s) return;
     var L = ensureLife(s), mk = monthKeyOf(s), opts = [];
+    /* 免费出路：现金不足时弹窗里也有可结算项，不只剩取消键 */
+    opts.push({ t: '先在小区里散散步（免费）', d: '不花钱，绕着小区走两圈，压力-2', act: 'walk_free' });
     Object.keys(HOBBIES).forEach(function (k) {
       var h = HOBBIES[k], it = hobbyItem(L, k);
       var done = it.lastMonth === mk;
@@ -9464,6 +9487,11 @@ function growYear(s) {
   G.openHobbyPet = openHobbyPet;
   function hobbyPetAct(s, opt) {
     var L = ensureLife(s), mk = monthKeyOf(s);
+    if (opt.act === 'walk_free') {
+      s.st.stress = U.clamp(s.st.stress - 2, 0, 100);
+      addLog(s, 'event', '你在小区里慢慢散了会儿步，看看花草和下棋的老人，心里松快了些（压力-2）。');
+      return;
+    }
     if (opt.act.indexOf('hobby_') === 0) {
       var k = opt.act.slice(6), h = HOBBIES[k], it = hobbyItem(L, k);
       if (it.lastMonth === mk) { lifeToast('这个月已经练过' + h.n + '了，下个月再来', 'bad'); return; }
@@ -10339,6 +10367,168 @@ function growYear(s) {
   }
   G.batch4Monthly = batch4Monthly;
 
+  /* ==========================================================
+     事件引导：副业自媒体 / 迁居落户 / 爱好宠物
+     这三套玩法只有主动行动入口，被动玩家容易整局错过。
+     月结末尾、弹窗空闲时低概率评估（每月至多一个候选，
+     优先弹得最少的系统）；任意两个引导间隔≥6个月；
+     每系统最多弹3次，进入过对应系统后永不再弹；
+     拒绝（选「以后再说」或取消弹窗）1次冷却36个月且
+     概率×0.35，拒绝2次永久停弹；小额体验冷却24个月、
+     概率×0.6^次数。已在玩该系统的人不再引导。
+     ========================================================== */
+  var GUIDE_KEYS = ['media', 'move', 'pet'];
+  var GUIDE_BASE_CHANCE = { media: 0.06, move: 0.065, pet: 0.065 };
+  function guidePlayed(s, key) {
+    var L = ensureLife(s);
+    if (key === 'media') return !!(L.media.active || L.media.niche || L.media.months > 0 || L.media.totalIncome > 0);
+    if (key === 'move') return L.move.moves > 0;
+    if (key === 'pet') return !!(L.pet.active || L.pet.memorial || L.pet.totalCost > 0);
+    return false;
+  }
+  function guideRetired(s) { return !!(s.flags && s.flags.retired) || s.phase === 'retired'; }
+  /* 资格：年龄/身份一致性 + 未进入/未在玩/未超次数/未永久拒绝/不在冷却。
+     全局6个月间隔只在 guideEventsMonthly 评估时把关。 */
+  function guideEventEligible(s, key) {
+    if (!s || s.dead) return key ? false : [];
+    var L = ensureLife(s), mk = monthKeyOf(s);
+    function one(k) {
+      var g = L.guideEvents[k];
+      if (!g || g.entered || g.shown >= 3 || g.declines >= 2) return false;
+      if (mk < g.coolUntil) return false;
+      if (guidePlayed(s, k)) return false;
+      var student = G.isStudent(s), military = G.isMilitary(s);
+      var working = !!(s.job || s.biz), married = !!s.marriage;
+      if (k === 'media') {
+        if (s.age < 18 || s.age > 65 || military) return false;
+        if (student && s.phase !== 'college' && s.phase !== 'grad') return false;
+        if ((s.st.stress || 0) >= 88) return false; /* 压力爆表时不推副业 */
+        return true;
+      }
+      if (k === 'move') {
+        if (s.age < 22 || s.age > 65) return false;
+        if (!working && !married) return false;
+        if (moveBlockReason(s)) return false; /* 学生/现役军人/未退休公务员与迁居系统同一口径 */
+        return true;
+      }
+      if (k === 'pet') {
+        if (s.age < 22 || s.age > 75 || student || military) return false;
+        var hasHouse = !!((s.finance && s.finance.houses) || []).length;
+        if (!working && !married && !guideRetired(s) && !hasHouse) return false;
+        return true;
+      }
+      return false;
+    }
+    if (key) return GUIDE_KEYS.indexOf(key) >= 0 ? one(key) : false;
+    return GUIDE_KEYS.filter(one);
+  }
+  G.guideEventEligible = guideEventEligible;
+  function guideChance(s, key) {
+    var g = ensureLife(s).guideEvents[key];
+    if (!g || g.declines >= 2) return 0;
+    var p = GUIDE_BASE_CHANCE[key] || 0;
+    if (g.declines === 1) p *= 0.35;
+    p *= Math.pow(0.6, g.soft || 0);
+    return p;
+  }
+  G.guideEventChance = guideChance;
+  function guideDecline(s, key) {
+    var g = ensureLife(s).guideEvents[key];
+    g.declines++;
+    g.coolUntil = monthKeyOf(s) + 36;
+  }
+  function openGuideEvent(s, key) {
+    s = s || G.state;
+    if (!s || s.pending || !guideEventEligible(s, key)) return false;
+    var L = ensureLife(s), mk = monthKeyOf(s), g = L.guideEvents[key];
+    g.shown++; g.lastMonth = mk; L.guideEvents.lastAnyMonth = mk;
+    var title, eyebrow, desc, enterT, enterD, softOpt, entry, logCat;
+    if (key === 'media') {
+      eyebrow = '副 业 自 媒 体'; title = '要不要开个账号做副业？'; logCat = 'work';
+      entry = '主动行动 → 工作事业 → 副业自媒体';
+      var who = isCivilJob(s)
+        ? '你是公务员，先说清红线：不得从事营利性兼职，账号收益封顶 ¥3,000/月，粉丝或收入过高会引来纪检谈话甚至处分。想清楚再决定。'
+        : (s.phase === 'college' || s.phase === 'grad')
+          ? '课余时间与其刷手机，不如把见闻做成内容：选个赛道开账号，课余更新涨粉，粉丝多了能接广告、带货变现。'
+          : guideRetired(s)
+            ? '退休后时间宽裕，把大半辈子的经验讲给年轻人听，也是一种传承：开个账号分享见闻，粉丝多了还有一份额外收入。'
+            : !(s.job || s.biz)
+              ? '待业期间收入断档，与其干等，不如多开一条路：开个自媒体账号积累粉丝，找工作之余也能有一份副业收入。'
+              : '主业之外再开一条收入路：选赛道开账号，持续更新涨粉，粉丝多了能直播带货、接广告变现。';
+      desc = who + '\n玩法：选赛道（知识科普/美食探店/旅行记录/职场经验/搞笑日常/财经解读）开账号，每月结算粉丝与收入，断更掉粉，带货接广告来钱快但积累限流风险，也占精力、涨压力。' +
+        '\n入口：「' + entry + '」，随时可去。';
+      enterT = '现在就去看看，选个赛道开账号'; enterD = '打开副业自媒体流程，选赛道即可开号（也可取消）';
+      softOpt = { t: '先花 ¥500 买个补光灯，试拍一条', d: '小额体验：魅力+0.3、压力-2，先找找感觉', act: 'soft',
+        fx: { money: -500, cha: 0.3, stress: -2 },
+        res: '你花 ¥500 买了补光灯和手机支架，对着镜头试拍了一条，删了又录、录了又删，最后看着成品笑了。真想认真做，入口在「' + entry + '」。' };
+    } else if (key === 'move') {
+      eyebrow = '迁 居 落 户'; title = '要不要换个城市生活？'; logCat = 'family';
+      entry = '主动行动 → 生活保障 → 迁居落户';
+      var mv = L.move;
+      var minorKids = (s.children || []).filter(function (c) { return c.age < 18; }).length;
+      desc = '你现在住在' + s.loc.city + '（' + G.cityTierName(s.loc.tier) + '），户口在' + mv.hukouCity +
+        (mv.settled ? '，已在居住地落户。' : '，尚未在居住地落户（异地医保报销打折' + (minorKids ? '，子女入学可能要交借读费' : '') + '）。') +
+        '\n玩法：迁往其他城市后工资与物价随居住地调整；落户看积分（学历/社保年限/房产/年龄/证书），落户后教育、医保、购房资格按本地居民待遇。' +
+        (minorKids ? '\n你有 ' + minorKids + ' 个未成年子女：迁居时要决定随迁还是留守，随迁转学安家多花钱，留守则亲子关系逐年疏远。' : '') +
+        '\n入口：「' + entry + '」，可以先看各目的地生活成本与你的落户积分。';
+      enterT = '现在就去看看目的地与落户积分'; enterD = '打开迁居落户流程，选目的地看积分（也可取消）';
+      softOpt = { t: '先花 ¥800 去意向城市踩踩点', d: '小额体验：情商+0.3、压力-2，先实地感受再决定', act: 'soft',
+        fx: { money: -800, eq: 0.3, stress: -2 },
+        res: '你花 ¥800 去了趟心里惦记的城市，逛了菜市场、看了房租、挤了早高峰地铁，心里对「换个城市」有了实感。真要迁，入口在「' + entry + '」。' };
+    } else {
+      eyebrow = '爱 好 与 宠 物'; title = '给生活添点陪伴和爱好？'; logCat = 'family';
+      entry = '主动行动 → 健康运动 → 爱好与宠物';
+      desc = (guideRetired(s) ? '退休生活最怕空落落。' : '日子不能只有工作和账单。') +
+        '读书、书法、音乐、摄影、烹饪、园艺、棋类、钓鱼，坚持成习惯每月自动减压；也可以领养一只猫狗兔鱼鸟，它会长大、生病、老去，陪伴减压，但要花粮费与心思。' +
+        '\n入口：「' + entry + '」。同一「健康运动」分类里还有跑步、力量训练、球类、游泳瑜伽和马拉松赛事。';
+      enterT = '现在就去看看爱好与宠物'; enterD = '打开爱好与宠物列表，练爱好或领养宠物（也可取消）';
+      softOpt = { t: '先花 ¥300 去宠物咖啡馆坐坐', d: '小额体验：压力-4、健康+1，先感受陪伴的治愈', act: 'soft',
+        fx: { money: -300, stress: -4, hp: 1 },
+        res: '你花 ¥300 在宠物咖啡馆坐了一下午，猫在膝盖上打呼噜，整个人都软下来了。想把这份陪伴带回家，入口在「' + entry + '」。' };
+    }
+    beginChoice(s, {
+      cancellable: true, cancelLabel: '取消', eyebrow: eyebrow, title: title, desc: desc,
+      options: [
+        { t: enterT, d: enterD, act: 'enter' },
+        softOpt,
+        { t: '以后再说', d: '这次先不考虑，入口在「' + entry + '」，想好了随时去', act: 'decline' }
+      ],
+      onPick: function (i, opt) {
+        if (opt.act === 'enter') {
+          g.entered = true; /* 进入过对应系统流程后永不再弹 */
+          if (key === 'media') openMedia(s);
+          else if (key === 'move') openMove(s);
+          else openHobbyPet(s);
+        } else if (opt.act === 'soft') {
+          g.soft++; g.coolUntil = mk + 24;
+        } else {
+          guideDecline(s, key);
+          addLog(s, logCat, '你想了想，暂时放下了这个念头（入口在「' + entry + '」，以后想好了可以自己去）。');
+        }
+      },
+      onCancel: function () { guideDecline(s, key); } /* 取消弹窗计为拒绝 */
+    });
+    return true;
+  }
+  G.openGuideEvent = openGuideEvent;
+  /* 月结评估：弹窗空闲、距上次引导≥6个月才评估；每月至多一个候选
+     （优先弹得最少的系统，同数按副业→迁居→宠物），概率不中本月不弹。 */
+  function guideEventsMonthly(s) {
+    if (!s || s.dead || s.pending) return false;
+    var L = ensureLife(s), mk = monthKeyOf(s);
+    if (mk - L.guideEvents.lastAnyMonth < 6) return false;
+    var cands = guideEventEligible(s);
+    if (!cands.length) return false;
+    cands.sort(function (a, b) {
+      var d = L.guideEvents[a].shown - L.guideEvents[b].shown;
+      return d !== 0 ? d : GUIDE_KEYS.indexOf(a) - GUIDE_KEYS.indexOf(b);
+    });
+    var key = cands[0];
+    if (!U.chance(guideChance(s, key))) return false;
+    return openGuideEvent(s, key);
+  }
+  G.guideEventsMonthly = guideEventsMonthly;
+
   /* ---------------- 月结/年结钩子 ---------------- */
   function lifeMonthly(s) {
     if (!s || s.dead) return;
@@ -10359,6 +10549,7 @@ function growYear(s) {
     if (s.date.m === 1) insuranceYearly(s);
     if (s.date.m === 2 && s.age >= 30) kidsYearly(s);
     if (s.date.m === 3 && s.age >= 18) moveYearly(s);
+    guideEventsMonthly(s); /* 事件引导：月结末尾、弹窗空闲时才评估，不与其它弹窗叠弹 */
   }
   G.lifeMonthly = lifeMonthly;
 
